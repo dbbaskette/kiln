@@ -7,11 +7,12 @@ cd "$project_dir"
 export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/tart-library-module-cache"
 export CLANG_MODULE_CACHE_PATH="$SWIFTPM_MODULECACHE_OVERRIDE"
 swift build --disable-sandbox --scratch-path .build -c release
+bin_dir="$(swift build --disable-sandbox --scratch-path .build -c release --show-bin-path)"
 
 app_dir="$project_dir/dist/Tart Library.app"
 mkdir -p "$app_dir/Contents/MacOS"
-cp .build/arm64-apple-macosx/release/TartLibrary "$app_dir/Contents/MacOS/TartLibrary"
-cp .build/arm64-apple-macosx/release/TartRegistryRelay "$app_dir/Contents/MacOS/TartRegistryRelay"
+cp "$bin_dir/TartLibrary" "$app_dir/Contents/MacOS/TartLibrary"
+cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

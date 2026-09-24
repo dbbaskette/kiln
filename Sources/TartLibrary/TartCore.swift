@@ -374,6 +374,13 @@ struct CommandResult {
     let output: String
     let status: Int32
     var succeeded: Bool { status == 0 }
+
+    // Tart may fail to inspect an ASIF disk while its VM is running. A later
+    // refresh succeeds after the disk is released, so this is not actionable.
+    var isTransientDiskImageBusy: Bool {
+        !succeeded && output.contains("image info --plist ") &&
+            output.localizedCaseInsensitiveContains("Resource temporarily unavailable")
+    }
 }
 
 enum TartProcess {
