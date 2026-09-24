@@ -105,7 +105,7 @@ final class LibraryStore: ObservableObject {
                         self.selectedID = decoded.first(where: \.isLocal)?.id ?? decoded.first?.id
                     }
                     self.loadDetails()
-                } else {
+                } else if !result.isTransientDiskImageBusy {
                     self.errorMessage = result.output.isEmpty ? "Could not read Tart's VM list." : result.output
                     self.record(result)
                 }
@@ -239,7 +239,7 @@ final class LibraryStore: ObservableObject {
                    let data = result.output.data(using: .utf8),
                    let decoded = try? JSONDecoder().decode(VMDetails.self, from: data) {
                     self.details = decoded
-                } else if !result.succeeded {
+                } else if !result.succeeded && !result.isTransientDiskImageBusy {
                     self.errorMessage = result.output
                 }
             }

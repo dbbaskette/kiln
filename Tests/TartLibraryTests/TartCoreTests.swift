@@ -39,6 +39,18 @@ final class TartCoreTests: XCTestCase {
         XCTAssertEqual(details.Disk, 80)
     }
 
+    func testRunningDiskImageBusyIsTransientOnlyForMatchingTartError() {
+        let busy = CommandResult(
+            arguments: ["list", "--format", "json"],
+            output: "\"image info --plist /tmp/test/disk.img\" failed with exit code 1: Error: Failed to retrieve info for disk image: The operation couldn’t be completed. Resource temporarily unavailable",
+            status: 1
+        )
+        XCTAssertTrue(busy.isTransientDiskImageBusy)
+        XCTAssertFalse(CommandResult(arguments: busy.arguments, output: busy.output, status: 0).isTransientDiskImageBusy)
+        XCTAssertFalse(CommandResult(arguments: busy.arguments, output: "Resource temporarily unavailable", status: 1).isTransientDiskImageBusy)
+        XCTAssertFalse(CommandResult(arguments: busy.arguments, output: "image info --plist /tmp/test/disk.img: corrupt", status: 1).isTransientDiskImageBusy)
+    }
+
     func testCloneCommandOffersBothDiskLayouts() throws {
         XCTAssertEqual(
             try CloneRequest(source: "local-base", name: "test-vm", mode: .standalone).arguments(),
