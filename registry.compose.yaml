@@ -1,0 +1,11 @@
+services:
+  registry:
+    image: registry:3.1.1
+    container_name: tart-registry
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5001:5000"
+    environment:
+      OTEL_TRACES_EXPORTER: none
+    volumes:
+      - "${HOME}/TartRegistry/data:/var/lib/registry"

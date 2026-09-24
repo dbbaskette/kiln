@@ -1,0 +1,877 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct VMDetailView: View {
+    @EnvironmentObject private var store: LibraryStore
+    let vm: VM
+    @Binding var tab: DetailTab
+    let onClone: () -> Void
+    let onPublish: () -> Void
+    let onRename: () -> Void
+    let onDelete: () -> Void
+    let onNavigateToBase: (String) -> Void
+    @State private var cloneSource = ""
+    @State private var showExec = false
+    @State private var showProvisioning = false
+    @State private var showCloneOriginEditor = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(alignment: .top, spacing: 20) {
+                    Image(systemName: store.relationship(for: vm) != nil ? "square.on.square" : (vm.isLocal ? "desktopcomputer" : "shippingbox.fill"))
+                        .font(.system(size: 36, weight: .light))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 78, height: 78)
+                        .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(store.preferences.machines[vm.Name]?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
+                            .font(.system(size: 27, weight: .semibold, design: .rounded))
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .textSelection(.enabled)
+                        if store.preferences.machines[vm.Name]?.displayName?.isEmpty == false {
+                            Text(vm.Name).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                        if let purpose = store.preferences.machines[vm.Name]?.purpose, !purpose.isEmpty {
+                            Text(purpose).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                        }
+                        Label(vm.Running ? "Running" : (vm.isLocal ? vm.State.capitalized : "Cached image"), systemImage: vm.Running ? "circle.fill" : "circle")
+                            .font(.subheadline)
+                            .foregroundStyle(vm.Running ? .green : .secondary)
+                        if let relationship = store.relationship(for: vm) {
+                            if store.machines.contains(where: { $0.isLocal && $0.Name == relationship.sourceName }) {
+                                Button(relationship.label) {
+                                    onNavigateToBase(relationship.sourceName)
+                                }
+                                .buttonStyle(.link)
+                                .font(.subheadline)
+                            } else {
+                                Text(relationship.label).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                HStack(spacing: 10) {
+                    if vm.isLocal {
+                        if vm.Running {
+                            Button { store.run(["stop", vm.Name]) } label: { Label("Stop", systemImage: "stop.fill") }
+                            if store.suspendableRunningNames.contains(vm.Name) {
+                                Button { store.run(["suspend", vm.Name]) } label: { Label("Suspend", systemImage: "pause.fill") }
+                            }
+                            Button("Command…") { showExec = true }
+                        } else {
+                            Button { store.start(vm) } label: { Label("Run VM", systemImage: "play.fill") }
+                                .buttonStyle(.borderedProminent)
+                            Menu {
+                                Button("Run without a display") { store.start(vm, headless: true) }
+                                Button("Run in recovery") { store.start(vm, recovery: true) }
+                                if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
+                                   store.details?.OS.lowercased() == "darwin" {
+                                    Button("First boot provisioning…") { showProvisioning = true }
+                                }
+                            } label: { Image(systemName: "chevron.down") }
+                            .fixedSize()
+                        }
+                        Button { onClone() } label: { Label("Clone", systemImage: "square.on.square") }
+                        Button { onPublish() } label: { Label("Publish", systemImage: "arrow.up.to.line") }
+                    } else {
+                        Button { onClone() } label: { Label("Clone to local VM", systemImage: "square.on.square") }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                .controlSize(.large)
+
+                if vm.isLocal {
+                    Picker("Details", selection: $tab) {
+                        ForEach(DetailTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    }
+                    .pickerStyle(.segmented)
+                    switch tab {
+                    case .overview: overview
+                    case .settings: SettingsView(vm: vm)
+                    case .sharing: SharingView(vm: vm)
+                    }
+                } else {
+                    overview
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(30)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    if vm.isLocal {
+                        Button("Rename…", action: onRename)
+                        Button("Publish to registry…", action: onPublish)
+                        Button("Get IP address") { store.run(["ip", vm.Name], refreshAfter: false) }
+                        Divider()
+                        Button("Delete…", role: .destructive, action: onDelete)
+                    } else {
+                        Button("Clone to local VM…", action: onClone)
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
+        .onAppear { cloneSource = store.relationship(for: vm)?.sourceName ?? "" }
+        .onChange(of: vm.Name) { _ in
+            cloneSource = store.relationship(for: vm)?.sourceName ?? ""
+        }
+        .onChange(of: store.inferredCloneSources) { _ in
+            cloneSource = store.relationship(for: vm)?.sourceName ?? ""
+        }
+        .sheet(isPresented: $showExec) { VMExecSheet(vm: vm).environmentObject(store) }
+        .sheet(isPresented: $showProvisioning) { VMProvisioningSheet(vm: vm).environmentObject(store) }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 19) {
+            Text("At a glance").font(.title3.weight(.semibold))
+            HStack(alignment: .top, spacing: 26) {
+                metric("Guest disk", value: "\(vm.Disk) GB")
+                metric("On this Mac", value: store.allocatedStorage[vm.Name].map { VMStorageUsage.format($0) }
+                    ?? (vm.Size == 0 ? "<1 GB" : "\(vm.Size) GB"))
+                metric("Last accessed", value: accessText)
+            }
+            if let details = store.details, vm.isLocal {
+                Divider()
+                VStack(spacing: 12) {
+                    detailRow("Operating system", details.OS)
+                    detailRow("Processors", "\(details.CPU)")
+                    detailRow("Memory", "\(details.Memory) MB")
+                    detailRow("Display", details.Display)
+                    detailRow("Disk format", details.DiskFormat.uppercased())
+                    if let layout = store.diskLayouts[vm.Name] {
+                        detailRow("Disk backing", layout.label)
+                    }
+                }
+            }
+            if vm.isLocal, let shares = store.preferences.machines[vm.Name]?.shares, !shares.isEmpty {
+                Divider()
+                Text("Shared folders").font(.title3.weight(.semibold))
+                ForEach(shares) { share in
+                    Label("\(share.name) — \(share.path)", systemImage: "folder")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                }
+            }
+            if vm.isLocal, let note = store.preferences.machines[vm.Name]?.note, !note.isEmpty {
+                Divider()
+                Text("Notes").font(.title3.weight(.semibold))
+                Text(note).font(.subheadline).textSelection(.enabled)
+            }
+            if vm.isLocal {
+                Divider()
+                let children = store.machines.filter { $0.isLocal && store.relationship(for: $0)?.sourceName == vm.Name }
+                if !children.isEmpty {
+                    Text("Clones from this base").font(.title3.weight(.semibold))
+                    ForEach(children) { child in
+                        Button(child.Name) { onNavigateToBase(child.Name) }.buttonStyle(.link)
+                    }
+                }
+                if store.relationship(for: vm) != nil || store.diskLayouts[vm.Name] == .stacked || showCloneOriginEditor {
+                    Text("Cloned from").font(.title3.weight(.semibold))
+                    HStack {
+                        TextField("Local VM or remote image", text: $cloneSource)
+                            .textFieldStyle(.roundedBorder)
+                        Menu("Choose local VM") {
+                            ForEach(store.machines.filter { $0.isLocal && $0.Name != vm.Name }) { candidate in
+                                Button(candidate.Name) { cloneSource = candidate.Name }
+                            }
+                        }
+                        Button("Save") { store.setCloneSource(cloneSource, for: vm) }
+                    }
+                    Text(store.relationship(for: vm)?.isInferred == true
+                         ? "This is inferred from matching Tart configuration and creation order. Save to confirm or change it."
+                         : "This records where the VM came from. Tart does not record a clone's parent.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Base VM").font(.title3.weight(.semibold))
+                    Button("Record a clone origin…") { showCloneOriginEditor = true }.buttonStyle(.link)
+                }
+                if store.relationship(for: vm) != nil, let layout = store.diskLayouts[vm.Name] {
+                    Text(layout == .stacked
+                         ? "This VM uses an immutable base disk and a private writable overlay."
+                         : "This VM has its own disk.img. The base link is provenance, not a disk file it needs to run.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let imageReference = store.preferences.machines[vm.Name]?.cloneImageReference {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Immutable OCI base").font(.caption).foregroundStyle(.secondary)
+                        Text(imageReference).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
+                Text("Folder shares and run options take effect the next time this VM starts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var accessText: String {
+        guard let date = ISO8601DateFormatter().date(from: vm.Accessed) else { return vm.Accessed }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func metric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 18, weight: .medium, design: .rounded)).lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).textSelection(.enabled)
+        }
+        .font(.subheadline)
+    }
+}
+
+struct LibraryImageDetailView: View {
+    @EnvironmentObject private var store: LibraryStore
+    let image: LibraryImage
+    let onClone: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 78, height: 78)
+                    .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+                Text(image.name)
+                    .font(.system(size: 29, weight: .semibold, design: .rounded))
+                Label(image.subtitle, systemImage: "server.rack")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button { onClone() } label: { Label("Clone to local VM", systemImage: "square.on.square") }
+                        .buttonStyle(.borderedProminent)
+                    Button("Copy reference") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(image.pinnedReference ?? image.preferredReference, forType: .string)
+                    }
+                }.controlSize(.large)
+                Divider()
+                VStack(spacing: 12) {
+                    detailRow("Reference", image.preferredReference)
+                    if let digest = image.digest { detailRow("Digest", digest) }
+                    detailRow("Published", image.isPublished ? "In local registry"
+                              : store.registryRuntime.state == .running && store.registryError == nil ? "No" : "Registry offline")
+                    detailRow("Cached", image.isCached ? "On this Mac" : "No")
+                    if let size = image.cacheSizeBytes { detailRow("Cache storage", VMStorageUsage.format(size)) }
+                    if let disk = image.guestDiskGB { detailRow("Guest disk", "\(disk) GB") }
+                    detailRow("Registry", image.host)
+                    detailRow("Repository", image.repository)
+                    if !image.registryTags.isEmpty { detailRow("Tags", image.registryTags.sorted().joined(separator: ", ")) }
+                    if !image.cachedReferences.isEmpty {
+                        Divider()
+                        Text("Cached references").font(.subheadline.weight(.semibold))
+                        ForEach(image.cachedReferences.sorted(), id: \.self) { reference in
+                            Text(reference).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                        if let digest = image.digest {
+                            let location = ImageLibrary.cacheRoot
+                                .appendingPathComponent(image.host.replacingOccurrences(of: ":", with: "%3A"))
+                                .appendingPathComponent(image.repository).appendingPathComponent(digest)
+                            detailRow("Cache location", location.path)
+                        }
+                    }
+                    if let source = store.preferences.machines.first(where: { $0.value.publishedImageDigest == image.digest && image.digest != nil })?.key {
+                        detailRow("Published from", source)
+                    }
+                    let clones = store.preferences.machines.filter { $0.value.cloneImageReference == image.pinnedReference && image.pinnedReference != nil }.keys.sorted()
+                    if !clones.isEmpty { detailRow("Local clones", clones.joined(separator: ", ")) }
+                }
+                Text("Tags and digests can name the same OCI image. A stacked clone keeps the image as its immutable base and writes to a private overlay.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(30)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).foregroundStyle(.secondary).frame(width: 120, alignment: .leading)
+            Text(value).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline)
+    }
+}
+
+private enum SettingsSection: String, CaseIterable, Identifiable {
+    case general = "General"
+    case compute = "Compute & display"
+    case storage = "Storage"
+    case network = "Network"
+    case boot = "Boot & devices"
+    var id: Self { self }
+
+    var tabTitle: String {
+        switch self {
+        case .compute: return "Compute"
+        case .boot: return "Boot"
+        default: return rawValue
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: return "slider.horizontal.3"
+        case .compute: return "cpu"
+        case .storage: return "internaldrive"
+        case .network: return "network"
+        case .boot: return "power"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .general: return "Give this VM a name and notes for your library."
+        case .compute: return "Adjust guest hardware and display behavior."
+        case .storage: return "Inspect disk use and manage the guest disk."
+        case .network: return "Choose how this VM connects on its next run."
+        case .boot: return "Choose attached media and devices for the next run."
+        }
+    }
+}
+
+private struct SettingsGlassSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(LinearGradient(
+                                colors: [Color.white.opacity(colorScheme == .dark ? 0.08 : 0.52),
+                                         Color.accentColor.opacity(colorScheme == .dark ? 0.05 : 0.025)],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            ))
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(LinearGradient(
+                                colors: [Color.white.opacity(colorScheme == .dark ? 0.22 : 0.92),
+                                         Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            ), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.075), radius: 18, y: 8)
+            }
+    }
+}
+
+private struct SettingsGlassField: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .textBackgroundColor).opacity(colorScheme == .dark ? 0.46 : 0.74),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 1)
+            }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: LibraryStore
+    let vm: VM
+    @State private var section: SettingsSection = .general
+    @State private var displayName = ""
+    @State private var note = ""
+    @State private var purpose = ""
+    @State private var cpu = ""
+    @State private var memory = ""
+    @State private var display = ""
+    @State private var diskSize = ""
+    @State private var refit = false
+    @State private var refitTouched = false
+    @State private var runOptions = VMRunOptions()
+    @State private var replaceDiskPath = ""
+    @State private var confirmReplaceDisk = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Settings")
+                .font(.system(size: 23, weight: .semibold, design: .rounded))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(SettingsSection.allCases) { item in
+                        Button {
+                            section = item
+                        } label: {
+                            Label(item.tabTitle, systemImage: item.icon)
+                                .font(.subheadline.weight(section == item ? .semibold : .medium))
+                                .foregroundStyle(section == item ? Color.accentColor : Color.primary.opacity(0.75))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 9)
+                                .background(section == item ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.035),
+                                            in: Capsule())
+                                .overlay {
+                                    Capsule().strokeBorder(section == item ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.055), lineWidth: 1)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(section == item ? .isSelected : [])
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 13) {
+                    Image(systemName: section.icon)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 42, height: 42)
+                        .background(Color.accentColor.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(section.rawValue).font(.title3.weight(.semibold))
+                        Text(section.summary).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Divider()
+                switch section {
+                case .general: generalSection
+                case .compute: computeSection
+                case .storage: storageSection
+                case .network: networkSection
+                case .boot: bootSection
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(SettingsGlassSurface())
+        }
+        .onAppear(perform: fill)
+        .onChange(of: store.details?.CPU) { _ in fillCompute() }
+        .alert("Replace VM disk?", isPresented: $confirmReplaceDisk) {
+            Button("Replace disk", role: .destructive) {
+                store.run(["set", vm.Name, "--disk", replaceDiskPath])
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This replaces the current disk contents of \(vm.Name) with \(replaceDiskPath). The VM must be stopped.")
+        }
+    }
+
+    private func labeledField<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.subheadline.weight(.medium))
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Text(title).font(.subheadline.weight(.medium))
+            Spacer(minLength: 8)
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+
+    private func saveAction(_ title: String, action: @escaping () -> Void) -> some View {
+        HStack {
+            Spacer()
+            Button(title, action: action)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+        }
+    }
+
+    private var generalSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            labeledField("Display name") {
+                TextField("Name shown in Tart Library", text: $displayName)
+                    .modifier(SettingsGlassField())
+            }
+            labeledField("Purpose") {
+                TextField("Base, test, development…", text: $purpose)
+                    .modifier(SettingsGlassField())
+            }
+            labeledField("Notes") {
+                TextField("What is this VM for?", text: $note, axis: .vertical)
+                    .lineLimit(2...4)
+                    .modifier(SettingsGlassField())
+            }
+            Label("Tart commands use \(vm.Name)", systemImage: "terminal")
+                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            saveAction("Save details") {
+                store.saveMetadata(displayName: displayName, note: note, purpose: purpose, for: vm)
+            }
+        }
+    }
+
+    private var computeSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if vm.Running {
+                Label("Stop this VM to change its hardware.", systemImage: "info.circle")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .top, spacing: 14) {
+                labeledField("Processors") {
+                    TextField("CPUs", text: $cpu).modifier(SettingsGlassField())
+                }
+                labeledField("Memory · MB") {
+                    TextField("Memory", text: $memory).modifier(SettingsGlassField())
+                }
+            }
+            labeledField("Display resolution") {
+                TextField("1920x1080", text: $display).modifier(SettingsGlassField())
+            }
+            settingToggle("Fit display to window", isOn: $refit)
+                .onChange(of: refit) { _ in refitTouched = true }
+            saveAction("Save compute settings") { saveCompute() }
+                .disabled(vm.Running)
+            Divider()
+            DisclosureGroup("Advanced identity") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Changing these values can affect software and network identity inside the guest.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("New MAC address") { store.run(["set", vm.Name, "--random-mac"]) }
+                        Button("New serial") { store.run(["set", vm.Name, "--random-serial"]) }
+                    }
+                }.padding(.top, 10)
+            }.disabled(vm.Running)
+        }
+    }
+
+    private var storageSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                storageMetric("Guest capacity", "\(vm.Disk) GB")
+                storageMetric("On this Mac", VMStorageUsage.format(store.allocatedStorage[vm.Name]))
+            }
+            Label(store.diskLayouts[vm.Name]?.label ?? "Unknown disk backing", systemImage: "internaldrive")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if store.diskLayouts[vm.Name] == .stacked {
+                Text("This VM uses an immutable OCI base and a private writable overlay. Disk resize and replacement are unavailable here.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Divider()
+                labeledField("Increase guest capacity") {
+                    HStack {
+                        TextField("New size in GB", text: $diskSize)
+                            .modifier(SettingsGlassField())
+                        Button("Increase size") { resizeDisk() }
+                            .disabled(vm.Running || Int(diskSize).map { $0 <= vm.Disk } ?? true)
+                    }
+                }
+                Text("Tart can increase the virtual disk only. The guest may need to expand its partition separately.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Replace disk from file…") { chooseReplacementDisk() }
+                    .disabled(vm.Running)
+            }
+        }
+    }
+
+    private func storageMetric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+
+    private var networkSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            labeledField("Connection") {
+                Picker("Connection", selection: $runOptions.network) {
+                    ForEach(VMRunOptions.Network.allCases) { option in Text(option.rawValue).tag(option) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+            if runOptions.network == .bridged {
+                labeledField("Mac network interface") {
+                    TextField("en0 or Wi-Fi", text: $runOptions.bridgedInterface)
+                        .modifier(SettingsGlassField())
+                }
+            }
+            if runOptions.network == .softnet {
+                labeledField("Expose ports") {
+                    TextField("2222:22,8080:80", text: $runOptions.exposedPorts)
+                        .modifier(SettingsGlassField())
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    labeledField("Allow CIDRs") {
+                        TextField("192.168.0.0/24", text: $runOptions.softnetAllow)
+                            .modifier(SettingsGlassField())
+                    }
+                    labeledField("Block CIDRs") {
+                        TextField("10.0.0.0/8", text: $runOptions.softnetBlock)
+                            .modifier(SettingsGlassField())
+                    }
+                }
+                Text("Exposed ports are reachable from your network. Softnet allow and block rules still apply.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            saveAction("Save network") { store.saveRunOptions(runOptions, for: vm) }
+        }
+    }
+
+    private var bootSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Attached media").font(.subheadline.weight(.semibold))
+            if runOptions.disks.isEmpty {
+                Label("No disks or installer media attached", systemImage: "opticaldisc")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            ForEach(runOptions.disks) { disk in
+                HStack(spacing: 10) {
+                    Image(systemName: disk.isInstaller ? "opticaldisc" : "externaldrive")
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading) {
+                        Text(URL(fileURLWithPath: disk.path).lastPathComponent)
+                        Text(disk.readOnly ? "Read only" : "Writable").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(disk.isInstaller ? "Eject ISO" : "Remove") {
+                        runOptions.disks.removeAll { $0.id == disk.id }
+                        store.saveRunOptions(runOptions, for: vm)
+                    }
+                }
+                .padding(12)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            HStack {
+                Button("Attach installer ISO…") { attachDisk(iso: true) }
+                Button("Attach disk image…") { attachDisk(iso: false) }
+            }
+            Divider()
+            Text("Guest devices").font(.subheadline.weight(.semibold))
+            settingToggle("Share clipboard", isOn: Binding(get: { !runOptions.noClipboard }, set: { runOptions.noClipboard = !$0 }))
+            settingToggle("Enable audio", isOn: Binding(get: { !runOptions.noAudio }, set: { runOptions.noAudio = !$0 }))
+            settingToggle("Use Screen Sharing (VNC)", isOn: $runOptions.vnc)
+            settingToggle("Nested virtualization", isOn: $runOptions.nested)
+            if store.details?.OS.lowercased() == "linux" {
+                labeledField("Rosetta mount tag") {
+                    TextField("Optional", text: $runOptions.rosettaTag)
+                        .modifier(SettingsGlassField())
+                }
+            } else {
+                settingToggle("Allow suspension", isOn: $runOptions.suspendable)
+                Text("Suspension requires this mode at launch and changes the guest's available devices.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            DisclosureGroup("Advanced run options") {
+                VStack(alignment: .leading, spacing: 9) {
+                    settingToggle("Experimental VNC server", isOn: $runOptions.experimentalVNC)
+                    settingToggle("Open serial console", isOn: $runOptions.serialConsole)
+                    settingToggle("Send system shortcuts to VM", isOn: $runOptions.captureSystemKeys)
+                    settingToggle("Disable trackpad", isOn: $runOptions.noTrackpad)
+                    settingToggle("Disable pointer", isOn: $runOptions.noPointer)
+                    settingToggle("Disable keyboard", isOn: $runOptions.noKeyboard)
+                    labeledField("Root disk options") {
+                        TextField("caching=cached", text: $runOptions.rootDiskOptions)
+                            .modifier(SettingsGlassField())
+                    }
+                    Text("These flags are passed to Tart when the VM starts.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(.top, 10)
+            }
+            saveAction("Save boot options") { store.saveRunOptions(runOptions, for: vm) }
+        }
+    }
+
+    private func fill() {
+        let prefs = store.preferences.machines[vm.Name] ?? VMPreferences()
+        displayName = prefs.displayName ?? ""
+        note = prefs.note ?? ""
+        purpose = prefs.purpose ?? ""
+        runOptions = prefs.runOptions ?? VMRunOptions()
+        refit = prefs.displayRefit ?? false
+        refitTouched = false
+        fillCompute()
+    }
+
+    private func fillCompute() {
+        guard let details = store.details else { return }
+        cpu = "\(details.CPU)"
+        memory = "\(details.Memory)"
+        display = details.Display
+    }
+
+    private func saveCompute() {
+        guard let cores = Int(cpu), cores > 0,
+              let ram = Int(memory), ram > 0,
+              display.range(of: #"^\d+x\d+(pt|px)?$"#, options: .regularExpression) != nil else {
+            store.errorMessage = "Enter positive CPU and memory values and a display size such as 1920x1080."
+            return
+        }
+        var args = ["set", vm.Name, "--cpu", "\(cores)", "--memory", "\(ram)", "--display", display]
+        if refitTouched { args.append(refit ? "--display-refit" : "--no-display-refit") }
+        store.run(args) { success in if success && refitTouched { store.saveDisplayRefit(refit, for: vm) } }
+    }
+
+    private func resizeDisk() {
+        guard let size = Int(diskSize), size > vm.Disk else {
+            store.errorMessage = "Enter a size larger than \(vm.Disk) GB."
+            return
+        }
+        store.run(["set", vm.Name, "--disk-size", "\(size)"])
+    }
+
+    private func chooseReplacementDisk() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        replaceDiskPath = url.path
+        confirmReplaceDisk = true
+    }
+
+    private func attachDisk(iso: Bool) {
+        let panel = NSOpenPanel()
+        if iso, let type = UTType(filenameExtension: "iso") { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runOptions.disks.append(VMDiskAttachment(path: url.path, readOnly: iso, isInstaller: iso))
+        store.saveRunOptions(runOptions, for: vm)
+    }
+}
+
+struct SharingView: View {
+    @EnvironmentObject private var store: LibraryStore
+    let vm: VM
+    @State private var shares: [SharedDirectory] = []
+    @State private var name = ""
+    @State private var path = ""
+    @State private var readOnly = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Shared folders")
+                .font(.system(size: 23, weight: .semibold, design: .rounded))
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 13) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 42, height: 42)
+                        .background(Color.accentColor.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Folders available in this VM").font(.title3.weight(.semibold))
+                        Text("Changes apply on the next run from Tart Library.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Divider()
+                if shares.isEmpty {
+                    Label("No folders shared", systemImage: "folder.badge.plus")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Color.primary.opacity(0.035),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                ForEach(shares) { share in
+                    HStack(spacing: 10) {
+                        Image(systemName: "folder").foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(share.name).fontWeight(.medium)
+                            Text(share.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                        Spacer()
+                        if share.readOnly { Text("Read only").font(.caption).foregroundStyle(.secondary) }
+                        Button(role: .destructive) {
+                            shares.removeAll { $0.id == share.id }
+                            store.saveShares(shares, for: vm)
+                        } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                    }
+                    .padding(12)
+                    .background(Color.primary.opacity(0.035),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                Text("Add a folder").font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Name in VM").font(.subheadline.weight(.medium))
+                    TextField("Folder name", text: $name).modifier(SettingsGlassField())
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Folder on this Mac").font(.subheadline.weight(.medium))
+                    HStack {
+                        TextField("Choose a folder", text: $path).modifier(SettingsGlassField())
+                        Button("Choose…") { chooseFolder() }
+                    }
+                }
+                HStack {
+                    Text("Read only").font(.subheadline.weight(.medium))
+                    Spacer()
+                    Toggle("Read only", isOn: $readOnly).labelsHidden().toggleStyle(.switch)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(Color.primary.opacity(0.035),
+                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                HStack {
+                    Spacer()
+                    Button("Add shared folder") { addShare() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
+                Text("macOS guests mount shares under /Volumes/My Shared Files. Linux guests can mount the virtiofs tag manually.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(SettingsGlassSurface())
+        }
+        .onAppear { shares = store.preferences.machines[vm.Name]?.shares ?? [] }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        path = url.path
+        if name.isEmpty { name = url.lastPathComponent }
+    }
+
+    private func addShare() {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, !cleanName.contains(":"), !path.isEmpty,
+              FileManager.default.fileExists(atPath: path) else {
+            store.errorMessage = TartInputError.invalidShare.localizedDescription
+            return
+        }
+        shares.append(SharedDirectory(name: cleanName, path: path, readOnly: readOnly))
+        store.saveShares(shares, for: vm)
+        name = ""; path = ""; readOnly = false
+    }
+}
