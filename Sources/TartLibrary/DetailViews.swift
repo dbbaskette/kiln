@@ -20,15 +20,11 @@ struct VMDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .top, spacing: 20) {
-                    Image(systemName: store.relationship(for: vm) != nil ? "square.on.square" : (vm.isLocal ? "desktopcomputer" : "shippingbox.fill"))
-                        .font(.system(size: 36, weight: .light))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 78, height: 78)
-                        .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+                    VMEmblem(running: vm.Running, cloned: store.relationship(for: vm) != nil, size: 76)
                     VStack(alignment: .leading, spacing: 7) {
                         Text(store.preferences.machines[vm.Name]?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
-                            .font(.system(size: 27, weight: .semibold, design: .rounded))
-                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .lineLimit(2).minimumScaleFactor(0.85)
                             .textSelection(.enabled)
                         if store.preferences.machines[vm.Name]?.displayName?.isEmpty == false {
                             Text(vm.Name).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
@@ -36,9 +32,7 @@ struct VMDetailView: View {
                         if let purpose = store.preferences.machines[vm.Name]?.purpose, !purpose.isEmpty {
                             Text(purpose).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
                         }
-                        Label(vm.Running ? "Running" : (vm.isLocal ? vm.State.capitalized : "Cached image"), systemImage: vm.Running ? "circle.fill" : "circle")
-                            .font(.subheadline)
-                            .foregroundStyle(vm.Running ? .green : .secondary)
+                        VMStateBadge(vm: vm)
                         if let relationship = store.relationship(for: vm) {
                             if store.machines.contains(where: { $0.isLocal && $0.Name == relationship.sourceName }) {
                                 Button(relationship.label) {
@@ -57,11 +51,25 @@ struct VMDetailView: View {
                 HStack(spacing: 10) {
                     if vm.isLocal {
                         if vm.Running {
-                            Button { store.run(["stop", vm.Name]) } label: { Label("Stop", systemImage: "stop.fill") }
-                            if store.suspendableRunningNames.contains(vm.Name) {
-                                Button { store.run(["suspend", vm.Name]) } label: { Label("Suspend", systemImage: "pause.fill") }
+                            Button { store.connect(vm) } label: { Label("Connect", systemImage: "macwindow") }
+                                .buttonStyle(.borderedProminent)
+                                .help("Open this VM's desktop window")
+                            Menu {
+                                Button("Connection options…") { store.connectionVM = vm }
+                            } label: { Image(systemName: "chevron.down") }
+                            .menuIndicator(.hidden).fixedSize().help("Screen Sharing and SSH")
+                            Button { showExec = true } label: { Label("Command…", systemImage: "terminal") }
+                            Menu("Actions") {
+                                Button("Clone…", action: onClone)
+                                Button("Publish…", action: onPublish)
+                                Button("Guest login…") { store.loginVM = vm }
+                                Divider()
+                                if store.suspendableRunningNames.contains(vm.Name) {
+                                    Button("Suspend") { store.run(["suspend", vm.Name]) }
+                                }
+                                Button("Stop VM") { store.run(["stop", vm.Name]) }
                             }
-                            Button("Command…") { showExec = true }
+                            .fixedSize()
                         } else {
                             Button { store.start(vm) } label: { Label("Run VM", systemImage: "play.fill") }
                                 .buttonStyle(.borderedProminent)
@@ -73,10 +81,12 @@ struct VMDetailView: View {
                                     Button("First boot provisioning…") { showProvisioning = true }
                                 }
                             } label: { Image(systemName: "chevron.down") }
-                            .fixedSize()
+                            .menuIndicator(.hidden).fixedSize()
                         }
-                        Button { onClone() } label: { Label("Clone", systemImage: "square.on.square") }
-                        Button { onPublish() } label: { Label("Publish", systemImage: "arrow.up.to.line") }
+                        if !vm.Running {
+                            Button { onClone() } label: { Label("Clone", systemImage: "square.on.square") }
+                            Button { onPublish() } label: { Label("Publish", systemImage: "arrow.up.to.line") }
+                        }
                     } else {
                         Button { onClone() } label: { Label("Clone to local VM", systemImage: "square.on.square") }
                             .buttonStyle(.borderedProminent)
@@ -84,13 +94,28 @@ struct VMDetailView: View {
                 }
                 .controlSize(.large)
 
+                if store.clipboardDisabledVMs.contains(vm.Name) {
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: "clipboard").foregroundStyle(LibraryTheme.berry)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Clipboard sharing is off for this run").font(.callout.weight(.semibold))
+                            Text("The launcher used --no-clipboard. Remove that option on the next launch, or use a saved guest login for this test VM.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Button("Guest login…") { store.loginVM = vm }.buttonStyle(.link).font(.caption)
+                        }
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LibraryTheme.berry.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+                }
+
                 if vm.isLocal {
                     Picker("Details", selection: $tab) {
                         ForEach(DetailTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
                     switch tab {
-                    case .overview: overview
+                    case .overview: overview.padding(22).modifier(LibraryGlassSurface())
                     case .settings: SettingsView(vm: vm)
                     case .sharing: SharingView(vm: vm)
                     }
@@ -99,14 +124,21 @@ struct VMDetailView: View {
                 }
             }
             .frame(maxWidth: 720, alignment: .leading)
-            .padding(30)
+            .padding(26)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .background(LibraryBackdrop())
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     if vm.isLocal {
+                        if vm.Running {
+                            Button("Connect") { store.connect(vm) }
+                            Button("Connection options…") { store.connectionVM = vm }
+                            Divider()
+                        }
                         Button("Rename…", action: onRename)
+                        Button("Guest login…") { store.loginVM = vm }
                         Button("Publish to registry…", action: onPublish)
                         Button("Get IP address") { store.run(["ip", vm.Name], refreshAfter: false) }
                         Divider()
@@ -132,7 +164,7 @@ struct VMDetailView: View {
         VStack(alignment: .leading, spacing: 19) {
             Text("At a glance").font(.title3.weight(.semibold))
             HStack(alignment: .top, spacing: 26) {
-                metric("Guest disk", value: "\(vm.Disk) GB")
+                metric("Guest disk", value: vm.diskCapacityLabel)
                 metric("On this Mac", value: store.allocatedStorage[vm.Name].map { VMStorageUsage.format($0) }
                     ?? (vm.Size == 0 ? "<1 GB" : "\(vm.Size) GB"))
                 metric("Last accessed", value: accessText)
@@ -348,35 +380,6 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
-private struct SettingsGlassSurface: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(LinearGradient(
-                                colors: [Color.white.opacity(colorScheme == .dark ? 0.08 : 0.52),
-                                         Color.accentColor.opacity(colorScheme == .dark ? 0.05 : 0.025)],
-                                startPoint: .topLeading, endPoint: .bottomTrailing
-                            ))
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(LinearGradient(
-                                colors: [Color.white.opacity(colorScheme == .dark ? 0.22 : 0.92),
-                                         Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)],
-                                startPoint: .topLeading, endPoint: .bottomTrailing
-                            ), lineWidth: 1)
-                    }
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.18 : 0.075), radius: 18, y: 8)
-            }
-    }
-}
-
 private struct SettingsGlassField: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -462,7 +465,7 @@ struct SettingsView: View {
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(SettingsGlassSurface())
+            .modifier(LibraryGlassSurface())
         }
         .onAppear(perform: fill)
         .onChange(of: store.details?.CPU) { _ in fillCompute() }
@@ -566,7 +569,7 @@ struct SettingsView: View {
     private var storageSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                storageMetric("Guest capacity", "\(vm.Disk) GB")
+                storageMetric("Guest capacity", vm.diskCapacityLabel)
                 storageMetric("On this Mac", VMStorageUsage.format(store.allocatedStorage[vm.Name]))
             }
             Label(store.diskLayouts[vm.Name]?.label ?? "Unknown disk backing", systemImage: "internaldrive")
@@ -581,7 +584,7 @@ struct SettingsView: View {
                         TextField("New size in GB", text: $diskSize)
                             .modifier(SettingsGlassField())
                         Button("Increase size") { resizeDisk() }
-                            .disabled(vm.Running || Int(diskSize).map { $0 <= vm.Disk } ?? true)
+                            .disabled(vm.Running || vm.Disk == nil || Int(diskSize).map { $0 <= (vm.Disk ?? 0) } ?? true)
                     }
                 }
                 Text("Tart can increase the virtual disk only. The guest may need to expand its partition separately.")
@@ -673,6 +676,8 @@ struct SettingsView: View {
             Divider()
             Text("Guest devices").font(.subheadline.weight(.semibold))
             settingToggle("Share clipboard", isOn: Binding(get: { !runOptions.noClipboard }, set: { runOptions.noClipboard = !$0 }))
+            Text("Requires the Tart guest agent on macOS or spice-vdagent on Linux. Changes apply on the next launch. CI runners that pass --no-clipboard override this UI setting. Password fields at the macOS login screen may not accept paste even when sharing is enabled.")
+                .font(.caption).foregroundStyle(.secondary)
             settingToggle("Enable audio", isOn: Binding(get: { !runOptions.noAudio }, set: { runOptions.noAudio = !$0 }))
             settingToggle("Use Screen Sharing (VNC)", isOn: $runOptions.vnc)
             settingToggle("Nested virtualization", isOn: $runOptions.nested)
@@ -738,8 +743,8 @@ struct SettingsView: View {
     }
 
     private func resizeDisk() {
-        guard let size = Int(diskSize), size > vm.Disk else {
-            store.errorMessage = "Enter a size larger than \(vm.Disk) GB."
+        guard let currentSize = vm.Disk, let size = Int(diskSize), size > currentSize else {
+            store.errorMessage = "Enter a size larger than the current guest capacity (\(vm.diskCapacityLabel))."
             return
         }
         store.run(["set", vm.Name, "--disk-size", "\(size)"])
@@ -849,7 +854,7 @@ struct SharingView: View {
             }
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(SettingsGlassSurface())
+            .modifier(LibraryGlassSurface())
         }
         .onAppear { shares = store.preferences.machines[vm.Name]?.shares ?? [] }
     }

@@ -4,7 +4,7 @@ import CryptoKit
 struct VM: Identifiable, Hashable, Decodable {
     let Source: String
     let Name: String
-    let Disk: Int
+    let Disk: Int?
     let Size: Int
     let Accessed: String
     let Running: Bool
@@ -12,13 +12,14 @@ struct VM: Identifiable, Hashable, Decodable {
 
     var id: String { "\(Source):\(Name)" }
     var isLocal: Bool { Source.lowercased() == "local" }
+    var diskCapacityLabel: String { Disk.map { "\($0) GB" } ?? (Running ? "Unavailable while running" : "Unavailable") }
 }
 
 struct VMDetails: Decodable {
     let OS: String
     let CPU: Int
     let Memory: Int
-    let Disk: Int
+    let Disk: Int?
     let DiskFormat: String
     let Size: String
     let Display: String
@@ -50,6 +51,8 @@ struct VMPreferences: Codable {
     var purpose: String? = nil
     var runOptions: VMRunOptions? = nil
     var displayRefit: Bool? = nil
+    // The secret lives in the local login Keychain; clones may share this ID.
+    var credentialID: String? = nil
 }
 
 struct VMDiskAttachment: Codable, Identifiable, Equatable {
@@ -375,8 +378,22 @@ struct CommandResult {
     let status: Int32
     var succeeded: Bool { status == 0 }
 
-    // Tart may fail to inspect an ASIF disk while its VM is running. A later
-    // refresh succeeds after the disk is released, so this is not actionable.
+    var redactedForActivity: CommandResult {
+        var args = arguments
+        var text = output
+        if let index = args.firstIndex(of: "--provisioning-opts"), args.indices.contains(index + 1) {
+            let options = args[index + 1]
+            if let field = options.split(separator: ",").first(where: { $0.hasPrefix("password=") }) {
+                let password = String(field.dropFirst("password=".count))
+                if !password.isEmpty { text = text.replacingOccurrences(of: password, with: "<redacted>") }
+            }
+            args[index + 1] = "<redacted>"
+        }
+        return CommandResult(arguments: args, output: text, status: status)
+    }
+
+    // Disk inspection can remain unavailable for the entire VM run. Callers
+    // must fall back to metadata rather than leave the library stale.
     var isTransientDiskImageBusy: Bool {
         !succeeded && output.contains("image info --plist ") &&
             output.localizedCaseInsensitiveContains("Resource temporarily unavailable")
@@ -392,7 +409,7 @@ enum TartProcess {
         return "tart"
     }
 
-    static func run(_ arguments: [String], input: String? = nil, onOutput: ((String) -> Void)? = nil) -> CommandResult {
+    static func run(_ arguments: [String], input: String? = nil, timeout: TimeInterval? = nil, onOutput: ((String) -> Void)? = nil) -> CommandResult {
         let process = Process()
         if executable == "tart" {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -408,6 +425,12 @@ enum TartProcess {
         process.standardInput = inputPipe
         do {
             try process.run()
+            let deadline = timeout.map { seconds in
+                let work = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
+                return work
+            }
+            defer { deadline?.cancel() }
             if let input, let data = input.data(using: .utf8) {
                 inputPipe.fileHandleForWriting.write(data)
             }

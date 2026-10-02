@@ -124,8 +124,9 @@ struct VMProvisioningSheet: View {
     @State private var fullName = ""
     @State private var username = ""
     @State private var password = ""
-    @State private var automaticLogin = false
+    @State private var automaticLogin = true
     @State private var remoteLogin = false
+    @State private var rememberLogin = true
 
     private var provisioning: GuestProvisioning {
         GuestProvisioning(fullName: fullName, username: username, password: password,
@@ -146,11 +147,16 @@ struct VMProvisioningSheet: View {
             SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
             Toggle("Log in automatically", isOn: $automaticLogin)
             Toggle("Enable Remote Login (SSH)", isOn: $remoteLogin)
-            Text("The password is sent to Tart as a process argument for this launch. Tart Library does not save it and hides it from Activity.")
+            Toggle("Remember guest login in Keychain", isOn: $rememberLogin)
+            Text("Remembered logins stay in this Mac's Keychain and can be inherited by clones. Tart's first-boot API requires the password as a launch argument; it is hidden from Activity.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Start and provision") {
+                    if rememberLogin {
+                        do { try store.saveGuestLogin(GuestCredentials(username: username, password: password), for: vm) }
+                        catch { store.errorMessage = error.localizedDescription; return }
+                    }
                     store.start(vm, provisioning: provisioning)
                     password = ""
                     dismiss()
