@@ -11,8 +11,11 @@ bin_dir="$(swift build --disable-sandbox --scratch-path .build -c release --show
 
 app_dir="$project_dir/dist/Tart Library.app"
 mkdir -p "$app_dir/Contents/MacOS"
+mkdir -p "$app_dir/Contents/Resources"
 cp "$bin_dir/TartLibrary" "$app_dir/Contents/MacOS/TartLibrary"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
+cp Resources/TartMascot.png "$app_dir/Contents/Resources/TartMascot.png"
+./scripts/build-icon.sh Resources/TartMascot.png "$app_dir/Contents/Resources/AppIcon.icns"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -22,9 +25,10 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>dev.local.tartlibrary</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Tart Library</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Tart Library connects to its local OCI registry for VM images.</string>

@@ -45,6 +45,45 @@ final class LibraryStore: ObservableObject {
     @Published var stopAfterCurrentCloneStep = false
     @Published var tartVersion = ""
     @Published var refreshing = false
+    @Published var connectionVM: VM?
+    @Published var loginVM: VM?
+    @Published var clipboardDisabledVMs: Set<String> = []
+
+    func saveGuestLogin(_ credentials: GuestCredentials, for vm: VM) throws {
+        guard credentials.isValid else { throw GuestLogin.LoginError(message: "Enter a valid guest username and a nonempty password without line breaks.") }
+        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        // Editing a clone's login must not change its base or siblings.
+        let shared = settings.credentialID.map { id in preferences.machines.contains { $0.key != vm.Name && $0.value.credentialID == id } } ?? false
+        let id = shared ? UUID().uuidString : (settings.credentialID ?? UUID().uuidString)
+        try GuestCredentialStore.save(credentials, id: id)
+        settings.credentialID = id
+        preferences.machines[vm.Name] = settings
+        try PreferenceFile.save(preferences)
+    }
+
+    func useGuestLogin(from source: String, for vm: VM) throws {
+        guard let id = preferences.machines[source]?.credentialID else { return }
+        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        settings.credentialID = id
+        preferences.machines[vm.Name] = settings
+        try PreferenceFile.save(preferences)
+    }
+
+    func forgetGuestLogin(for vm: VM) throws {
+        guard let id = preferences.machines[vm.Name]?.credentialID else { return }
+        preferences.machines[vm.Name]?.credentialID = nil
+        try PreferenceFile.save(preferences)
+        if !preferences.machines.values.contains(where: { $0.credentialID == id }) {
+            try GuestCredentialStore.delete(id: id)
+        }
+    }
+
+    func connect(_ vm: VM) {
+        guard vm.isLocal, vm.Running else { return }
+        do {
+            if try !VMConnection.openDisplay(name: vm.Name) { connectionVM = vm }
+        } catch { errorMessage = error.localizedDescription }
+    }
 
     var selectedVM: VM? { machines.first { $0.id == selectedID } }
     var isBusy: Bool { busyCount > 0 }
@@ -73,12 +112,15 @@ final class LibraryStore: ObservableObject {
 
     func refresh() {
         refreshRegistryRuntime()
-        guard !refreshing, !isBusy else { return }
+        guard !refreshing else { return }
         refreshing = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = TartProcess.run(["list", "--format", "json"])
+            let inventory = Result { try VMInventory.load() }
             let version = TartProcess.run(["--version"])
-            let decoded = result.output.data(using: .utf8).flatMap { try? JSONDecoder().decode([VM].self, from: $0) }
+            let decoded = try? inventory.get()
+            let clipboardDisabled = Set((decoded ?? []).filter {
+                $0.isLocal && $0.Running && VMRuntimeOptions.clipboardDisabled(name: $0.Name) == true
+            }.map(\.Name))
             let inferred = decoded.map { CloneInference.infer(machines: $0) } ?? [:]
             let layouts = decoded.map { machines in
                 Dictionary(uniqueKeysWithValues: machines.filter(\.isLocal).map { ($0.Name, VMDiskLayout.inspect(name: $0.Name)) })
@@ -92,8 +134,9 @@ final class LibraryStore: ObservableObject {
             DispatchQueue.main.async {
                 self.refreshing = false
                 self.tartVersion = version.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                if result.succeeded, let decoded {
+                if let decoded {
                     self.machines = decoded
+                    self.clipboardDisabledVMs = clipboardDisabled
                     self.inferredCloneSources = inferred
                     self.diskLayouts = layouts
                     self.allocatedStorage = storage
@@ -105,9 +148,9 @@ final class LibraryStore: ObservableObject {
                         self.selectedID = decoded.first(where: \.isLocal)?.id ?? decoded.first?.id
                     }
                     self.loadDetails()
-                } else if !result.isTransientDiskImageBusy {
-                    self.errorMessage = result.output.isEmpty ? "Could not read Tart's VM list." : result.output
-                    self.record(result)
+                } else if case .failure(let error) = inventory {
+                    self.errorMessage = error.localizedDescription
+                    self.record(CommandResult(arguments: ["list", "--format", "json"], output: error.localizedDescription, status: 1))
                 }
             }
         }
@@ -232,15 +275,12 @@ final class LibraryStore: ObservableObject {
         guard let vm = selectedVM, vm.isLocal else { return }
         let id = vm.id
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = TartProcess.run(["get", vm.Name, "--format", "json"])
+            let result = Result { try VMInventory.details(name: vm.Name) }
             DispatchQueue.main.async {
                 guard self.selectedID == id else { return }
-                if result.succeeded,
-                   let data = result.output.data(using: .utf8),
-                   let decoded = try? JSONDecoder().decode(VMDetails.self, from: data) {
-                    self.details = decoded
-                } else if !result.succeeded && !result.isTransientDiskImageBusy {
-                    self.errorMessage = result.output
+                switch result {
+                case .success(let details): self.details = details
+                case .failure(let error): self.errorMessage = error.localizedDescription
                 }
             }
         }
@@ -697,11 +737,8 @@ final class LibraryStore: ObservableObject {
     }
 
     private func record(_ result: CommandResult) {
-        var arguments = result.arguments
-        if let index = arguments.firstIndex(of: "--provisioning-opts"), arguments.indices.contains(index + 1) {
-            arguments[index + 1] = "<redacted>"
-        }
-        activity.insert(ActivityEntry(arguments: arguments, output: result.output, status: result.status), at: 0)
+        let safe = result.redactedForActivity
+        activity.insert(ActivityEntry(arguments: safe.arguments, output: safe.output, status: safe.status), at: 0)
         if activity.count > 100 { activity.removeLast() }
     }
 }

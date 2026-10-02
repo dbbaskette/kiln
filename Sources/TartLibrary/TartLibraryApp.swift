@@ -11,6 +11,8 @@ struct TartLibraryApp: App {
         WindowGroup("Tart Library") {
             LibraryView()
                 .environmentObject(store)
+                .tint(LibraryTheme.berry)
+                .accentColor(LibraryTheme.berry)
                 .frame(minWidth: 1120, minHeight: 680)
                 .onAppear { store.refresh() }
                 .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in
@@ -27,6 +29,12 @@ struct TartLibraryApp: App {
 }
 
 final class RegistryAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let url = Bundle.main.url(forResource: "TartMascot", withExtension: "png") {
+            NSApplication.shared.applicationIconImage = NSImage(contentsOf: url)
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if PreferenceFile.load().keepRegistryRunning != true && NativeRegistry.inspect().state == .running {
             _ = NativeRegistry.stop()
@@ -112,12 +120,11 @@ struct LibraryView: View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 27, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                    PastryMascot(size: 86)
+                        .padding(.leading, -7)
                     Text("Tart Library")
-                        .font(.system(size: 25, weight: .semibold, design: .rounded))
-                    Text("Your virtual machines")
+                        .font(.system(size: 25, weight: .bold, design: .rounded))
+                    Text("Your local VM kitchen")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -148,12 +155,14 @@ struct LibraryView: View {
                                 Text(item.rawValue).lineLimit(1)
                                 Spacer()
                                 Text("\(count(for: item))")
-                                    .foregroundStyle(.secondary)
+                                    .font(.caption.weight(.semibold)).monospacedDigit()
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(filter == item ? LibraryTheme.berry.opacity(0.12) : Color.primary.opacity(0.045), in: Capsule())
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .contentShape(Rectangle())
-                            .background(filter == item ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .background(filter == item ? LibraryTheme.berry.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
                     }
@@ -175,12 +184,12 @@ struct LibraryView: View {
             }
             .padding(12)
             .frame(minWidth: 215)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(LibraryBackdrop())
         } content: {
             VStack(spacing: 0) {
                 HStack {
                     Text(filter.rawValue)
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.system(size: 23, weight: .bold, design: .rounded))
                     Spacer()
                     if filter == .images {
                         Button("Image tools…") { showImageTools = true }
@@ -190,10 +199,18 @@ struct LibraryView: View {
                     }
                 }
                 .padding(20)
-                TextField(filter == .images ? "Search images" : "Search VMs", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(filter == .images ? "Search images" : "Search VMs", text: $search)
+                        .textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
+                    }
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 16).padding(.bottom, 14)
                 Divider()
                 if filter == .images {
                     HStack(spacing: 8) {
@@ -261,6 +278,11 @@ struct LibraryView: View {
                             VMRow(vm: vm, relationship: store.relationship(for: vm), preferences: store.preferences.machines[vm.Name])
                                 .tag(vm.id)
                                 .contextMenu { machineMenu(for: vm) }
+                                .onTapGesture(count: 2) {
+                                    store.selectedID = vm.id
+                                    if vm.Running { store.connect(vm) }
+                                }
+                                .help(vm.Running ? "Double-click to connect" : vm.Name)
                         }
                     }
                     .listStyle(.sidebar)
@@ -271,6 +293,7 @@ struct LibraryView: View {
                 }
             }
             .frame(minWidth: 330)
+            .background(LibraryBackdrop())
         } detail: {
             if filter == .images, let image = selectedImage {
                 LibraryImageDetailView(image: image) { cloneImage = image }
@@ -309,9 +332,12 @@ struct LibraryView: View {
         }
         .onChange(of: filter) { _ in selectVisibleItem() }
         .onChange(of: search) { _ in selectVisibleItem() }
+        .onChange(of: store.machines) { _ in selectVisibleItem() }
         .onChange(of: store.libraryImages) { _ in
             if filter == .images { selectVisibleItem() }
         }
+        .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
+        .sheet(item: $store.loginVM) { vm in GuestLoginSheet(vm: vm).environmentObject(store) }
         .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
         .sheet(isPresented: $showClone) {
             if let vm = store.selectedVM {
@@ -345,7 +371,7 @@ struct LibraryView: View {
             Button("Delete VM", role: .destructive) { if let vm = store.selectedVM { store.delete(vm) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("This permanently removes the selected VM from Tart.") }
-        .alert("Tart command failed", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
+        .alert("Unable to complete action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
     }
@@ -391,8 +417,14 @@ struct LibraryView: View {
     @ViewBuilder
     private func machineMenu(for vm: VM) -> some View {
         if vm.isLocal {
-            Button("Run") { store.start(vm) }
+            if vm.Running {
+                Button("Connect") { store.connect(vm) }
+                Button("Connection options…") { store.connectionVM = vm }
+            } else {
+                Button("Run") { store.start(vm) }
+            }
             Button("Clone") { store.selectedID = vm.id; showClone = true }
+            Button("Guest login…") { store.selectedID = vm.id; store.loginVM = vm }
             Button("Publish to registry…") { store.selectedID = vm.id; publishVM = vm }
             Button("Rename") { store.selectedID = vm.id; renameName = vm.Name; showRename = true }
             Button("Export…") { exportVM(vm) }
@@ -436,15 +468,18 @@ private struct VMRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: relationship != nil ? "square.on.square" : (vm.isLocal ? "desktopcomputer" : "shippingbox"))
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(vm.Running ? Color.green : Color.accentColor)
-                .frame(width: 36, height: 36)
-                .background((vm.Running ? Color.green : Color.accentColor).opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+            if relationship != nil {
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+            }
+            VMEmblem(running: vm.Running, cloned: relationship != nil, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(preferences?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
                     .lineLimit(1).truncationMode(.middle).fontWeight(.medium)
-                Text(relationship?.label ?? (vm.isLocal ? vm.State.capitalized : "Cached image"))
+                Text(relationship.map { "\($0.isInferred ? "Likely clone" : "Clone") · \($0.sourceName)" } ?? "Local virtual machine")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -454,10 +489,12 @@ private struct VMRow: View {
             }
             Spacer(minLength: 0)
             if vm.Running {
-                Circle().fill(.green).frame(width: 7, height: 7).accessibilityLabel("Running")
+                Image(systemName: "play.circle.fill")
+                    .foregroundStyle(LibraryTheme.mint).font(.system(size: 17))
+                    .accessibilityLabel("Running")
             }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 9)
         .padding(.leading, relationship == nil ? 0 : 14)
     }
 }
