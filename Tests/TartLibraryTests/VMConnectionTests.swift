@@ -4,7 +4,7 @@ import XCTest
 final class VMConnectionTests: XCTestCase {
     func testClipboardFlagInspectionPreservesArgumentBoundariesAndIgnoresEnvironment() {
         let args = ["/path with spaces/tart", "run", "--no-clipboard", "vm with spaces"]
-        let bytes = [UInt8(args.count), 0, 0, 0] + Array(("/path with spaces/tart\0\0" + args.joined(separator: "\0") + "\0PASSWORD=not-an-argument\0").utf8)
+        let bytes = [UInt8(args.count), 0, 0, 0] + Array(("/path with spaces/tart\0\0" + args.joined(separator: "\0") + "\0TEST_VALUE=not-an-argument\0").utf8)
         XCTAssertEqual(VMRuntimeOptions.arguments(from: bytes), args)
         XCTAssertNil(VMRuntimeOptions.arguments(from: [1, 0, 0, 0, 65]))
     }
