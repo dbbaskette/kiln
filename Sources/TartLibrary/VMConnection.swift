@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Darwin
 import Foundation
 import OSLog
@@ -37,8 +38,30 @@ enum VMConnection {
         } else {
             activated = app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
         }
-        guard activated else { throw ConnectionError.activationDenied }
+        if !activated {
+            guard AXIsProcessTrusted() else { throw ConnectionError.activationDenied }
+            try focusDisplay(name: name, pid: pid)
+        }
         return true
+    }
+
+    /// With the user's Accessibility permission, focus only the window belonging
+    /// to this VM. Never use a bundle-wide AppleScript target or global keystroke.
+    @MainActor static func focusDisplay(name: String, pid: pid_t) throws {
+        guard AXIsProcessTrusted() else { throw GuestSignIn.error("Enable keyboard access in Guest login, then reopen Tart Library if macOS requests it.") }
+        guard try VMInventory.runningPID(at: CloneInference.vmRoot.appendingPathComponent(name)) == pid else { throw ConnectionError.stopped }
+        let app = AXUIElementCreateApplication(pid)
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &result) == .success,
+              let windows = result as? [AXUIElement] else { throw GuestSignIn.error("macOS could not read this Tart process's windows.") }
+        let matches = windows.filter { window in
+            var title: CFTypeRef?
+            return AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success
+                && title as? String == name
+        }
+        guard matches.count == 1, let window = matches.first else { throw GuestSignIn.error("No unique Tart window matches this VM's name.") }
+        guard AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success else { throw GuestSignIn.error("macOS could not raise this VM's Tart window.") }
+        guard AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success else { throw ConnectionError.activationDenied }
     }
 
     static func address(name: String, resolver: String, run: VMInventory.Runner = { TartProcess.run($0) }) throws -> String {

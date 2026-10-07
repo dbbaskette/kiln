@@ -53,6 +53,7 @@ struct VMPreferences: Codable {
     var displayRefit: Bool? = nil
     // The secret lives in the local login Keychain; clones may share this ID.
     var credentialID: String? = nil
+    var signInOnConnect: Bool? = nil
 }
 
 struct VMDiskAttachment: Codable, Identifiable, Equatable {

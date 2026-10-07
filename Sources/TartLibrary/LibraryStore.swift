@@ -48,6 +48,57 @@ final class LibraryStore: ObservableObject {
     @Published var connectionVM: VM?
     @Published var loginVM: VM?
     @Published var clipboardDisabledVMs: Set<String> = []
+    @Published var clipboardEnabledVMs: Set<String> = []
+    @Published var signingIn: Set<String> = []
+    @Published var signInMessages: [String: String] = [:]
+
+    func setSignInOnConnect(_ enabled: Bool, for vm: VM) {
+        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        settings.signInOnConnect = enabled
+        preferences.machines[vm.Name] = settings
+        do { try PreferenceFile.save(preferences) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    func signIn(_ vm: VM, waitForAgent: Bool = false) {
+        guard vm.Running, !signingIn.contains(vm.Name) else { return }
+        do {
+            guard let id = preferences.machines[vm.Name]?.credentialID,
+                  let credentials = try GuestCredentialStore.load(id: id) else { loginVM = vm; return }
+            guard let pid = try VMInventory.runningPID(at: CloneInference.vmRoot.appendingPathComponent(vm.Name)) else {
+                throw VMConnection.ConnectionError.stopped
+            }
+            signingIn.insert(vm.Name)
+            signInMessages[vm.Name] = "Checking guest login…"
+            Task.detached(priority: .userInitiated) {
+                let message: String
+                do {
+                    message = try await GuestSignIn.signIn(vmName: vm.Name, credentials: credentials, waitForAgent: waitForAgent) { password in
+                        try await GuestKeyboard.typePassword(password, vmName: vm.Name, expectedPID: pid)
+                    }
+                } catch { message = error.localizedDescription }
+                await MainActor.run {
+                    self.signingIn.remove(vm.Name)
+                    self.signInMessages[vm.Name] = message
+                }
+            }
+        } catch { signInMessages[vm.Name] = error.localizedDescription }
+    }
+
+    private func signInAfterStart(name: String) {
+        Task {
+            // Wait for launch inventory to identify this exact VM. Password
+            // submission is never retried while waiting for the guest agent.
+            for _ in 0..<20 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if let vm = machines.first(where: { $0.Name == name && $0.Running }) {
+                    signIn(vm, waitForAgent: true)
+                    return
+                }
+            }
+            signInMessages[name] = "The VM did not become ready for automatic sign-in. Choose Connect after it starts."
+        }
+    }
 
     func saveGuestLogin(_ credentials: GuestCredentials, for vm: VM) throws {
         guard credentials.isValid else { throw GuestLogin.LoginError(message: "Enter a valid guest username and a nonempty password without line breaks.") }
@@ -81,7 +132,9 @@ final class LibraryStore: ObservableObject {
     func connect(_ vm: VM) {
         guard vm.isLocal, vm.Running else { return }
         do {
-            if try !VMConnection.openDisplay(name: vm.Name) { connectionVM = vm }
+            if try !VMConnection.openDisplay(name: vm.Name) { connectionVM = vm; return }
+            if preferences.machines[vm.Name]?.credentialID != nil,
+               preferences.machines[vm.Name]?.signInOnConnect != false { signIn(vm) }
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -118,9 +171,13 @@ final class LibraryStore: ObservableObject {
             let inventory = Result { try VMInventory.load() }
             let version = TartProcess.run(["--version"])
             let decoded = try? inventory.get()
-            let clipboardDisabled = Set((decoded ?? []).filter {
-                $0.isLocal && $0.Running && VMRuntimeOptions.clipboardDisabled(name: $0.Name) == true
-            }.map(\.Name))
+            let clipboardOptions = Dictionary(uniqueKeysWithValues: (decoded ?? []).filter {
+                $0.isLocal && $0.Running
+            }.compactMap { vm -> (String, Bool)? in
+                VMRuntimeOptions.clipboardDisabled(name: vm.Name).map { (vm.Name, $0) }
+            })
+            let clipboardDisabled = Set(clipboardOptions.filter { $0.value }.keys)
+            let clipboardEnabled = Set(clipboardOptions.filter { !$0.value }.keys)
             let inferred = decoded.map { CloneInference.infer(machines: $0) } ?? [:]
             let layouts = decoded.map { machines in
                 Dictionary(uniqueKeysWithValues: machines.filter(\.isLocal).map { ($0.Name, VMDiskLayout.inspect(name: $0.Name)) })
@@ -137,6 +194,7 @@ final class LibraryStore: ObservableObject {
                 if let decoded {
                     self.machines = decoded
                     self.clipboardDisabledVMs = clipboardDisabled
+                    self.clipboardEnabledVMs = clipboardEnabled
                     self.inferredCloneSources = inferred
                     self.diskLayouts = layouts
                     self.allocatedStorage = storage
@@ -393,6 +451,10 @@ final class LibraryStore: ObservableObject {
             }
             run(args) { success in
                 if success && settings.runOptions?.suspendable == true { self.suspendableRunningNames.insert(name) }
+                if success, !headless, !recovery, provisioning == nil,
+                   settings.credentialID != nil, settings.signInOnConnect != false {
+                    self.signInAfterStart(name: name)
+                }
             }
         } catch { errorMessage = error.localizedDescription }
     }

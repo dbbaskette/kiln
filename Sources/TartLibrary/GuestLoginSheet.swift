@@ -1,4 +1,6 @@
 import AppKit
+import CoreGraphics
+import ApplicationServices
 import SwiftUI
 
 struct GuestLoginSheet: View {
@@ -42,6 +44,27 @@ struct GuestLoginSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text("New clones made in Tart Library inherit the saved login. You can give a clone its own login without changing its base.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Sign in with saved password on start or connect", isOn: Binding(
+                    get: { store.preferences.machines[vm.Name]?.signInOnConnect != false },
+                    set: { store.setSignInOnConnect($0, for: vm) }
+                ))
+                Text("Unlocks the matching macOS guest account through its Tart window. Requires the guest agent, a U.S. guest keyboard, and macOS Accessibility permission for Tart Library.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Enable keyboard access…") {
+                        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+                        _ = CGRequestPostEventAccess()
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    }
+                    Button("Sign in now") {
+                        do { try store.saveGuestLogin(credentials, for: vm); store.signIn(vm) }
+                        catch { message = error.localizedDescription }
+                    }
+                    .disabled(!vm.Running || !credentials.isValid || store.signingIn.contains(vm.Name))
+                }
+                if let status = store.signInMessages[vm.Name] {
+                    Text(status).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     if saved {
                         Button("Forget login") {
