@@ -52,16 +52,43 @@ struct LibraryGlassSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     func body(content: Content) -> some View {
         content.background {
-            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             shape.fill(.regularMaterial)
                 .overlay {
                     shape.fill(Color(nsColor: .controlBackgroundColor).opacity(reduceTransparency ? 1 : 0.15))
                 }
                 .overlay {
-                    shape.strokeBorder(.white.opacity(scheme == .dark ? 0.12 : 0.85), lineWidth: 1)
+                    shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 1)
                 }
-                .shadow(color: .black.opacity(scheme == .dark ? 0.12 : 0.04), radius: 14, y: 5)
         }
+    }
+}
+
+struct LibraryOperationStrip: View {
+    let operation: OperationStatus
+    let showActivity: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if operation.finishedAt == nil { ProgressView().controlSize(.small) }
+            else {
+                Image(systemName: operation.succeeded == true ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(operation.succeeded == true ? LibraryTheme.mint : LibraryTheme.berry)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(operation.title).font(.callout.weight(.semibold))
+                Text(operation.stage).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 12)
+            if let progress = operation.progress, operation.finishedAt == nil {
+                ProgressView(value: progress).frame(width: 120)
+                    .accessibilityLabel(operation.progressSummary ?? "Operation progress")
+            }
+            Button("Show activity", action: showActivity)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 }
 

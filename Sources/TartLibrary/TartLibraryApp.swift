@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct TartLibraryApp: App {
     @NSApplicationDelegateAdaptor(RegistryAppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore()
+    @FocusedValue(\.libraryActions) private var libraryActions
 
     var body: some Scene {
         WindowGroup("Tart Library") {
@@ -13,7 +14,7 @@ struct TartLibraryApp: App {
                 .environmentObject(store)
                 .tint(LibraryTheme.berry)
                 .accentColor(LibraryTheme.berry)
-                .frame(minWidth: 1120, minHeight: 680)
+                .frame(minWidth: 960, minHeight: 640)
                 .onAppear { store.refresh() }
                 .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in
                     store.refresh()
@@ -21,10 +22,39 @@ struct TartLibraryApp: App {
         }
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("New Virtual Machine…") { libraryActions?.create() }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(libraryActions == nil || store.isBusy)
+                Button("Import Virtual Machine…") { libraryActions?.importVM() }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(libraryActions == nil || store.isBusy)
+                Divider()
                 Button("Refresh library") { store.refresh() }
                     .keyboardShortcut("r", modifiers: .command)
             }
+            CommandGroup(after: .textEditing) {
+                Button("Search Library") { libraryActions?.search() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(libraryActions == nil)
+            }
         }
+    }
+}
+
+private struct LibraryActions {
+    let create: () -> Void
+    let importVM: () -> Void
+    let search: () -> Void
+}
+
+private struct LibraryActionsKey: FocusedValueKey {
+    typealias Value = LibraryActions
+}
+
+private extension FocusedValues {
+    var libraryActions: LibraryActions? {
+        get { self[LibraryActionsKey.self] }
+        set { self[LibraryActionsKey.self] = newValue }
     }
 }
 
@@ -60,8 +90,24 @@ private enum LibraryFilter: String, CaseIterable {
 
 enum DetailTab: String, CaseIterable {
     case overview = "Overview"
-    case settings = "Settings"
+    case general = "General"
+    case compute = "Hardware"
+    case storage = "Storage"
+    case network = "Network"
+    case boot = "Devices"
     case sharing = "Sharing"
+
+    var icon: String {
+        switch self {
+        case .overview: return "rectangle.grid.1x2"
+        case .general: return "info.circle"
+        case .compute: return "cpu"
+        case .storage: return "internaldrive"
+        case .network: return "network"
+        case .boot: return "power"
+        case .sharing: return "folder"
+        }
+    }
 }
 
 struct LibraryView: View {
@@ -73,6 +119,8 @@ struct LibraryView: View {
     @State private var showClone = false
     @State private var showRename = false
     @State private var showDelete = false
+    @State private var deleteVM: VM?
+    @State private var renameVM: VM?
     @State private var showAdvanced = false
     @State private var showActivity = false
     @State private var showImageTools = false
@@ -80,6 +128,7 @@ struct LibraryView: View {
     @State private var cloneImage: LibraryImage?
     @State private var publishVM: VM?
     @State private var renameName = ""
+    @FocusState private var searchFocused: Bool
 
     private var filteredMachines: [VM] {
         let matches = store.machines.filter { vm in
@@ -118,18 +167,16 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationSplitView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    PastryMascot(size: 86)
-                        .padding(.leading, -7)
-                    Text("Tart Library")
-                        .font(.system(size: 25, weight: .bold, design: .rounded))
-                    Text("Your local VM kitchen")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    PastryMascot(size: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Tart Library").font(.system(size: 19, weight: .semibold, design: .rounded))
+                        Text("Virtual machines & images").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 18)
+                .padding(16)
 
                 VStack(spacing: 3) {
                     ForEach(LibraryFilter.allCases, id: \.self) { item in
@@ -167,42 +214,27 @@ struct LibraryView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                Spacer()
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
                 Divider()
-                Button {
-                    showAdvanced = true
-                } label: {
-                    Label("Tart commands", systemImage: "terminal")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 12)
-                Text(store.tartVersion.isEmpty ? "Tart CLI" : "Tart \(store.tartVersion)")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 12)
-            }
-            .padding(12)
-            .frame(minWidth: 215)
-            .background(LibraryBackdrop())
-        } content: {
-            VStack(spacing: 0) {
                 HStack {
-                    Text(filter.rawValue)
-                        .font(.system(size: 23, weight: .bold, design: .rounded))
+                    Text(filter.rawValue).font(.subheadline.weight(.semibold))
                     Spacer()
                     if filter == .images {
                         Button("Image tools…") { showImageTools = true }
+                            .font(.caption)
                     }
                     if filter == .images ? store.refreshingRegistry : store.refreshing {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 10)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(filter == .images ? "Search images" : "Search VMs", text: $search)
                         .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .accessibilityLabel(filter == .images ? "Search images" : "Search virtual machines")
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
@@ -210,7 +242,7 @@ struct LibraryView: View {
                 }
                 .padding(10)
                 .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 16).padding(.bottom, 14)
+                .padding(.horizontal, 14).padding(.bottom, 12)
                 Divider()
                 if filter == .images {
                     HStack(spacing: 8) {
@@ -271,6 +303,13 @@ struct LibraryView: View {
                             : store.machines.isEmpty ? "Create a VM or clone a Tart image to get started."
                             : "Try a different search or library filter."
                     )
+                    if search.isEmpty {
+                        Button(filter == .running ? "Browse local VMs" : "New VM…") {
+                            if filter == .running { filter = .all } else { showCreate = true }
+                        }.padding(.bottom, 24)
+                    } else {
+                        Button("Clear search") { search = "" }.padding(.bottom, 24)
+                    }
                     Spacer(minLength: 0)
                 } else {
                     List(selection: $store.selectedID) {
@@ -278,11 +317,7 @@ struct LibraryView: View {
                             VMRow(vm: vm, relationship: store.relationship(for: vm), preferences: store.preferences.machines[vm.Name])
                                 .tag(vm.id)
                                 .contextMenu { machineMenu(for: vm) }
-                                .onTapGesture(count: 2) {
-                                    store.selectedID = vm.id
-                                    if vm.Running { store.connect(vm) }
-                                }
-                                .help(vm.Running ? "Double-click to connect" : vm.Name)
+                                .help(vm.Name)
                         }
                     }
                     .listStyle(.sidebar)
@@ -291,8 +326,18 @@ struct LibraryView: View {
                         store.loadDetails()
                     }
                 }
+                Divider()
+                HStack {
+                    Button { showAdvanced = true } label: { Label("Tart commands", systemImage: "terminal") }
+                        .buttonStyle(.plain)
+                    Spacer()
+                    Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "local"))")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .help("Tart CLI \(store.tartVersion)")
+                }
+                .font(.caption).padding(16)
             }
-            .frame(minWidth: 330)
+            .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 440)
             .background(LibraryBackdrop())
         } detail: {
             if filter == .images, let image = selectedImage {
@@ -305,9 +350,10 @@ struct LibraryView: View {
                 }, onPublish: {
                     publishVM = vm
                 }, onRename: {
+                    renameVM = vm
                     renameName = vm.Name
                     showRename = true
-                }, onDelete: { showDelete = true }, onNavigateToBase: { name in
+                }, onDelete: { deleteVM = vm; showDelete = true }, onNavigateToBase: { name in
                     filter = .all
                     search = ""
                     store.selectedID = "local:\(name)"
@@ -317,17 +363,29 @@ struct LibraryView: View {
                 emptyState("Select a virtual machine", message: "Choose a VM from the library to see its settings and controls.")
             }
         }
+        .navigationSplitViewStyle(.balanced)
+        .focusedSceneValue(\.libraryActions, LibraryActions(
+            create: { showCreate = true }, importVM: importVM, search: { searchFocused = true }
+        ))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let operation = store.operation {
+                LibraryOperationStrip(operation: operation) { showActivity = true }
+            }
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { showActivity = true } label: {
-                    Image(systemName: store.operation?.finishedAt == nil && store.operation != nil
+                    Label("Activity", systemImage: store.operation?.finishedAt == nil && store.operation != nil
                           ? "arrow.triangle.2.circlepath.circle.fill" : "clock.arrow.circlepath")
                 }.help("Activity and operation progress")
+
                 Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh library")
                 Button { importVM() } label: { Image(systemName: "square.and.arrow.down") }
                     .help("Import a .tvm file")
+                    .disabled(store.isBusy)
                 Button { showCreate = true } label: { Label("New VM", systemImage: "plus") }
+                    .disabled(store.isBusy)
             }
         }
         .onChange(of: filter) { _ in selectVisibleItem() }
@@ -362,15 +420,17 @@ struct LibraryView: View {
         .sheet(isPresented: $showAdvanced) { AdvancedSheet().environmentObject(store) }
         .sheet(isPresented: $showActivity) { OperationPanel().environmentObject(store) }
         .sheet(isPresented: $showImageTools) { ImageToolsSheet().environmentObject(store) }
-        .alert("Rename VM", isPresented: $showRename) {
+        .alert("Rename VM", isPresented: $showRename, presenting: renameVM) { vm in
             TextField("VM name", text: $renameName)
-            Button("Rename") { if let vm = store.selectedVM { store.rename(vm, to: renameName) } }
+            Button("Rename") { store.rename(vm, to: renameName) }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Delete VM?", isPresented: $showDelete) {
-            Button("Delete VM", role: .destructive) { if let vm = store.selectedVM { store.delete(vm) } }
+        .alert("Delete VM?", isPresented: $showDelete, presenting: deleteVM) { vm in
+            Button("Delete VM", role: .destructive) { store.delete(vm) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("This permanently removes the selected VM from Tart.") }
+        } message: { vm in
+            Text("Delete \(vm.Name) and its disk files? This cannot be undone. Other VMs are kept. Stacked clones may still need the immutable OCI image.")
+        }
         .alert("Unable to complete action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
@@ -421,15 +481,16 @@ struct LibraryView: View {
                 Button("Connect") { store.connect(vm) }
                 Button("Connection options…") { store.connectionVM = vm }
             } else {
-                Button("Run") { store.start(vm) }
+                Button("Start VM") { store.start(vm) }.disabled(store.isBusy)
             }
-            Button("Clone") { store.selectedID = vm.id; showClone = true }
+            Button("Clone…") { store.selectedID = vm.id; showClone = true }.disabled(store.isBusy || vm.Running)
             Button("Guest login…") { store.selectedID = vm.id; store.loginVM = vm }
-            Button("Publish to registry…") { store.selectedID = vm.id; publishVM = vm }
-            Button("Rename") { store.selectedID = vm.id; renameName = vm.Name; showRename = true }
-            Button("Export…") { exportVM(vm) }
+            Button("Publish to registry…") { store.selectedID = vm.id; publishVM = vm }.disabled(store.isBusy || vm.Running)
+            Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running)
+            Button("Export…") { exportVM(vm) }.disabled(store.isBusy || vm.Running)
+            Button("Show in Finder") { NSWorkspace.shared.selectFile(CloneInference.vmRoot.appendingPathComponent(vm.Name).path, inFileViewerRootedAtPath: "") }
             Divider()
-            Button("Delete…", role: .destructive) { store.selectedID = vm.id; showDelete = true }
+            Button("Delete…", role: .destructive) { deleteVM = vm; showDelete = true }.disabled(store.isBusy || vm.Running)
         } else {
             Button("Clone to local VM…") { store.selectedID = vm.id; showClone = true }
         }
@@ -478,8 +539,8 @@ private struct VMRow: View {
             VMEmblem(running: vm.Running, cloned: relationship != nil, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(preferences?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
-                    .lineLimit(1).truncationMode(.middle).fontWeight(.medium)
-                Text(relationship.map { "\($0.isInferred ? "Likely clone" : "Clone") · \($0.sourceName)" } ?? "Local virtual machine")
+                    .lineLimit(2).truncationMode(.middle).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                Text(relationship.map { "\($0.isInferred ? "Likely clone" : "Clone") · \($0.sourceName)" } ?? (preferences?.purpose.flatMap { $0.isEmpty ? nil : $0 } ?? "Local VM"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -489,9 +550,10 @@ private struct VMRow: View {
             }
             Spacer(minLength: 0)
             if vm.Running {
-                Image(systemName: "play.circle.fill")
-                    .foregroundStyle(LibraryTheme.mint).font(.system(size: 17))
-                    .accessibilityLabel("Running")
+                Label("Running", systemImage: "circle.fill")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(LibraryTheme.mint).font(.system(size: 9))
+                    .help("Running")
             }
         }
         .padding(.vertical, 9)

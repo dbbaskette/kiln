@@ -15,15 +15,16 @@ struct VMDetailView: View {
     @State private var showExec = false
     @State private var showProvisioning = false
     @State private var showCloneOriginEditor = false
+    @State private var confirmStop = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .top, spacing: 20) {
-                    VMEmblem(running: vm.Running, cloned: store.relationship(for: vm) != nil, size: 76)
+                    VMEmblem(running: vm.Running, cloned: store.relationship(for: vm) != nil, size: 64)
                     VStack(alignment: .leading, spacing: 7) {
                         Text(store.preferences.machines[vm.Name]?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .font(.system(size: 25, weight: .semibold, design: .rounded))
                             .lineLimit(2).minimumScaleFactor(0.85)
                             .textSelection(.enabled)
                         if store.preferences.machines[vm.Name]?.displayName?.isEmpty == false {
@@ -48,51 +49,31 @@ struct VMDetailView: View {
                     Spacer(minLength: 0)
                 }
 
-                HStack(spacing: 10) {
-                    if vm.isLocal {
-                        if vm.Running {
-                            Button { store.connect(vm) } label: { Label("Connect", systemImage: "macwindow") }
-                                .buttonStyle(.borderedProminent)
-                                .help("Open this VM's desktop window")
-                            Menu {
-                                Button("Connection options…") { store.connectionVM = vm }
-                            } label: { Image(systemName: "chevron.down") }
-                            .menuIndicator(.hidden).fixedSize().help("Screen Sharing and SSH")
-                            Button { showExec = true } label: { Label("Command…", systemImage: "terminal") }
-                            Menu("Actions") {
-                                Button("Clone…", action: onClone)
-                                Button("Publish…", action: onPublish)
-                                Button("Guest login…") { store.loginVM = vm }
-                                Divider()
-                                if store.suspendableRunningNames.contains(vm.Name) {
-                                    Button("Suspend") { store.run(["suspend", vm.Name]) }
-                                }
-                                Button("Stop VM") { store.run(["stop", vm.Name]) }
-                            }
-                            .fixedSize()
-                        } else {
-                            Button { store.start(vm) } label: { Label("Run VM", systemImage: "play.fill") }
-                                .buttonStyle(.borderedProminent)
-                            Menu {
-                                Button("Run without a display") { store.start(vm, headless: true) }
-                                Button("Run in recovery") { store.start(vm, recovery: true) }
-                                if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
-                                   store.details?.OS.lowercased() == "darwin" {
-                                    Button("First boot provisioning…") { showProvisioning = true }
-                                }
-                            } label: { Image(systemName: "chevron.down") }
-                            .menuIndicator(.hidden).fixedSize()
-                        }
-                        if !vm.Running {
-                            Button { onClone() } label: { Label("Clone", systemImage: "square.on.square") }
-                            Button { onPublish() } label: { Label("Publish", systemImage: "arrow.up.to.line") }
-                        }
-                    } else {
-                        Button { onClone() } label: { Label("Clone to local VM", systemImage: "square.on.square") }
-                            .buttonStyle(.borderedProminent)
+                ViewThatFits(in: .horizontal) {
+                    vmActions
+                    vmActions.fixedSize(horizontal: false, vertical: true)
+                }
+
+                if vm.Running {
+                    HStack {
+                        Label(store.clipboardEnabledVMs.contains(vm.Name) ? "Clipboard sharing on"
+                              : store.clipboardDisabledVMs.contains(vm.Name) ? "Clipboard sharing off"
+                              : "Clipboard status unavailable", systemImage: "clipboard")
+                        Spacer()
+                        Button("Clipboard settings") { tab = .boot }.buttonStyle(.link)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help("Clipboard sharing defaults to on. The guest agent must be installed and running. Launch options apply on the next start.")
+                }
+
+                if let message = store.signInMessages[vm.Name] {
+                    HStack(alignment: .top) {
+                        if store.signingIn.contains(vm.Name) { ProgressView().controlSize(.small) }
+                        Text(message).font(.callout).textSelection(.enabled)
+                        Spacer()
+                        Button("Guest login…") { store.loginVM = vm }
                     }
                 }
-                .controlSize(.large)
 
                 if store.clipboardDisabledVMs.contains(vm.Name) {
                     HStack(alignment: .top, spacing: 9) {
@@ -109,46 +90,41 @@ struct VMDetailView: View {
                 }
 
                 if vm.isLocal {
-                    Picker("Details", selection: $tab) {
-                        ForEach(DetailTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(DetailTab.allCases, id: \.self) { item in
+                                Button { tab = item } label: {
+                                    Label(item.rawValue, systemImage: item.icon)
+                                        .font(.subheadline.weight(tab == item ? .semibold : .regular))
+                                        .padding(.horizontal, 12).padding(.vertical, 10)
+                                        .foregroundStyle(tab == item ? Color.accentColor : .secondary)
+                                        .background(tab == item ? Color.accentColor.opacity(0.1) : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 9))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(tab == item ? .isSelected : [])
+                            }
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    Divider()
                     switch tab {
                     case .overview: overview.padding(22).modifier(LibraryGlassSurface())
-                    case .settings: SettingsView(vm: vm)
+                    case .general: SettingsView(vm: vm, section: .general)
+                    case .compute: SettingsView(vm: vm, section: .compute)
+                    case .storage: SettingsView(vm: vm, section: .storage)
+                    case .network: SettingsView(vm: vm, section: .network)
+                    case .boot: SettingsView(vm: vm, section: .boot)
                     case .sharing: SharingView(vm: vm)
                     }
                 } else {
                     overview
                 }
             }
-            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: 920, alignment: .leading)
             .padding(26)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(LibraryBackdrop())
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if vm.isLocal {
-                        if vm.Running {
-                            Button("Connect") { store.connect(vm) }
-                            Button("Connection options…") { store.connectionVM = vm }
-                            Divider()
-                        }
-                        Button("Rename…", action: onRename)
-                        Button("Guest login…") { store.loginVM = vm }
-                        Button("Publish to registry…", action: onPublish)
-                        Button("Get IP address") { store.run(["ip", vm.Name], refreshAfter: false) }
-                        Divider()
-                        Button("Delete…", role: .destructive, action: onDelete)
-                    } else {
-                        Button("Clone to local VM…", action: onClone)
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }
-            }
-        }
         .onAppear { cloneSource = store.relationship(for: vm)?.sourceName ?? "" }
         .onChange(of: vm.Name) { _ in
             cloneSource = store.relationship(for: vm)?.sourceName ?? ""
@@ -156,25 +132,87 @@ struct VMDetailView: View {
         .onChange(of: store.inferredCloneSources) { _ in
             cloneSource = store.relationship(for: vm)?.sourceName ?? ""
         }
+        .alert("Stop \(vm.Name)?", isPresented: $confirmStop) {
+            Button("Stop VM", role: .destructive) { store.run(["stop", vm.Name]) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Tart will stop this VM. Unsaved work may be lost. To shut down gracefully, use Shut Down inside the guest.")
+        }
         .sheet(isPresented: $showExec) { VMExecSheet(vm: vm).environmentObject(store) }
         .sheet(isPresented: $showProvisioning) { VMProvisioningSheet(vm: vm).environmentObject(store) }
+    }
+
+    private var vmActions: some View {
+        HStack(spacing: 10) {
+            Button {
+                if vm.Running { store.connect(vm) } else { store.start(vm) }
+            } label: {
+                Label(vm.Running ? "Open desktop" : vm.State.lowercased() == "suspended" ? "Resume VM" : "Start VM",
+                      systemImage: vm.Running ? "macwindow" : "play.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(store.signingIn.contains(vm.Name) || (!vm.Running && store.isBusy))
+            .help(vm.Running ? "Connect to this VM's desktop" : "Start using saved launch options")
+            if vm.Running {
+                Button { confirmStop = true } label: { Label("Stop", systemImage: "stop.fill") }
+                    .disabled(store.isBusy)
+            } else {
+                Button(action: onClone) { Label("Clone…", systemImage: "square.on.square") }
+                    .disabled(store.isBusy)
+            }
+            Menu {
+                if vm.Running {
+                    Button("Screen Sharing & SSH…") { store.connectionVM = vm }
+                    Button("Run command in guest…") { showExec = true }
+                    if store.suspendableRunningNames.contains(vm.Name) {
+                        Button("Suspend VM") { store.run(["suspend", vm.Name]) }.disabled(store.isBusy)
+                    }
+                } else {
+                    Button("Start without a display") { store.start(vm, headless: true) }.disabled(store.isBusy)
+                    Button("Start in recovery") { store.start(vm, recovery: true) }.disabled(store.isBusy)
+                    if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
+                       store.details?.OS.lowercased() == "darwin" {
+                        Button("First boot provisioning…") { showProvisioning = true }.disabled(store.isBusy)
+                    }
+                    Divider()
+                    Button("Publish to registry…", action: onPublish).disabled(store.isBusy)
+                    Button("Rename VM…", action: onRename).disabled(store.isBusy)
+                }
+                Button("Guest login…") { store.loginVM = vm }
+                Divider()
+                Button("Show in Finder") {
+                    NSWorkspace.shared.selectFile(CloneInference.vmRoot.appendingPathComponent(vm.Name).path,
+                                                  inFileViewerRootedAtPath: "")
+                }
+                Button("Get IP address") { store.run(["ip", vm.Name], refreshAfter: false) }.disabled(store.isBusy)
+                Divider()
+                Button("Delete VM…", role: .destructive, action: onDelete).disabled(vm.Running || store.isBusy)
+            } label: { Label("More", systemImage: "ellipsis") }
+            .fixedSize()
+            Spacer(minLength: 0)
+        }
+        .controlSize(.large)
     }
 
     private var overview: some View {
         VStack(alignment: .leading, spacing: 19) {
             Text("At a glance").font(.title3.weight(.semibold))
             HStack(alignment: .top, spacing: 26) {
-                metric("Guest disk", value: vm.diskCapacityLabel)
+                metric("Guest capacity", value: vm.Disk.map { "\($0) GB" } ?? "Not reported")
                 metric("On this Mac", value: store.allocatedStorage[vm.Name].map { VMStorageUsage.format($0) }
                     ?? (vm.Size == 0 ? "<1 GB" : "\(vm.Size) GB"))
                 metric("Last accessed", value: accessText)
             }
+            if vm.Disk == nil {
+                Text("Tart does not report guest capacity for this VM right now. Storage on this Mac is measured separately.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let details = store.details, vm.isLocal {
                 Divider()
                 VStack(spacing: 12) {
-                    detailRow("Operating system", details.OS)
+                    detailRow("Operating system", details.OS.lowercased() == "darwin" ? "macOS" : details.OS.capitalized)
                     detailRow("Processors", "\(details.CPU)")
-                    detailRow("Memory", "\(details.Memory) MB")
+                    detailRow("Memory", ByteCountFormatter.string(fromByteCount: Int64(details.Memory) * 1_048_576, countStyle: .memory))
                     detailRow("Display", details.Display)
                     detailRow("Disk format", details.DiskFormat.uppercased())
                     if let layout = store.diskLayouts[vm.Name] {
@@ -207,6 +245,8 @@ struct VMDetailView: View {
                 }
                 if store.relationship(for: vm) != nil || store.diskLayouts[vm.Name] == .stacked || showCloneOriginEditor {
                     Text("Cloned from").font(.title3.weight(.semibold))
+                    DisclosureGroup("Edit clone origin") {
+                        VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         TextField("Local VM or remote image", text: $cloneSource)
                             .textFieldStyle(.roundedBorder)
@@ -221,6 +261,8 @@ struct VMDetailView: View {
                          ? "This is inferred from matching Tart configuration and creation order. Save to confirm or change it."
                          : "This records where the VM came from. Tart does not record a clone's parent.")
                         .font(.caption).foregroundStyle(.secondary)
+                        }.padding(.top, 10)
+                    }
                 } else {
                     Text("Base VM").font(.title3.weight(.semibold))
                     Button("Record a clone origin…") { showCloneOriginEditor = true }.buttonStyle(.link)
@@ -238,9 +280,6 @@ struct VMDetailView: View {
                         Text(imageReference).font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
-                Text("Folder shares and run options take effect the next time this VM starts.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -327,7 +366,7 @@ struct LibraryImageDetailView: View {
                 Text("Tags and digests can name the same OCI image. A stacked clone keeps the image as its immutable base and writes to a private overlay.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: 920, alignment: .leading)
             .padding(30)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
@@ -343,7 +382,7 @@ struct LibraryImageDetailView: View {
     }
 }
 
-private enum SettingsSection: String, CaseIterable, Identifiable {
+enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case compute = "Compute & display"
     case storage = "Storage"
@@ -400,7 +439,7 @@ private struct SettingsGlassField: ViewModifier {
 struct SettingsView: View {
     @EnvironmentObject private var store: LibraryStore
     let vm: VM
-    @State private var section: SettingsSection = .general
+    let section: SettingsSection
     @State private var displayName = ""
     @State private var note = ""
     @State private var purpose = ""
@@ -416,30 +455,6 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Settings")
-                .font(.system(size: 23, weight: .semibold, design: .rounded))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(SettingsSection.allCases) { item in
-                        Button {
-                            section = item
-                        } label: {
-                            Label(item.tabTitle, systemImage: item.icon)
-                                .font(.subheadline.weight(section == item ? .semibold : .medium))
-                                .foregroundStyle(section == item ? Color.accentColor : Color.primary.opacity(0.75))
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 9)
-                                .background(section == item ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.035),
-                                            in: Capsule())
-                                .overlay {
-                                    Capsule().strokeBorder(section == item ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.055), lineWidth: 1)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(section == item ? .isSelected : [])
-                    }
-                }
-            }
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 13) {
                     Image(systemName: section.icon)
@@ -545,13 +560,16 @@ struct SettingsView: View {
                     TextField("Memory", text: $memory).modifier(SettingsGlassField())
                 }
             }
+            .disabled(vm.Running || store.details == nil)
             labeledField("Display resolution") {
                 TextField("1920x1080", text: $display).modifier(SettingsGlassField())
-            }
+            }.disabled(vm.Running || store.details == nil)
             settingToggle("Fit display to window", isOn: $refit)
+                .disabled(vm.Running || store.details == nil)
                 .onChange(of: refit) { _ in refitTouched = true }
-            saveAction("Save compute settings") { saveCompute() }
-                .disabled(vm.Running)
+            Text("Memory is in MB. 1024 MB = 1 GB.").font(.caption).foregroundStyle(.secondary)
+            saveAction("Save hardware") { saveCompute() }
+                .disabled(vm.Running || store.isBusy || store.details == nil)
             Divider()
             DisclosureGroup("Advanced identity") {
                 VStack(alignment: .leading, spacing: 10) {
@@ -607,6 +625,8 @@ struct SettingsView: View {
 
     private var networkSection: some View {
         VStack(alignment: .leading, spacing: 16) {
+            launchTiming
+
             labeledField("Connection") {
                 Picker("Connection", selection: $runOptions.network) {
                     ForEach(VMRunOptions.Network.allCases) { option in Text(option.rawValue).tag(option) }
@@ -614,6 +634,7 @@ struct SettingsView: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
             }
+            Text(networkExplanation).font(.callout).foregroundStyle(.secondary)
             if runOptions.network == .bridged {
                 labeledField("Mac network interface") {
                     TextField("en0 or Wi-Fi", text: $runOptions.bridgedInterface)
@@ -644,6 +665,8 @@ struct SettingsView: View {
 
     private var bootSection: some View {
         VStack(alignment: .leading, spacing: 16) {
+            launchTiming
+
             Text("Attached media").font(.subheadline.weight(.semibold))
             if runOptions.disks.isEmpty {
                 Label("No disks or installer media attached", systemImage: "opticaldisc")
@@ -709,6 +732,21 @@ struct SettingsView: View {
                 }.padding(.top, 10)
             }
             saveAction("Save boot options") { store.saveRunOptions(runOptions, for: vm) }
+        }
+    }
+
+    private var launchTiming: some View {
+        Label(vm.Running ? "Saved changes apply the next time this VM starts." : "Used when you start this VM from Tart Library.",
+              systemImage: vm.Running ? "clock.arrow.circlepath" : "info.circle")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
+    private var networkExplanation: String {
+        switch runOptions.network {
+        case .shared: return "Share your Mac's connection. A good default for most VMs."
+        case .hostOnly: return "Connect to your Mac and other host-only guests without Internet access."
+        case .bridged: return "Appear as a separate computer on your network using a Mac network interface."
+        case .softnet: return "Use Softnet for port forwarding and network rules. Requires Softnet on your Mac."
         }
     }
 
@@ -788,15 +826,23 @@ struct SharingView: View {
                         .background(Color.accentColor.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Folders available in this VM").font(.title3.weight(.semibold))
+                        Text("Folders configured for launch").font(.title3.weight(.semibold))
                         Text("Changes apply on the next run from Tart Library.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
                 Divider()
+                if vm.Running {
+                    Label("This VM is running. Adding or removing a folder here saves a change for its next launch; it does not change the current mounts.", systemImage: "clock.arrow.circlepath")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Clipboard sharing does not transfer files through Tart's built-in display. Use a shared folder for files; changes to files inside an already-mounted folder appear while the VM runs.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if shares.isEmpty {
-                    Label("No folders shared", systemImage: "folder.badge.plus")
+                    Label("No folders configured for launch", systemImage: "folder.badge.plus")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -817,6 +863,7 @@ struct SharingView: View {
                             store.saveShares(shares, for: vm)
                         } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove shared folder \(share.name)")
                     }
                     .padding(12)
                     .background(Color.primary.opacity(0.035),
@@ -845,9 +892,10 @@ struct SharingView: View {
                             in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 HStack {
                     Spacer()
-                    Button("Add shared folder") { addShare() }
+                    Button(vm.Running ? "Save folder for next launch" : "Add shared folder") { addShare() }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || path.isEmpty)
                 }
                 Text("macOS guests mount shares under /Volumes/My Shared Files. Linux guests can mount the virtiofs tag manually.")
                     .font(.caption).foregroundStyle(.secondary)

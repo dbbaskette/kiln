@@ -1,6 +1,6 @@
 # Tart Library
 
-A native macOS library for [Tart](https://tart.run/) VMs, with a three-pane layout inspired by [UTM's VM library](https://docs.getutm.app/basics/basics/).
+A native macOS library for [Tart](https://tart.run/) VMs, with a two-column library informed by [UTM's VM library](https://docs.getutm.app/basics/basics/).
 
 ## Open the app
 
@@ -16,14 +16,31 @@ The app discovers Tart at `/opt/homebrew/bin/tart` or `/usr/local/bin/tart`. Set
 ## What it does
 
 - Browse local VMs, running VMs, clones, and OCI images. A cached tag, cached digest, and published tag for one manifest appear as **one image** with their status and references. VM details separate guest disk capacity from allocated host storage.
-- Use **New VM** to install macOS from an IPSW, install ARM Linux from an ISO, clone a local VM, or clone an OCI image. The source, resources, optional shared folder, and final review are in one flow. Linux installer media stays attached read only until you eject it in **Boot & devices**.
+- Use **New VM** to install macOS from an IPSW, install ARM Linux from an ISO, clone a local VM, or clone an OCI image. The source, resources, optional shared folder, and final review are in one flow. Linux installer media stays attached read only until you eject it in **Devices**.
 - Choose **Standalone** (a separate `disk.img`) or **Stacked** (an immutable OCI base with a writable overlay). Tart requires macOS 27 or later and a macOS OCI image for stacked cloning. For a stopped local macOS source, Tart Library verifies whether an existing cached/published image matches before it publishes another base, pins the digest, and creates the clone. Other HTTP registries have a **Registry uses plain HTTP** option. The local base name and OCI digest are recorded. Existing macOS VMs with matching configuration can be identified as likely clones; confirm or change the relationship in Overview.
-- Run, stop, suspend when launched with suspendable mode, rename, delete, import, export, and edit VM settings. Settings cover compute, display, storage, network, sharing, removable media, and boot flags. Save a display name, purpose, and notes without changing the Tart CLI name. First boot provisioning is available from the Run menu for compatible macOS guests; the password is kept only for that launch and hidden from Activity.
+- Run, stop, suspend when launched with suspendable mode, rename, delete, import, export, and edit VM settings. Settings cover compute, display, storage, network, sharing, removable media, and boot flags. Save a display name, purpose, and notes without changing the Tart CLI name. First boot provisioning is available from the More menu for compatible macOS guests; the password is kept only for that launch and hidden from Activity.
 - Publish a local VM to the registry from its detail view. The default destination is `localhost:5001/<vm-name>:base`; the image appears under **Images**. Pull an image into the Tart cache, inspect cache storage, prune caches, and log out of a registry from **Image tools**. Activity shows the current stage and live Tart output, plus progress percentages when Tart emits them.
 - Save multiple host folders per VM with read-only options. They are passed as `--dir` arguments on the next run from this app. Tart does not store them in its VM configuration.
 - Use **Tart commands** for every installed CLI subcommand and option, including registry operations, networking, disk attachments, guest commands, and cache pruning. This field tokenizes arguments but never invokes a shell. Registry login has a separate password form that sends the secret through standard input.
 
 Tart's CLI is the source of truth. Command output and errors are shown in Activity. Interactive terminal features, including `tart exec -i`, are best run in Terminal; the command view closes stdin after the provided arguments. A running VM opens Tart's own display window.
+
+## Library navigation
+
+Select a VM once to inspect it. Local clones stay indented beneath their base;
+**Likely clone** marks inferred ancestry. Use **Start VM** for a stopped VM and
+**Open desktop** for a running VM. **More** contains connection options, guest
+login, publishing, and file actions. Stop requests confirmation; clone, rename,
+export, and delete require a stopped VM.
+
+Configuration pages are directly accessible: **General**, **Hardware**,
+**Storage**, **Network**, **Devices**, and **Sharing**. Saved network, device,
+and folder changes apply on the next launch. The current operation remains
+visible in the bottom activity strip.
+
+Use Command-N for a new VM, Command-Shift-I to import, Command-F to search,
+and Command-R to refresh. See the [October interface review](docs/design/2026-10-07-library-redesign.md)
+for the design decisions and reference products.
 
 ## Local OCI registry for stacked clones
 

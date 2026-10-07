@@ -1,10 +1,10 @@
 # Connecting to local test VMs
 
-Select a running VM and choose **Connect**, or double-click its row. Tart Library
+Select a VM with one click, then choose **Open desktop** for a running VM. Tart Library
 finds the process holding that VM's configuration lock and asks macOS to activate
 its existing Tart window. Run Tart Library in the foreground when connecting.
 
-The adjacent connection menu provides Screen Sharing and SSH, with DHCP, ARP,
+**More → Screen Sharing & SSH** provides network connections, with DHCP, ARP,
 or guest-agent IP discovery. The corresponding service must already be enabled
 inside the guest. Headless VMs use these network connections.
 
@@ -14,6 +14,8 @@ Clipboard sharing is a launch option. Tart Library detects a running process's
 `--no-clipboard` flag and displays an explanation in the VM details. Remove the
 flag from the CI launcher on its next run, or enable **Share clipboard** when
 starting through Tart Library. This does not restart a running CI VM.
+Sharing defaults to on for new and older saved configurations. The running VM's
+details show the actual launcher setting, separately from the next-start setting.
 
 Guest clipboard integration is also required. A password field at the guest
 login screen may reject paste even when normal desktop clipboard sharing works.
@@ -34,7 +36,26 @@ provisioning offers automatic login and Keychain storage. The Guest login panel
 reports the running macOS guest's boot-login setting and offers explicit controls
 to keep a disposable test session unlocked or require a password again. These
 controls require the guest agent running as the saved account and verify the
-result after applying it. They do not type a password into a guest login screen.
+result after applying it. These settings do not unlock an already-locked session.
+
+**Sign in with saved password on start or connect** unlocks an existing macOS
+session. Tart Library verifies the locked guest account through the guest agent,
+then sends physical keyboard events only to that VM's Tart process. It does not
+use the clipboard. Enable Tart Library under macOS Privacy & Security →
+Accessibility (called **Device Control and Data Access** on macOS 27) using
+**Enable keyboard access**. **Sign in now** is available in
+Guest login, and the Open desktop button performs the same action automatically.
+
+Local builds are ad-hoc signed. Rebuilding can invalidate macOS's saved permission
+even while its switch remains enabled. If access is rejected after a rebuild,
+remove only Tart Library from that permission list, add the current
+`dist/Tart Library.app` again, enable it, and reopen the app.
+
+This currently supports printable passwords with a U.S. guest keyboard layout.
+The guest must already have a logged-in account (automatic boot login handles
+this); FileVault preboot, first login, Linux, and headless guests require manual
+or network sign-in. A matching unlocked session receives no keyboard input.
+Failed verification never triggers a second password attempt automatically.
 
 Passwords for screen-lock operations travel over the guest agent's standard
 input. Tart's first-boot provisioning API requires a password argument; Activity
@@ -44,6 +65,6 @@ redacts that argument and any matching password in the command result.
 
 Local clones are grouped with their source, indented, and marked with a branch
 arrow. **Likely clone** means the relationship was inferred from configuration
-and creation order; save the source in Overview to confirm it. The relationship
+and creation order; expand **Overview → Edit clone origin** and save the source to confirm it. The relationship
 label records provenance. The disk-backing field separately identifies standalone
 versus stacked disks.

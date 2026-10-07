@@ -98,7 +98,11 @@ struct ConnectionSheet: View {
 
     private func openDisplay() {
         do {
-            if try VMConnection.openDisplay(name: vm.Name) { dismiss() }
+            if try VMConnection.openDisplay(name: vm.Name) {
+                if store.preferences.machines[vm.Name]?.credentialID != nil,
+                   store.preferences.machines[vm.Name]?.signInOnConnect != false { store.signIn(vm) }
+                dismiss()
+            }
             else { message = "No desktop window is available. Connect through Screen Sharing or SSH, or start with a display on the next run." }
         } catch { message = error.localizedDescription }
     }

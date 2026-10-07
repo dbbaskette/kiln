@@ -185,6 +185,11 @@ struct CreateVMSheet: View {
             }
             Toggle("Start after creation", isOn: $startAfterCreation)
                 .disabled(kind == .linux && installerISO.isEmpty)
+            if let message = validationMessage {
+                Label(message, systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -219,17 +224,32 @@ struct CreateVMSheet: View {
         }.font(.subheadline)
     }
 
-    private var validConfiguration: Bool {
+    private var validConfiguration: Bool { validationMessage == nil }
+
+    private var validationMessage: String? {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanName.isEmpty, !cleanName.contains("/"),
-              !store.machines.contains(where: { $0.isLocal && $0.Name == cleanName }) else { return false }
-        if kind == .localClone || kind == .image { return !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if cleanName.isEmpty { return "Name your new VM to continue." }
+        if cleanName.contains("/") { return "VM names cannot contain a slash." }
+        if store.machines.contains(where: { $0.isLocal && $0.Name == cleanName }) {
+            return "A VM already uses this name. Choose another name."
+        }
+        if kind == .localClone || kind == .image {
+            if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return kind == .localClone ? "Choose a source VM." : "Enter an OCI image reference."
+            }
+            if kind == .localClone && selectedLocalSource?.Running == true {
+                return "Stop the source VM before making a clone."
+            }
+            return nil
+        }
         guard let size = Int(diskSize), size > 0, let cores = Int(cpu), cores > 0,
-              let ram = Int(memory), ram > 0 else { return false }
-        if kind == .macOS && ipsw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
-        if kind == .linux && startAfterCreation && installerISO.isEmpty { return false }
-        if !sharePath.isEmpty && (shareName.isEmpty || shareName.contains(":")) { return false }
-        return true
+              let ram = Int(memory), ram > 0 else { return "Enter positive CPU, memory, and disk sizes." }
+        if kind == .macOS && ipsw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Choose a macOS restore image or enter latest."
+        }
+        if kind == .linux && startAfterCreation && installerISO.isEmpty { return "Choose an ARM Linux installer ISO." }
+        if !sharePath.isEmpty && (shareName.isEmpty || shareName.contains(":")) { return "Give the shared folder a name without a colon." }
+        return nil
     }
 
     private func chooseFile(extension fileExtension: String, set: (String) -> Void) {
