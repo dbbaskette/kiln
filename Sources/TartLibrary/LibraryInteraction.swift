@@ -1,0 +1,109 @@
+import Foundation
+
+struct VMFamilyRow: Identifiable {
+    let vm: VM
+    let depth: Int
+    let hasChildren: Bool
+    var id: String { vm.id }
+}
+
+enum VMFamilies {
+    static func rows(_ machines: [VM], parents: [String: String], collapsed: Set<String>) -> [VMFamilyRow] {
+        let names = Set(machines.map(\.Name))
+        let children = Dictionary(grouping: machines.filter {
+            guard let parent = parents[$0.Name] else { return false }
+            return parent != $0.Name && names.contains(parent)
+        }, by: { parents[$0.Name]! })
+        var visited = Set<String>()
+        var result: [VMFamilyRow] = []
+        func visit(_ vm: VM, depth: Int, hidden: Bool = false) {
+            guard visited.insert(vm.Name).inserted else { return }
+            let descendants = children[vm.Name] ?? []
+            if !hidden { result.append(VMFamilyRow(vm: vm, depth: depth, hasChildren: !descendants.isEmpty)) }
+            for child in descendants {
+                visit(child, depth: depth + 1, hidden: hidden || collapsed.contains(vm.Name))
+            }
+        }
+        for vm in machines where parents[vm.Name].map({ !names.contains($0) || $0 == vm.Name }) ?? true {
+            visit(vm, depth: 0)
+        }
+        // Malformed or cyclic provenance must never make a VM disappear.
+        for vm in machines where !visited.contains(vm.Name) { visit(vm, depth: 0) }
+        return result
+    }
+}
+
+enum VMIdentity {
+    static func displayName(_ name: String, preference: String?) -> String {
+        if let preference, !preference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return preference }
+        return name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    static func operatingSystem(name: String, root: URL = CloneInference.vmRoot) -> String? {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent(name).appendingPathComponent("config.json")),
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (value["os"] as? String)?.lowercased()
+    }
+}
+
+struct VMSettingsDraft: Equatable {
+    var displayName = ""
+    var note = ""
+    var purpose = ""
+    var cpu = ""
+    var memory = ""
+    var display = ""
+    var refit = false
+    var runOptions = VMRunOptions()
+}
+
+enum LibraryDrop {
+    static func importFile(_ urls: [URL]) -> URL? {
+        guard urls.count == 1, let url = urls.first, url.isFileURL,
+              url.pathExtension.lowercased() == "tvm",
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return url
+    }
+
+    static func folder(_ urls: [URL]) -> URL? {
+        guard urls.count == 1, let url = urls.first, url.isFileURL,
+              (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return nil }
+        return url
+    }
+}
+
+extension LibraryDrop {
+    static func importNameValidation(_ name: String, existing: Set<String>) -> String? {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean != ".", clean != "..", !clean.hasPrefix("-"),
+              !clean.contains("/"), !clean.contains(":"), !clean.contains("\\"),
+              !clean.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return "Enter a local VM name without slashes, colons, or a leading dash."
+        }
+        if existing.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) { return "A virtual machine with this name already exists." }
+        return nil
+    }
+
+    static func shareValidation(name: String, path: String, existing: [SharedDirectory]) -> String? {
+        guard !name.isEmpty, !name.contains(":"), !name.contains("/"),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              path.hasPrefix("/"), !path.contains(":"), folder([URL(fileURLWithPath: path)]) != nil else {
+            return "Choose an existing folder and a name without slashes or colons."
+        }
+        if existing.contains(where: { $0.name == name }) { return "A shared folder already uses this name." }
+        return nil
+    }
+}
+
+extension VMRunOptions {
+    /// Network and device forms save independently, including when either has a cached draft.
+    func replacingNetwork(with networkOptions: VMRunOptions) -> VMRunOptions {
+        var result = self
+        result.network = networkOptions.network
+        result.bridgedInterface = networkOptions.bridgedInterface
+        result.exposedPorts = networkOptions.exposedPorts
+        result.softnetAllow = networkOptions.softnetAllow
+        result.softnetBlock = networkOptions.softnetBlock
+        return result
+    }
+}
