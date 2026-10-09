@@ -15,7 +15,7 @@ struct VM: Identifiable, Hashable, Decodable {
     var diskCapacityLabel: String { Disk.map { "\($0) GB" } ?? (Running ? "Unavailable while running" : "Unavailable") }
 }
 
-struct VMDetails: Decodable {
+struct VMDetails: Decodable, Equatable {
     let OS: String
     let CPU: Int
     let Memory: Int

@@ -218,9 +218,10 @@ struct VMDetailView: View {
                 metric("Memory", value: store.details.map {
                     ByteCountFormatter.string(fromByteCount: Int64($0.Memory) * 1_048_576, countStyle: .memory)
                 } ?? "Loading…")
-                metric("Guest disk", value: vm.Disk.map { "\($0) GB" } ?? "Not reported")
+                // An ASIF disk's capacity comes from Tart's listing, which follows the first paint.
+                metric("Guest disk", value: vm.Disk.map { "\($0) GB" } ?? (store.refreshing ? "Loading…" : "Not reported"))
             }
-            if vm.Disk == nil {
+            if vm.Disk == nil, !store.refreshing {
                 Text("Tart does not report guest capacity for this VM right now. Storage on this Mac is measured separately.")
                     .font(.caption).foregroundStyle(.secondary)
             }

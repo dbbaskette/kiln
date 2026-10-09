@@ -21,11 +21,30 @@ struct OperationStatus {
     var retryArguments: [String]? = nil
 }
 
+extension OperationStatus {
+    private static let percentage = try! NSRegularExpression(pattern: #"(\d{1,3})%"#)
+
+    /// Folds a batch of command output into the status in one mutation.
+    mutating func append(output: String) {
+        // Tart can flush a percentage in two writes; finish its digits before scanning.
+        let unfinishedDigits = String(detail.reversed().prefix(while: { ("0"..."9").contains($0) }).reversed())
+        let text = unfinishedDigits + output
+        detail = String((detail + output).suffix(8_000))
+        guard let match = Self.percentage.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
+              let range = Range(match.range(at: 1), in: text),
+              let number = Double(text[range]), number <= 100 else { return }
+        progress = number / 100
+        progressSummary = "\(Int(number))%"
+    }
+}
+
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published var machines: [VM] = []
     @Published var selectedID: String?
-    @Published var details: VMDetails?
+    @Published private(set) var detailsByName: [String: VMDetails] = [:]
+    /// False until the VM directory has been read once, so launch can tell "loading" from "empty".
+    @Published private(set) var hasLoadedInventory = false
     @Published var operatingSystems: [String: String] = [:]
     var settingsDrafts: [String: VMSettingsDraft] = [:]
     @Published var activity: [ActivityEntry] = []
@@ -141,10 +160,36 @@ final class LibraryStore: ObservableObject {
     }
 
     var selectedVM: VM? { machines.first { $0.id == selectedID } }
+    var details: VMDetails? {
+        guard let vm = selectedVM, vm.isLocal else { return nil }
+        return detailsByName[vm.Name]
+    }
     var isBusy: Bool { busyCount > 0 }
     private let registryProxy = RegistryProxy()
     private var registryRequestID = 0
     private var imageRequestID = 0
+    private var inspectingRegistry = false
+
+    // Inventory pipeline. The VM directory is read directly, which takes about
+    // a millisecond; `tart list` takes seconds and only adds cached images and
+    // the disk capacities it alone can read.
+    private var enrichedMachines: [VM] = []
+    private var appliedSnapshot: InventorySnapshot?
+    private var storageIsStale = true
+    private var runningNames: Set<String> = []
+    private var nativeDetailNames: Set<String> = []
+    private var fetchedDetails: [String: VMDetails] = [:]
+    private var fetchingDetails: Set<String> = []
+    private var reportedInventoryFailure = false
+    private var lastBackgroundRefresh = Date.distantPast
+    private lazy var localRefresh = RefreshCoalescer { [unowned self] finished in self.runLocalPass(finished) }
+    private lazy var tartRefresh = RefreshCoalescer { [unowned self] finished in self.runTartPass(finished) }
+    private var monitorObservers: [NSObjectProtocol] = []
+    private var pollTimer: Timer?
+    private var directoryWatcher: DispatchSourceFileSystemObject?
+    private var directoryDebounce: Task<Void, Never>?
+    private var pendingOutput = ""
+    private var outputFlushScheduled = false
     private lazy var registrySession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 4
@@ -165,67 +210,200 @@ final class LibraryStore: ObservableObject {
         return nil
     }
 
+    /// Re-reads everything: on launch, after an action, and from the Refresh command.
     func refresh() {
+        if !refreshing { refreshing = true }
+        requestFullRefresh()
+    }
+
+    /// Re-reads the VM directory only. Cheap enough to run every two seconds.
+    func refreshLocalState() { localRefresh.request() }
+
+    private func requestFullRefresh() {
+        storageIsStale = true
+        localRefresh.request()
+        tartRefresh.request()
         refreshRegistryRuntime()
-        guard !refreshing else { return }
-        refreshing = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let inventory = Result { try VMInventory.load() }
-            let version = TartProcess.run(["--version"])
-            let decoded = try? inventory.get()
-            let clipboardOptions = Dictionary(uniqueKeysWithValues: (decoded ?? []).filter {
-                $0.isLocal && $0.Running
-            }.compactMap { vm -> (String, Bool)? in
-                VMRuntimeOptions.clipboardDisabled(name: vm.Name).map { (vm.Name, $0) }
-            })
-            let clipboardDisabled = Set(clipboardOptions.filter { $0.value }.keys)
-            let clipboardEnabled = Set(clipboardOptions.filter { !$0.value }.keys)
-            let operatingSystems = Dictionary(uniqueKeysWithValues: (decoded ?? []).filter(\.isLocal).compactMap { vm in
-                VMIdentity.operatingSystem(name: vm.Name).map { (vm.Name, $0) }
-            })
-            let inferred = decoded.map { CloneInference.infer(machines: $0) } ?? [:]
-            let layouts = decoded.map { machines in
-                Dictionary(uniqueKeysWithValues: machines.filter(\.isLocal).map { ($0.Name, VMDiskLayout.inspect(name: $0.Name)) })
-            } ?? [:]
-            let storage = decoded.map { machines in
-                Dictionary(uniqueKeysWithValues: machines.filter(\.isLocal).compactMap { vm -> (String, Int64)? in
-                    guard let size = VMStorageUsage.allocatedBytes(at: CloneInference.vmRoot.appendingPathComponent(vm.Name)) else { return nil }
-                    return (vm.Name, size)
-                })
-            } ?? [:]
-            DispatchQueue.main.async {
-                self.refreshing = false
-                self.tartVersion = version.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let decoded {
-                    self.machines = decoded
-                    self.operatingSystems = operatingSystems
-                    self.clipboardDisabledVMs = clipboardDisabled
-                    self.clipboardEnabledVMs = clipboardEnabled
-                    self.inferredCloneSources = inferred
-                    self.diskLayouts = layouts
-                    self.allocatedStorage = storage
-                    self.suspendableRunningNames = self.suspendableRunningNames.filter { name in
-                        decoded.contains { $0.isLocal && $0.Name == name && $0.Running }
-                    }
-                    self.rebuildImages()
-                    if self.selectedID == nil || !decoded.contains(where: { $0.id == self.selectedID }) {
-                        self.selectedID = decoded.first(where: \.isLocal)?.id ?? decoded.first?.id
-                    }
-                    self.loadDetails()
-                } else if case .failure(let error) = inventory {
-                    self.errorMessage = error.localizedDescription
-                    self.record(CommandResult(arguments: ["list", "--format", "json"], output: error.localizedDescription, status: 1))
+    }
+
+    private func runLocalPass(_ finished: @escaping () -> Void) {
+        let enriched = enrichedMachines
+        let storage = storageIsStale ? nil : allocatedStorage
+        storageIsStale = false
+        Task {
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                InventorySnapshot.capture(enriched: enriched, storage: storage)
+            }.value
+            apply(snapshot)
+            finished()
+            endRefreshIfSettled()
+        }
+    }
+
+    /// The progress indicator stays up until Tart's answer has been merged into the list.
+    private func endRefreshIfSettled() {
+        if refreshing, tartRefresh.isIdle, localRefresh.isIdle { refreshing = false }
+    }
+
+    private func runTartPass(_ finished: @escaping () -> Void) {
+        lastBackgroundRefresh = Date()
+        let needsVersion = tartVersion.isEmpty
+        let userRequested = refreshing
+        Task {
+            let (inventory, version) = await Task.detached(priority: .userInitiated) {
+                (Result { try VMInventory.load() }, needsVersion ? TartProcess.run(["--version"]) : nil)
+            }.value
+            if let version, version.succeeded {
+                tartVersion = version.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            switch inventory {
+            case .success(let listed):
+                reportedInventoryFailure = false
+                let carried = VMInventory.carryingCapacity(listed, from: enrichedMachines)
+                let imagesChanged = carried.filter { !$0.isLocal } != enrichedMachines.filter { !$0.isLocal }
+                if carried != enrichedMachines {
+                    enrichedMachines = carried
+                    localRefresh.request()
+                }
+                if imagesChanged || userRequested { rebuildImages() }
+            case .failure(let error):
+                // Say so once, or whenever the user asked; not on every background pass.
+                if userRequested || !reportedInventoryFailure {
+                    reportedInventoryFailure = true
+                    errorMessage = error.localizedDescription
+                    record(CommandResult(arguments: ["list", "--format", "json"], output: error.localizedDescription, status: 1))
                 }
             }
+            finished()
+            endRefreshIfSettled()
+            loadDetails()
+        }
+    }
+
+    /// Publishes only what changed, so a pass over an unchanged library redraws nothing.
+    private func apply(_ snapshot: InventorySnapshot) {
+        if snapshot != appliedSnapshot {
+            appliedSnapshot = snapshot
+            if machines != snapshot.machines { machines = snapshot.machines }
+            if operatingSystems != snapshot.operatingSystems { operatingSystems = snapshot.operatingSystems }
+            if clipboardDisabledVMs != snapshot.clipboardDisabled { clipboardDisabledVMs = snapshot.clipboardDisabled }
+            if clipboardEnabledVMs != snapshot.clipboardEnabled { clipboardEnabledVMs = snapshot.clipboardEnabled }
+            if inferredCloneSources != snapshot.inferredCloneSources { inferredCloneSources = snapshot.inferredCloneSources }
+            if diskLayouts != snapshot.diskLayouts { diskLayouts = snapshot.diskLayouts }
+            if allocatedStorage != snapshot.allocatedStorage { allocatedStorage = snapshot.allocatedStorage }
+
+            let local = Set(snapshot.machines.filter(\.isLocal).map(\.Name))
+            let running = Set(snapshot.machines.filter { $0.isLocal && $0.Running }.map(\.Name))
+            // Forget a suspendable launch once its VM is seen to stop, not
+            // before it has been seen to start.
+            let stopped = runningNames.subtracting(running)
+            let suspendable = suspendableRunningNames.filter { local.contains($0) && !stopped.contains($0) }
+            if suspendableRunningNames != suspendable { suspendableRunningNames = suspendable }
+            runningNames = running
+
+            nativeDetailNames = Set(snapshot.details.keys)
+            fetchedDetails = fetchedDetails.filter { local.contains($0.key) && snapshot.details[$0.key] == nil }
+            let details = snapshot.details.merging(fetchedDetails) { read, _ in read }
+            if detailsByName != details { detailsByName = details }
+        }
+        if selectedID == nil || !machines.contains(where: { $0.id == selectedID }) {
+            let first = machines.first(where: \.isLocal)?.id ?? machines.first?.id
+            if selectedID != first { selectedID = first }
+        }
+        if !hasLoadedInventory { hasLoadedInventory = true }
+    }
+
+    // MARK: Monitoring
+
+    /// Starts keeping the library current. Polling runs only while the app is on screen.
+    func startMonitoring() {
+        guard monitorObservers.isEmpty else { return }
+        for name in [NSApplication.didChangeOcclusionStateNotification,
+                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            monitorObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateMonitoring() }
+            })
+        }
+        refresh()
+        updateMonitoring()
+    }
+
+    private func updateMonitoring() {
+        setPolling(NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible))
+    }
+
+    /// Polls and watches the VM folder while the app is on screen, and does
+    /// neither otherwise.
+    func setPolling(_ onScreen: Bool) {
+        guard onScreen else {
+            pollTimer?.invalidate()
+            pollTimer = nil
+            directoryWatcher?.cancel()
+            directoryWatcher = nil
+            return
+        }
+        guard pollTimer == nil else { return }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+        // Nothing was watched while hidden, so catch up with Tart too unless it just answered.
+        if Date().timeIntervalSince(lastBackgroundRefresh) >= 10 { requestFullRefresh() }
+        tick()
+    }
+
+    private func tick() {
+        watchVMDirectory()
+        refreshLocalState()
+        // Tart's listing and the registry check start processes; once a minute is enough.
+        if Date().timeIntervalSince(lastBackgroundRefresh) >= 60 { requestFullRefresh() }
+    }
+
+    private func watchVMDirectory() {
+        guard directoryWatcher == nil else { return }
+        // Tart creates this folder with its first VM; until then each tick retries.
+        let descriptor = open(CloneInference.vmRoot.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            guard let source else { return }
+            let replaced = !source.data.isDisjoint(with: [.rename, .delete])
+            Task { @MainActor in self?.vmDirectoryChanged(source, replaced: replaced) }
+        }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        directoryWatcher = source
+    }
+
+    private func vmDirectoryChanged(_ source: DispatchSourceFileSystemObject, replaced: Bool) {
+        if replaced, directoryWatcher === source {
+            source.cancel()
+            directoryWatcher = nil
+        }
+        refreshLocalState()
+        // One clone or delete makes several changes; ask Tart once they settle.
+        directoryDebounce?.cancel()
+        directoryDebounce = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.requestFullRefresh()
         }
     }
 
     func refreshRegistryRuntime() {
-        guard !registryRuntimeBusy else { return }
-        registryRuntimeBusy = true
+        guard !registryRuntimeBusy, !inspectingRegistry else { return }
+        inspectingRegistry = true
         DispatchQueue.global(qos: .utility).async {
             let status = NativeRegistry.inspect()
-            DispatchQueue.main.async { self.applyRegistryStatus(status) }
+            DispatchQueue.main.async {
+                self.inspectingRegistry = false
+                // A start or stop that began meanwhile reports its own, newer status.
+                guard !self.registryRuntimeBusy else { return }
+                self.applyRegistryStatus(status)
+            }
         }
     }
 
@@ -274,13 +452,13 @@ final class LibraryStore: ObservableObject {
     }
 
     private func applyRegistryStatus(_ status: NativeRegistryStatus) {
-        registryRuntime = status
-        registryRuntimeBusy = false
+        if registryRuntime != status { registryRuntime = status }
+        if registryRuntimeBusy { registryRuntimeBusy = false }
         if status.state == .running {
             do {
                 if preferences.keepRegistryRunning == true { registryProxy.stop() }
                 else { try registryProxy.start(socketPath: NativeRegistry.socketPath) }
-                registryError = nil
+                // The catalog request below clears or replaces any earlier error.
                 refreshRegistry()
             } catch {
                 registryError = "Could not open localhost:5001: \(error.localizedDescription)"
@@ -288,11 +466,13 @@ final class LibraryStore: ObservableObject {
         } else {
             registryProxy.stop()
             registryRequestID += 1
-            refreshingRegistry = false
-            if let message = status.message, !message.isEmpty { registryError = message }
-            else if status.state != .running { registryError = "Registry is stopped." }
-            registryImages = []
-            rebuildImages()
+            if refreshingRegistry { refreshingRegistry = false }
+            let message = status.message.flatMap { $0.isEmpty ? nil : $0 } ?? "Registry is stopped."
+            if registryError != message { registryError = message }
+            if !registryImages.isEmpty {
+                registryImages = []
+                rebuildImages()
+            }
         }
     }
 
@@ -305,16 +485,21 @@ final class LibraryStore: ObservableObject {
             do {
                 let images = try await RegistryCatalog.list(session: registrySession)
                 guard requestID == registryRequestID else { return }
-                registryImages = images
-                registryError = nil
-                rebuildImages()
+                if registryImages != images {
+                    registryImages = images
+                    rebuildImages()
+                }
+                if registryError != nil { registryError = nil }
             } catch {
                 guard requestID == registryRequestID else { return }
-                registryImages = []
-                rebuildImages()
-                registryError = registryRuntime.state == .running
+                if !registryImages.isEmpty {
+                    registryImages = []
+                    rebuildImages()
+                }
+                let message = registryRuntime.state == .running
                     ? "The container is running, but localhost:5001 cannot reach its Unix socket. \(error.localizedDescription)"
                     : error.localizedDescription
+                if registryError != message { registryError = message }
             }
             refreshingRegistry = false
         }
@@ -323,31 +508,35 @@ final class LibraryStore: ObservableObject {
     private func rebuildImages() {
         imageRequestID += 1
         let requestID = imageRequestID
-        let cachedVMs = machines.filter { !$0.isLocal }
+        let cachedVMs = enrichedMachines.filter { !$0.isLocal }
         let published = registryImages
         DispatchQueue.global(qos: .utility).async {
             let images = ImageLibrary.group(cachedVMs: cachedVMs, registryImages: published)
             DispatchQueue.main.async {
-                guard requestID == self.imageRequestID else { return }
+                guard requestID == self.imageRequestID, self.libraryImages != images else { return }
                 self.libraryImages = images
             }
         }
     }
 
-    private var detailsID: String?
-
+    /// Details come from each VM's config file as part of every inventory pass.
+    /// This asks Tart only about a VM it lists but whose config could not be read here.
     func loadDetails() {
-        if detailsID != selectedID { details = nil; detailsID = selectedID }
-        guard let vm = selectedVM, vm.isLocal else { return }
-        let id = vm.id
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try VMInventory.details(name: vm.Name) }
-            DispatchQueue.main.async {
-                guard self.selectedID == id else { return }
-                switch result {
-                case .success(let details): self.details = details
-                case .failure(let error): self.errorMessage = error.localizedDescription
-                }
+        guard hasLoadedInventory, let vm = selectedVM, vm.isLocal,
+              !nativeDetailNames.contains(vm.Name), fetchingDetails.insert(vm.Name).inserted else { return }
+        let name = vm.Name
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try VMInventory.details(name: name) }
+            }.value
+            fetchingDetails.remove(name)
+            switch result {
+            case .success(let details):
+                guard !nativeDetailNames.contains(name) else { return }
+                fetchedDetails[name] = details
+                if detailsByName[name] != details { detailsByName[name] = details }
+            case .failure(let error):
+                if selectedVM?.Name == name { errorMessage = error.localizedDescription }
             }
         }
     }
@@ -359,9 +548,11 @@ final class LibraryStore: ObservableObject {
             return
         }
         if arguments[0] == "run" {
+            let name = arguments.last
             let launchError = TartProcess.launchVM(arguments) { result in
                 self.record(result)
                 if !result.succeeded { self.errorMessage = result.output }
+                if let name, self.suspendableRunningNames.contains(name) { self.suspendableRunningNames.remove(name) }
                 self.refresh()
             }
             if let launchError {
@@ -370,7 +561,10 @@ final class LibraryStore: ObservableObject {
                 completion?(false)
             } else {
                 record(CommandResult(arguments: arguments, output: "VM launched. Tart opened its display window.", status: 0))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.refresh() }
+                // The VM counts as running once Tart takes its lock, usually within a second.
+                for delay in [0.3, 0.8, 1.5, 3.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.refreshLocalState() }
+                }
                 completion?(true)
             }
             return
@@ -396,27 +590,36 @@ final class LibraryStore: ObservableObject {
     }
 
     private func beginOperation(_ title: String, stage: String) {
+        pendingOutput = ""
         operation = OperationStatus(title: title, stage: stage)
     }
 
     private func updateOperationOutput(_ chunk: String) {
         guard operation?.finishedAt == nil else { return }
-        let combined = (operation?.detail ?? "") + chunk
-        operation?.detail = String(combined.suffix(8_000))
-        if let regex = try? NSRegularExpression(pattern: #"(\d{1,3})%"#),
-           let match = regex.matches(in: combined, range: NSRange(combined.startIndex..., in: combined)).last,
-           let range = Range(match.range(at: 1), in: combined) {
-            if let number = Double(combined[range]), number <= 100 {
-                operation?.progress = number / 100
-                operation?.progressSummary = "\(Int(number))%"
-            }
-        }
+        pendingOutput += chunk
+        guard !outputFlushScheduled else { return }
+        outputFlushScheduled = true
+        // A transfer prints many times a second; redraw at most five.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.flushOperationOutput() }
+    }
+
+    private func flushOperationOutput() {
+        outputFlushScheduled = false
+        guard !pendingOutput.isEmpty else { return }
+        let output = pendingOutput
+        pendingOutput = ""
+        guard var status = operation, status.finishedAt == nil else { return }
+        status.append(output: output)
+        operation = status
     }
 
     private func finishOperation(_ success: Bool) {
-        operation?.finishedAt = Date()
-        operation?.succeeded = success
-        operation?.stage = success ? "Completed" : "Failed"
+        flushOperationOutput()
+        guard var status = operation else { return }
+        status.finishedAt = Date()
+        status.succeeded = success
+        status.stage = success ? "Completed" : "Failed"
+        operation = status
     }
 
     func retryOperation() {
