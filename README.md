@@ -44,6 +44,12 @@ Overview shows processors, memory, and guest disk capacity first. Hardware provi
 CPU controls, memory presets in GB, display presets, and inline validation before
 you save. Shared-folder access instructions are expandable to keep the form clear.
 
+The VM list and each VM's running state are read straight from Tart's VM folder,
+so they appear at launch and follow starts and stops within about two seconds
+while the window is on screen. Tart's own listing, which supplies cached images
+and ASIF disk capacity, runs after actions, on Command-R, when the VM folder
+changes, and about once a minute. Nothing is polled while the app is hidden.
+
 Use Command-N for a new VM, Command-Shift-I to import, Command-F to search,
 and Command-R to refresh. See the [October interface review](docs/design/2026-10-07-library-redesign.md)
 for the design decisions and reference products.

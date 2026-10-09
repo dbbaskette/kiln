@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 enum LibraryTheme {
@@ -20,10 +21,21 @@ enum LibraryTheme {
 
 struct PastryMascot: View {
     var size: CGFloat = 72
+    // Decoded once and downsampled: the source art is 1254 px square, and this
+    // view is rebuilt whenever the sidebar is.
+    private static let artwork: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "TartMascot", withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 288
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }()
+
     var body: some View {
         Group {
-            if let url = Bundle.main.url(forResource: "TartMascot", withExtension: "png"),
-               let image = NSImage(contentsOf: url) {
+            if let image = Self.artwork {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
             } else {
                 Image(systemName: "square.stack.3d.up.fill").resizable().scaledToFit().foregroundStyle(LibraryTheme.berry)

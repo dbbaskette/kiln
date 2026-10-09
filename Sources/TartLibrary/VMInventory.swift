@@ -32,9 +32,10 @@ enum VMInventory {
                 let accessed = try directory.resourceValues(forKeys: [.contentAccessDateKey]).contentAccessDate
                 // `tart get` updates the VM's access timestamp. Avoid touching
                 // every VM's recency merely because another VM's disk is busy.
-                let info = try metadata(at: directory, capacity: capacity)
+                let allocated = VMStorageUsage.allocatedBytes(at: directory)
+                let info = try metadata(at: directory, allocated: allocated, capacity: capacity)
                 machines.append(VM(Source: "local", Name: name, Disk: info.Disk,
-                                   Size: Int((VMStorageUsage.allocatedBytes(at: directory) ?? 0) / 1_000_000_000),
+                                   Size: Int((allocated ?? 0) / 1_000_000_000),
                                    Accessed: accessed.map { ISO8601DateFormatter().string(from: $0) } ?? "Unknown",
                                    Running: info.Running, State: info.State))
             } catch {
@@ -55,10 +56,77 @@ enum VMInventory {
         if result.succeeded { return try decode(VMDetails.self, result) }
         guard result.isTransientDiskImageBusy else { throw InventoryError(result.output) }
         let directory = root.appendingPathComponent(name, isDirectory: true)
-        return try metadata(at: directory, capacity: diskCapacityGB)
+        return try metadata(at: directory, allocated: VMStorageUsage.allocatedBytes(at: directory), capacity: diskCapacityGB)
     }
 
-    private static func metadata(at directory: URL, capacity: CapacityReader) throws -> VMDetails {
+    // MARK: Reading the VM directory
+
+    /// What the VM directory says by itself. Reading it starts no Tart or
+    /// diskutil process, so it takes about a millisecond where `tart list`
+    /// takes seconds.
+    struct LocalInventory: Equatable {
+        var machines: [VM] = []
+        var details: [String: VMDetails] = [:]
+        var allocatedStorage: [String: Int64] = [:]
+        /// Every folder in the VM directory, including ones this reader skipped.
+        var directoryNames: Set<String> = []
+    }
+
+    /// `known` carries sizes measured earlier so a frequent caller does not
+    /// walk every disk again; VMs missing from it are measured.
+    static func loadLocal(root: URL = CloneInference.vmRoot, reusingStorage known: [String: Int64]? = nil) -> LocalInventory {
+        var inventory = LocalInventory()
+        let manager = FileManager.default
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentAccessDateKey]
+        guard let entries = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: keys) else { return inventory }
+        let formatter = ISO8601DateFormatter()
+        for directory in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let values = try? directory.resourceValues(forKeys: Set(keys)), values.isDirectory == true else { continue }
+            let name = directory.lastPathComponent
+            inventory.directoryNames.insert(name)
+            guard manager.fileExists(atPath: directory.appendingPathComponent("config.json").path),
+                  manager.fileExists(atPath: directory.appendingPathComponent("nvram.bin").path),
+                  VMDiskLayout.inspect(name: name, root: root) != .unknown else { continue }
+            let allocated = known?[name] ?? VMStorageUsage.allocatedBytes(at: directory)
+            // A VM that cannot be read here is left to Tart's own listing.
+            guard let info = try? metadata(at: directory, allocated: allocated, capacity: fileCapacityGB) else { continue }
+            inventory.machines.append(VM(Source: "local", Name: name, Disk: info.Disk,
+                                         Size: Int((allocated ?? 0) / 1_000_000_000),
+                                         Accessed: values.contentAccessDate.map(formatter.string(from:)) ?? "Unknown",
+                                         Running: info.Running, State: info.State))
+            inventory.details[name] = info
+            if let allocated { inventory.allocatedStorage[name] = allocated }
+        }
+        return inventory
+    }
+
+    /// Live state comes from the directory; Tart's slower listing adds cached
+    /// images and the capacities only it can read. A local VM that only Tart
+    /// could read stays listed for as long as its folder exists.
+    static func merge(local: LocalInventory, enriched: [VM]) -> [VM] {
+        let listed = Dictionary(enriched.filter(\.isLocal).map { ($0.Name, $0) }, uniquingKeysWith: { first, _ in first })
+        var machines = local.machines.map { vm in
+            vm.Disk == nil ? replacingDisk(of: vm, with: listed[vm.Name]?.Disk) : vm
+        }
+        let read = Set(local.machines.map(\.Name))
+        machines += enriched.filter { $0.isLocal && !read.contains($0.Name) && local.directoryNames.contains($0.Name) }
+        machines.sort { $0.Name < $1.Name }
+        return machines + enriched.filter { !$0.isLocal }
+    }
+
+    /// A running ASIF disk cannot be inspected, so a listing made then has no
+    /// capacity for it. Keep the capacity Tart last reported.
+    static func carryingCapacity(_ listed: [VM], from previous: [VM]) -> [VM] {
+        let known = Dictionary(previous.compactMap { vm in vm.Disk.map { (vm.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        return listed.map { $0.Disk == nil ? replacingDisk(of: $0, with: known[$0.id]) : $0 }
+    }
+
+    private static func replacingDisk(of vm: VM, with disk: Int?) -> VM {
+        VM(Source: vm.Source, Name: vm.Name, Disk: disk, Size: vm.Size, Accessed: vm.Accessed,
+           Running: vm.Running, State: vm.State)
+    }
+
+    private static func metadata(at directory: URL, allocated: Int64?, capacity: CapacityReader) throws -> VMDetails {
         let configURL = directory.appendingPathComponent("config.json")
         let config = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: configURL))
         let state = try state(at: directory)
@@ -69,15 +137,19 @@ enum VMInventory {
         let size = state == "running" && diskFormat == "asif" ? nil : capacity(disk, diskFormat)
         return VMDetails(OS: config.os, CPU: config.cpuCount, Memory: config.memorySize / 1_048_576,
                          Disk: size, DiskFormat: format,
-                         Size: VMStorageUsage.format(VMStorageUsage.allocatedBytes(at: directory)),
-                         Display: "\(config.display.width)x\(config.display.height)",
+                         Size: VMStorageUsage.format(allocated),
+                         Display: "\(config.display.width)x\(config.display.height)\(config.display.unit ?? "")",
                          Running: state == "running", State: state)
     }
 
+    /// Capacity a stat can answer. ASIF needs diskutil, so Tart's listing supplies it.
+    private static func fileCapacityGB(_ disk: URL, _ format: String) -> Int? {
+        guard format == "raw" else { return nil }
+        return (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { $0 / 1_000_000_000 }
+    }
+
     private static func diskCapacityGB(_ disk: URL, _ format: String) -> Int? {
-        if format == "raw" {
-            return (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { $0 / 1_000_000_000 }
-        }
+        if format == "raw" { return fileCapacityGB(disk, format) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
         process.arguments = ["image", "info", "--plist", disk.path]
@@ -124,12 +196,49 @@ enum VMInventory {
         let memorySize: Int
         let diskFormat: String?
         let display: Display
-        struct Display: Decodable { let width: Int; let height: Int }
+        struct Display: Decodable { let width: Int; let height: Int; let unit: String? }
     }
 
     private struct InventoryError: LocalizedError {
         let message: String
         init(_ message: String) { self.message = message }
         var errorDescription: String? { message.isEmpty ? "Could not read Tart's VM inventory." : message }
+    }
+}
+
+/// Everything the library shows that can be read without starting Tart.
+struct InventorySnapshot: Equatable {
+    var machines: [VM] = []
+    var details: [String: VMDetails] = [:]
+    var operatingSystems: [String: String] = [:]
+    var clipboardDisabled: Set<String> = []
+    var clipboardEnabled: Set<String> = []
+    var inferredCloneSources: [String: String] = [:]
+    var diskLayouts: [String: VMDiskLayout] = [:]
+    var allocatedStorage: [String: Int64] = [:]
+
+    /// `enriched` is Tart's last listing. `storage` carries sizes from an
+    /// earlier capture so a frequent tick does not measure every disk again;
+    /// pass nil to measure them all.
+    static func capture(root: URL = CloneInference.vmRoot, enriched: [VM] = [],
+                        storage: [String: Int64]? = nil) -> InventorySnapshot {
+        let local = VMInventory.loadLocal(root: root, reusingStorage: storage)
+        var snapshot = InventorySnapshot(machines: VMInventory.merge(local: local, enriched: enriched),
+                                         details: local.details, allocatedStorage: local.allocatedStorage)
+        for vm in snapshot.machines where vm.isLocal {
+            let name = vm.Name
+            snapshot.operatingSystems[name] = local.details[name]?.OS.lowercased()
+                ?? VMIdentity.operatingSystem(name: name, root: root)
+            snapshot.diskLayouts[name] = VMDiskLayout.inspect(name: name, root: root)
+            if snapshot.allocatedStorage[name] == nil {
+                snapshot.allocatedStorage[name] = storage?[name]
+                    ?? VMStorageUsage.allocatedBytes(at: root.appendingPathComponent(name))
+            }
+            if vm.Running, let disabled = VMRuntimeOptions.clipboardDisabled(name: name, root: root) {
+                if disabled { snapshot.clipboardDisabled.insert(name) } else { snapshot.clipboardEnabled.insert(name) }
+            }
+        }
+        snapshot.inferredCloneSources = CloneInference.infer(machines: snapshot.machines, root: root)
+        return snapshot
     }
 }

@@ -15,10 +15,7 @@ struct TartLibraryApp: App {
                 .tint(LibraryTheme.berry)
                 .accentColor(LibraryTheme.berry)
                 .frame(minWidth: 960, minHeight: 640)
-                .onAppear { store.refresh() }
-                .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in
-                    store.refresh()
-                }
+                .onAppear { store.startMonitoring() }
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
@@ -285,9 +282,12 @@ struct LibraryView: View {
                     .padding(.bottom, 8)
                     .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
                     if filteredImages.isEmpty {
+                        // Cached images arrive with Tart's listing, after the VM list.
+                        let loading = store.refreshing && store.libraryImages.isEmpty
                         emptyState(
-                            "No images yet",
-                            message: store.registryError == nil
+                            loading ? "Loading images…" : "No images yet",
+                            message: loading ? "Reading Tart's image cache."
+                                : store.registryError == nil
                                 ? "Publish a local VM or pull an OCI image to add it here."
                                 : "Cached images still appear here. \(store.registryError ?? "")",
                             icon: "shippingbox"
@@ -307,6 +307,9 @@ struct LibraryView: View {
                         }
                         .listStyle(.sidebar)
                     }
+                } else if !store.hasLoadedInventory {
+                    // The first read takes milliseconds; don't call the library empty before it lands.
+                    Spacer(minLength: 0)
                 } else if filteredMachines.isEmpty {
                     emptyState(
                         search.isEmpty && filter == .running ? "No VMs running"
@@ -401,8 +404,10 @@ struct LibraryView: View {
                     store.selectedID = "local:\(name)"
                 })
                 .id(vm.id)
-            } else {
+            } else if store.hasLoadedInventory {
                 emptyState("Select a virtual machine", message: "Choose a VM from the library to see its settings and controls.")
+            } else {
+                Color.clear
             }
         }
         .navigationSplitViewStyle(.balanced)
