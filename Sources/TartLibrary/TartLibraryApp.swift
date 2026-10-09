@@ -20,6 +20,7 @@ struct TartLibraryApp: App {
                     store.refresh()
                 }
         }
+        .defaultSize(width: 1280, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Virtual Machine…") { libraryActions?.create() }
@@ -207,11 +208,13 @@ struct LibraryView: View {
                                     .background(filter == item ? LibraryTheme.berry.opacity(0.12) : Color.primary.opacity(0.045), in: Capsule())
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 8)
                             .contentShape(Rectangle())
                             .background(filter == item ? LibraryTheme.berry.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: filter == item ? .semibold : .regular))
+                        .accessibilityAddTraits(filter == item ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 10)
@@ -381,10 +384,11 @@ struct LibraryView: View {
 
                 Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh library")
-                Button { importVM() } label: { Image(systemName: "square.and.arrow.down") }
+                Button { importVM() } label: { Label("Import", systemImage: "square.and.arrow.down") }
                     .help("Import a .tvm file")
                     .disabled(store.isBusy)
                 Button { showCreate = true } label: { Label("New VM", systemImage: "plus") }
+                    .labelStyle(.titleAndIcon)
                     .disabled(store.isBusy)
             }
         }
@@ -539,9 +543,10 @@ private struct VMRow: View {
             VMEmblem(running: vm.Running, cloned: relationship != nil, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(preferences?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
-                    .lineLimit(2).truncationMode(.middle).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                 Text(relationship.map { "\($0.isInferred ? "Likely clone" : "Clone") · \($0.sourceName)" } ?? (preferences?.purpose.flatMap { $0.isEmpty ? nil : $0 } ?? "Local VM"))
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if preferences?.displayName?.isEmpty == false {

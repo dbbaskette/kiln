@@ -38,6 +38,12 @@ Configuration pages are directly accessible: **General**, **Hardware**,
 and folder changes apply on the next launch. The current operation remains
 visible in the bottom activity strip.
 
+The window opens at a comfortable 1280 × 820 size. The detail column stays centered
+on large displays; settings categories wrap onto a second row in compact windows.
+Overview shows processors, memory, and guest disk capacity first. Hardware provides
+CPU controls, memory presets in GB, display presets, and inline validation before
+you save. Shared-folder access instructions are expandable to keep the form clear.
+
 Use Command-N for a new VM, Command-Shift-I to import, Command-F to search,
 and Command-R to refresh. See the [October interface review](docs/design/2026-10-07-library-redesign.md)
 for the design decisions and reference products.

@@ -9,6 +9,8 @@ enum LibraryTheme {
             : NSColor(srgbRed: 0.69, green: 0.13, blue: 0.40, alpha: 1)
     })
     static let violet = Color(red: 0.51, green: 0.42, blue: 0.85)
+    // White text stays readable on this deeper berry in both appearances.
+    static let action = Color(red: 0.69, green: 0.12, blue: 0.40)
     static let mint = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.39, green: 0.85, blue: 0.70, alpha: 1)
@@ -33,17 +35,26 @@ struct PastryMascot: View {
 }
 
 struct LibraryBackdrop: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
         Color(nsColor: .windowBackgroundColor)
-            .overlay(alignment: .topLeading) {
-                if !reduceTransparency {
-                    LinearGradient(colors: [LibraryTheme.berry.opacity(scheme == .dark ? 0.09 : 0.055),
-                                            LibraryTheme.violet.opacity(0.025), .clear],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
+    }
+}
+
+struct LibraryPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 17).padding(.vertical, 11)
+            .foregroundStyle(enabled ? Color.white : Color.secondary)
+            .background(enabled ? LibraryTheme.action : Color.primary.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(enabled ? 0.14 : 0), lineWidth: 1)
             }
+            .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
 

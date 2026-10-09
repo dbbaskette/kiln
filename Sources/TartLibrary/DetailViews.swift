@@ -90,23 +90,7 @@ struct VMDetailView: View {
                 }
 
                 if vm.isLocal {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(DetailTab.allCases, id: \.self) { item in
-                                Button { tab = item } label: {
-                                    Label(item.rawValue, systemImage: item.icon)
-                                        .font(.subheadline.weight(tab == item ? .semibold : .regular))
-                                        .padding(.horizontal, 12).padding(.vertical, 10)
-                                        .foregroundStyle(tab == item ? Color.accentColor : .secondary)
-                                        .background(tab == item ? Color.accentColor.opacity(0.1) : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 9))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(tab == item ? .isSelected : [])
-                            }
-                        }
-                    }
-                    Divider()
+                    detailNavigation
                     switch tab {
                     case .overview: overview.padding(22).modifier(LibraryGlassSurface())
                     case .general: SettingsView(vm: vm, section: .general)
@@ -122,7 +106,7 @@ struct VMDetailView: View {
             }
             .frame(maxWidth: 920, alignment: .leading)
             .padding(26)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .background(LibraryBackdrop())
         .onAppear { cloneSource = store.relationship(for: vm)?.sourceName ?? "" }
@@ -142,6 +126,38 @@ struct VMDetailView: View {
         .sheet(isPresented: $showProvisioning) { VMProvisioningSheet(vm: vm).environmentObject(store) }
     }
 
+    private var detailNavigation: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                ForEach(DetailTab.allCases, id: \.self, content: tabButton)
+            }.fixedSize(horizontal: true, vertical: false)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 6) {
+                ForEach(DetailTab.allCases, id: \.self, content: tabButton)
+            }
+        }
+        .padding(5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    private func tabButton(_ item: DetailTab) -> some View {
+        Button { tab = item } label: {
+            Label(item.rawValue, systemImage: item.icon)
+                .font(.system(size: 13, weight: tab == item ? .semibold : .medium))
+                .padding(.horizontal, 9).padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(tab == item ? LibraryTheme.berry : Color.secondary)
+                .background(tab == item ? Color(nsColor: .controlBackgroundColor) : .clear,
+                            in: RoundedRectangle(cornerRadius: 9))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(tab == item ? LibraryTheme.berry.opacity(0.25) : .clear, lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(tab == item ? .isSelected : [])
+    }
+
     private var vmActions: some View {
         HStack(spacing: 10) {
             Button {
@@ -150,7 +166,7 @@ struct VMDetailView: View {
                 Label(vm.Running ? "Open desktop" : vm.State.lowercased() == "suspended" ? "Resume VM" : "Start VM",
                       systemImage: vm.Running ? "macwindow" : "play.fill")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(LibraryPrimaryButtonStyle())
             .disabled(store.signingIn.contains(vm.Name) || (!vm.Running && store.isBusy))
             .help(vm.Running ? "Connect to this VM's desktop" : "Start using saved launch options")
             if vm.Running {
@@ -196,12 +212,13 @@ struct VMDetailView: View {
 
     private var overview: some View {
         VStack(alignment: .leading, spacing: 19) {
-            Text("At a glance").font(.title3.weight(.semibold))
+            Text("Configuration").font(.system(size: 17, weight: .semibold))
             HStack(alignment: .top, spacing: 26) {
-                metric("Guest capacity", value: vm.Disk.map { "\($0) GB" } ?? "Not reported")
-                metric("On this Mac", value: store.allocatedStorage[vm.Name].map { VMStorageUsage.format($0) }
-                    ?? (vm.Size == 0 ? "<1 GB" : "\(vm.Size) GB"))
-                metric("Last accessed", value: accessText)
+                metric("Processors", value: store.details.map { "\($0.CPU) cores" } ?? "Loading…")
+                metric("Memory", value: store.details.map {
+                    ByteCountFormatter.string(fromByteCount: Int64($0.Memory) * 1_048_576, countStyle: .memory)
+                } ?? "Loading…")
+                metric("Guest disk", value: vm.Disk.map { "\($0) GB" } ?? "Not reported")
             }
             if vm.Disk == nil {
                 Text("Tart does not report guest capacity for this VM right now. Storage on this Mac is measured separately.")
@@ -211,8 +228,9 @@ struct VMDetailView: View {
                 Divider()
                 VStack(spacing: 12) {
                     detailRow("Operating system", details.OS.lowercased() == "darwin" ? "macOS" : details.OS.capitalized)
-                    detailRow("Processors", "\(details.CPU)")
-                    detailRow("Memory", ByteCountFormatter.string(fromByteCount: Int64(details.Memory) * 1_048_576, countStyle: .memory))
+                    detailRow("Storage on this Mac", store.allocatedStorage[vm.Name].map { VMStorageUsage.format($0) }
+                        ?? (vm.Size == 0 ? "<1 GB" : "\(vm.Size) GB"))
+                    detailRow("Last accessed", accessText)
                     detailRow("Display", details.Display)
                     detailRow("Disk format", details.DiskFormat.uppercased())
                     if let layout = store.diskLayouts[vm.Name] {
@@ -291,8 +309,8 @@ struct VMDetailView: View {
 
     private func metric(_ title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 18, weight: .medium, design: .rounded)).lineLimit(2)
+            Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 24, weight: .semibold, design: .rounded)).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -303,7 +321,7 @@ struct VMDetailView: View {
             Spacer()
             Text(value).textSelection(.enabled)
         }
-        .font(.subheadline)
+        .font(.system(size: 13))
     }
 }
 
@@ -326,7 +344,7 @@ struct LibraryImageDetailView: View {
                     .foregroundStyle(.secondary)
                 HStack {
                     Button { onClone() } label: { Label("Clone to local VM", systemImage: "square.on.square") }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(LibraryPrimaryButtonStyle())
                     Button("Copy reference") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(image.pinnedReference ?? image.preferredReference, forType: .string)
@@ -368,7 +386,7 @@ struct LibraryImageDetailView: View {
             }
             .frame(maxWidth: 920, alignment: .leading)
             .padding(30)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
@@ -428,9 +446,9 @@ private struct SettingsGlassField: ViewModifier {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color(nsColor: .textBackgroundColor).opacity(colorScheme == .dark ? 0.46 : 0.74),
-                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 1)
             }
     }
@@ -464,8 +482,8 @@ struct SettingsView: View {
                         .background(Color.accentColor.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(section.rawValue).font(.title3.weight(.semibold))
-                        Text(section.summary).font(.subheadline).foregroundStyle(.secondary)
+                        Text(section.rawValue).font(.system(size: 17, weight: .semibold))
+                        Text(section.summary).font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -496,7 +514,7 @@ struct SettingsView: View {
 
     private func labeledField<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.subheadline.weight(.medium))
+            Text(title).font(.system(size: 13, weight: .medium))
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -504,7 +522,7 @@ struct SettingsView: View {
 
     private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
-            Text(title).font(.subheadline.weight(.medium))
+            Text(title).font(.system(size: 13, weight: .medium))
             Spacer(minLength: 8)
             Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
         }
@@ -517,7 +535,7 @@ struct SettingsView: View {
         HStack {
             Spacer()
             Button(title, action: action)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(LibraryPrimaryButtonStyle())
                 .controlSize(.large)
         }
     }
@@ -554,22 +572,52 @@ struct SettingsView: View {
             }
             HStack(alignment: .top, spacing: 14) {
                 labeledField("Processors") {
-                    TextField("CPUs", text: $cpu).modifier(SettingsGlassField())
+                    HStack(spacing: 8) {
+                        TextField("CPUs", text: $cpu).modifier(SettingsGlassField())
+                            .accessibilityLabel("Processors")
+                        Stepper("Processors", value: Binding(
+                            get: { Int(cpu) ?? 1 }, set: { cpu = "\($0)" }
+                        ), in: 1...max(ProcessInfo.processInfo.processorCount, Int(cpu) ?? 1))
+                        .labelsHidden()
+                    }
+                    Text("\(ProcessInfo.processInfo.processorCount) available on this Mac")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
-                labeledField("Memory · MB") {
-                    TextField("Memory", text: $memory).modifier(SettingsGlassField())
+                labeledField("Memory (MB)") {
+                    HStack(spacing: 8) {
+                        TextField("Memory", text: $memory).modifier(SettingsGlassField())
+                            .accessibilityLabel("Memory in megabytes")
+                        Menu("Presets") {
+                            ForEach([2, 4, 8, 16, 32], id: \.self) { gigabytes in
+                                Button("\(gigabytes) GB") { memory = "\(gigabytes * 1024)" }
+                            }
+                        }.fixedSize()
+                    }
+                    Text(memoryDescription)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             .disabled(vm.Running || store.details == nil)
             labeledField("Display resolution") {
-                TextField("1920x1080", text: $display).modifier(SettingsGlassField())
+                HStack {
+                    TextField("1920x1080", text: $display).modifier(SettingsGlassField())
+                        .accessibilityLabel("Display resolution")
+                    Menu("Presets") {
+                        ForEach(["1024x768", "1280x800", "1920x1080", "2560x1440"], id: \.self) { resolution in
+                            Button(resolution) { display = resolution }
+                        }
+                    }.fixedSize()
+                }
             }.disabled(vm.Running || store.details == nil)
             settingToggle("Fit display to window", isOn: $refit)
                 .disabled(vm.Running || store.details == nil)
                 .onChange(of: refit) { _ in refitTouched = true }
-            Text("Memory is in MB. 1024 MB = 1 GB.").font(.caption).foregroundStyle(.secondary)
+            if store.details != nil, let message = hardwareInput.validationMessage {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.system(size: 13)).foregroundStyle(LibraryTheme.berry)
+            }
             saveAction("Save hardware") { saveCompute() }
-                .disabled(vm.Running || store.isBusy || store.details == nil)
+                .disabled(vm.Running || store.isBusy || store.details == nil || hardwareInput.validationMessage != nil)
             Divider()
             DisclosureGroup("Advanced identity") {
                 VStack(alignment: .leading, spacing: 10) {
@@ -768,14 +816,22 @@ struct SettingsView: View {
         display = details.Display
     }
 
+    private var hardwareInput: VMHardwareInput {
+        VMHardwareInput(cpu: cpu, memory: memory, display: display)
+    }
+
+    private var memoryDescription: String {
+        guard let value = Int64(memory), value > 0 else { return "1024 MB = 1 GB" }
+        let bytes = value.multipliedReportingOverflow(by: 1_048_576)
+        guard !bytes.overflow else { return "1024 MB = 1 GB" }
+        return ByteCountFormatter.string(fromByteCount: bytes.partialValue, countStyle: .memory)
+    }
+
     private func saveCompute() {
-        guard let cores = Int(cpu), cores > 0,
-              let ram = Int(memory), ram > 0,
-              display.range(of: #"^\d+x\d+(pt|px)?$"#, options: .regularExpression) != nil else {
-            store.errorMessage = "Enter positive CPU and memory values and a display size such as 1920x1080."
+        guard var args = hardwareInput.arguments(for: vm.Name) else {
+            store.errorMessage = hardwareInput.validationMessage
             return
         }
-        var args = ["set", vm.Name, "--cpu", "\(cores)", "--memory", "\(ram)", "--display", display]
         if refitTouched { args.append(refit ? "--display-refit" : "--no-display-refit") }
         store.run(args) { success in if success && refitTouched { store.saveDisplayRefit(refit, for: vm) } }
     }
@@ -815,8 +871,6 @@ struct SharingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Shared folders")
-                .font(.system(size: 23, weight: .semibold, design: .rounded))
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .top, spacing: 13) {
                     Image(systemName: "folder")
@@ -826,7 +880,7 @@ struct SharingView: View {
                         .background(Color.accentColor.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Folders configured for launch").font(.title3.weight(.semibold))
+                        Text("Shared folders").font(.system(size: 17, weight: .semibold))
                         Text("Changes apply on the next run from Tart Library.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -838,9 +892,6 @@ struct SharingView: View {
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Clipboard sharing does not transfer files through Tart's built-in display. Use a shared folder for files; changes to files inside an already-mounted folder appear while the VM runs.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 if shares.isEmpty {
                     Label("No folders configured for launch", systemImage: "folder.badge.plus")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -893,12 +944,18 @@ struct SharingView: View {
                 HStack {
                     Spacer()
                     Button(vm.Running ? "Save folder for next launch" : "Add shared folder") { addShare() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(LibraryPrimaryButtonStyle())
                         .controlSize(.large)
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || path.isEmpty)
                 }
-                Text("macOS guests mount shares under /Volumes/My Shared Files. Linux guests can mount the virtiofs tag manually.")
-                    .font(.caption).foregroundStyle(.secondary)
+                DisclosureGroup("Access folders inside the VM") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Use shared folders to move files; Tart's display clipboard shares text. Changes to files in a mounted folder appear while the VM runs.")
+                        Text("macOS: /Volumes/My Shared Files. Linux: mount the virtiofs tag using the folder's name.")
+                    }
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .textSelection(.enabled).padding(.top, 8)
+                }
             }
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)
