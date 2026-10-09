@@ -15,7 +15,14 @@ mkdir -p "$app_dir/Contents/Resources"
 cp "$bin_dir/TartLibrary" "$app_dir/Contents/MacOS/TartLibrary"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
 cp Resources/TartMascot.png "$app_dir/Contents/Resources/TartMascot.png"
-./scripts/build-icon.sh Resources/TartMascot.png "$app_dir/Contents/Resources/AppIcon.icns"
+# Icon Composer provides layered appearances plus an .icns fallback for older macOS.
+icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
+trap 'rm -rf "$icon_build_dir"' EXIT
+xcrun actool --compile "$icon_build_dir" --platform macosx \
+  --minimum-deployment-target 13.0 --app-icon TartIcon \
+  --output-partial-info-plist "$icon_build_dir/icon-info.plist" Resources/TartIcon.icon
+cp "$icon_build_dir/Assets.car" "$icon_build_dir/TartIcon.icns" "$app_dir/Contents/Resources/"
+rm -f "$app_dir/Contents/Resources/AppIcon.icns"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,10 +32,11 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>dev.local.tartlibrary</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Tart Library</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconFile</key><string>TartIcon</string>
+  <key>CFBundleIconName</key><string>TartIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.1</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Tart Library connects to its local OCI registry for VM images.</string>

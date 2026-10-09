@@ -1,6 +1,16 @@
 # Tart Library mascot
 
-`TartMascot.png` is the transparent source artwork for the sidebar and macOS app icon. The app bundle is built with all standard icon resolutions by `scripts/build-icon.sh`.
+`TartMascot.png` is the transparent sidebar mascot. The app icon is now
+`TartIcon.icon`, an editable Apple Icon Composer document with original SVG layers
+for pastry, frosting, and face/sprinkles, authored October 9, 2026. Layers are
+listed front to back. System rendering supplies depth, lighting, dark and
+monochrome appearances; no raster shadow or glass effect is baked into the SVGs.
+
+`scripts/build-app.sh` uses Xcode's asset compiler to produce `Assets.car` and a
+`TartIcon.icns` compatibility fallback. The bundle uses `CFBundleIconName`; the app
+must not override `NSApplication.applicationIconImage`, which would flatten the
+layered appearance. Open `TartIcon.icon` in Icon Composer to edit or preview it.
+The build requires Xcode 26 or later (verified with the macOS 27 SDK).
 
 Generated with the built-in image generation tool on October 2, 2026.
 

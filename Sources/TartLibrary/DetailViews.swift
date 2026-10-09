@@ -16,18 +16,19 @@ struct VMDetailView: View {
     @State private var showProvisioning = false
     @State private var showCloneOriginEditor = false
     @State private var confirmStop = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .top, spacing: 20) {
-                    VMEmblem(running: vm.Running, cloned: store.relationship(for: vm) != nil, size: 64)
+                    VMEmblem(running: vm.Running, cloned: store.relationship(for: vm) != nil, size: 58, operatingSystem: store.operatingSystems[vm.Name])
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(store.preferences.machines[vm.Name]?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
+                        Text(VMIdentity.displayName(vm.Name, preference: store.preferences.machines[vm.Name]?.displayName))
                             .font(.system(size: 25, weight: .semibold, design: .rounded))
                             .lineLimit(2).minimumScaleFactor(0.85)
                             .textSelection(.enabled)
-                        if store.preferences.machines[vm.Name]?.displayName?.isEmpty == false {
+                        if VMIdentity.displayName(vm.Name, preference: store.preferences.machines[vm.Name]?.displayName) != vm.Name {
                             Text(vm.Name).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         if let purpose = store.preferences.machines[vm.Name]?.purpose, !purpose.isEmpty {
@@ -47,11 +48,6 @@ struct VMDetailView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    vmActions
-                    vmActions.fixedSize(horizontal: false, vertical: true)
                 }
 
                 if vm.Running {
@@ -92,16 +88,16 @@ struct VMDetailView: View {
                 if vm.isLocal {
                     detailNavigation
                     switch tab {
-                    case .overview: overview.padding(22).modifier(LibraryGlassSurface())
+                    case .overview: ScrollView { overview.padding(22).modifier(LibraryGlassSurface()) }
                     case .general: SettingsView(vm: vm, section: .general)
                     case .compute: SettingsView(vm: vm, section: .compute)
                     case .storage: SettingsView(vm: vm, section: .storage)
                     case .network: SettingsView(vm: vm, section: .network)
                     case .boot: SettingsView(vm: vm, section: .boot)
-                    case .sharing: SharingView(vm: vm)
+                    case .sharing: ScrollView { SharingView(vm: vm) }
                     }
                 } else {
-                    overview
+                    ScrollView { overview }
                 }
             }
             .frame(maxWidth: 920, alignment: .leading)
@@ -109,6 +105,8 @@ struct VMDetailView: View {
             .frame(maxWidth: .infinity, alignment: .top)
         }
         .background(LibraryBackdrop())
+        .toolbar { ToolbarItemGroup(placement: .primaryAction) { vmActions } }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: vm.State)
         .onAppear { cloneSource = store.relationship(for: vm)?.sourceName ?? "" }
         .onChange(of: vm.Name) { _ in
             cloneSource = store.relationship(for: vm)?.sourceName ?? ""
@@ -137,7 +135,7 @@ struct VMDetailView: View {
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 13))
+        .modifier(LibraryNavigationGlass())
     }
 
     private func tabButton(_ item: DetailTab) -> some View {
@@ -156,10 +154,11 @@ struct VMDetailView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(tab == item ? .isSelected : [])
+        .keyboardShortcut(KeyEquivalent(Character(String((DetailTab.allCases.firstIndex(of: item) ?? 0) + 1))), modifiers: .command)
     }
 
     private var vmActions: some View {
-        HStack(spacing: 10) {
+        Group {
             Button {
                 if vm.Running { store.connect(vm) } else { store.start(vm) }
             } label: {
@@ -170,6 +169,8 @@ struct VMDetailView: View {
             .disabled(store.signingIn.contains(vm.Name) || (!vm.Running && store.isBusy))
             .help(vm.Running ? "Connect to this VM's desktop" : "Start using saved launch options")
             if vm.Running {
+                Button { store.connectionVM = vm } label: { Label("Connect", systemImage: "network") }
+                    .help("Screen Sharing and SSH connection options")
                 Button { confirmStop = true } label: { Label("Stop", systemImage: "stop.fill") }
                     .disabled(store.isBusy)
             } else {
@@ -205,9 +206,8 @@ struct VMDetailView: View {
                 Button("Delete VM…", role: .destructive, action: onDelete).disabled(vm.Running || store.isBusy)
             } label: { Label("More", systemImage: "ellipsis") }
             .fixedSize()
-            Spacer(minLength: 0)
         }
-        .controlSize(.large)
+        .labelStyle(.titleAndIcon)
     }
 
     private var overview: some View {
@@ -438,20 +438,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 private struct SettingsGlassField: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .textFieldStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: .textBackgroundColor).opacity(colorScheme == .dark ? 0.46 : 0.74),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.09), lineWidth: 1)
-            }
-    }
+    func body(content: Content) -> some View { content.textFieldStyle(.roundedBorder).labelsHidden() }
 }
 
 struct SettingsView: View {
@@ -466,28 +453,27 @@ struct SettingsView: View {
     @State private var display = ""
     @State private var diskSize = ""
     @State private var refit = false
-    @State private var refitTouched = false
     @State private var runOptions = VMRunOptions()
     @State private var replaceDiskPath = ""
     @State private var confirmReplaceDisk = false
 
+    @State private var baseline: VMSettingsDraft?
+    @State private var savedMessage = ""
+    private var draftKey: String { "\(vm.id)/\(section.rawValue)" }
+    private var snapshot: VMSettingsDraft {
+        switch section {
+        case .general: return VMSettingsDraft(displayName: displayName, note: note, purpose: purpose)
+        case .compute: return VMSettingsDraft(cpu: cpu, memory: memory, display: display, refit: refit)
+        case .network: return VMSettingsDraft(runOptions: VMRunOptions().replacingNetwork(with: runOptions))
+        case .boot: return VMSettingsDraft(runOptions: runOptions.replacingNetwork(with: VMRunOptions()))
+        case .storage: return VMSettingsDraft()
+        }
+    }
+    private var hasChanges: Bool { baseline.map { $0 != snapshot } ?? false }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 13) {
-                    Image(systemName: section.icon)
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 42, height: 42)
-                        .background(Color.accentColor.opacity(0.12),
-                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(section.rawValue).font(.system(size: 17, weight: .semibold))
-                        Text(section.summary).font(.system(size: 13)).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                Divider()
+        Form {
+            Section {
                 switch section {
                 case .general: generalSection
                 case .compute: computeSection
@@ -495,13 +481,26 @@ struct SettingsView: View {
                 case .network: networkSection
                 case .boot: bootSection
                 }
+            } header: {
+                Label(section.rawValue, systemImage: section.icon).font(.headline)
+            } footer: {
+                Text(section.summary)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(LibraryGlassSurface())
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .disabled(store.isBusy)
         .onAppear(perform: fill)
-        .onChange(of: store.details?.CPU) { _ in fillCompute() }
+        .onChange(of: store.details?.CPU) { _ in refreshComputeIfClean() }
+        .onChange(of: store.details?.Memory) { _ in refreshComputeIfClean() }
+        .onChange(of: store.details?.Display) { _ in refreshComputeIfClean() }
+        .onChange(of: snapshot) { _ in
+            if hasChanges { savedMessage = "" }
+            if baseline != nil { store.settingsDrafts[draftKey] = hasChanges ? snapshot : nil }
+        }
+        .onDisappear {
+            if baseline != nil { store.settingsDrafts[draftKey] = hasChanges ? snapshot : nil }
+        }
         .alert("Replace VM disk?", isPresented: $confirmReplaceDisk) {
             Button("Replace disk", role: .destructive) {
                 store.run(["set", vm.Name, "--disk", replaceDiskPath])
@@ -513,31 +512,40 @@ struct SettingsView: View {
     }
 
     private func labeledField<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(size: 13, weight: .medium))
-            content()
+        LabeledContent {
+            VStack(alignment: .leading, spacing: 6, content: content).frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Text(title).frame(width: 130, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.system(size: 13, weight: .medium))
-            Spacer(minLength: 8)
-            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        Toggle(title, isOn: isOn).toggleStyle(.switch)
     }
 
-    private func saveAction(_ title: String, action: @escaping () -> Void) -> some View {
+    private func saveAction(_ title: String, canSave: Bool = true, action: @escaping () -> Void) -> some View {
         HStack {
+            Label(hasChanges ? "Unsaved changes" : savedMessage.isEmpty ? "Up to date" : savedMessage,
+                  systemImage: hasChanges ? "circle.fill" : "checkmark.circle")
+                .font(.callout).foregroundStyle(hasChanges ? LibraryTheme.berry : .secondary)
             Spacer()
+            Button("Revert") { store.settingsDrafts[draftKey] = nil; fill() }.disabled(!hasChanges)
             Button(title, action: action)
-                .buttonStyle(LibraryPrimaryButtonStyle())
-                .controlSize(.large)
+                .buttonStyle(LibraryPrimaryButtonStyle()).disabled(!hasChanges || !canSave)
+                .keyboardShortcut("s", modifiers: .command)
         }
+    }
+
+    private func didSave(_ draft: VMSettingsDraft) {
+        baseline = draft
+        store.settingsDrafts[draftKey] = snapshot == draft ? nil : snapshot
+        savedMessage = section == .general ? "Saved" : "Saved for next launch"
+    }
+
+    private func refreshComputeIfClean() {
+        guard section == .compute, !hasChanges else { return }
+        fillCompute()
+        baseline = snapshot
     }
 
     private var generalSection: some View {
@@ -559,7 +567,7 @@ struct SettingsView: View {
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
                 .textSelection(.enabled)
             saveAction("Save details") {
-                store.saveMetadata(displayName: displayName, note: note, purpose: purpose, for: vm)
+                if store.saveMetadata(displayName: displayName, note: note, purpose: purpose, for: vm) { didSave(snapshot) }
             }
         }
     }
@@ -570,7 +578,7 @@ struct SettingsView: View {
                 Label("Stop this VM to change its hardware.", systemImage: "info.circle")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 labeledField("Processors") {
                     HStack(spacing: 8) {
                         TextField("CPUs", text: $cpu).modifier(SettingsGlassField())
@@ -611,13 +619,11 @@ struct SettingsView: View {
             }.disabled(vm.Running || store.details == nil)
             settingToggle("Fit display to window", isOn: $refit)
                 .disabled(vm.Running || store.details == nil)
-                .onChange(of: refit) { _ in refitTouched = true }
             if store.details != nil, let message = hardwareInput.validationMessage {
                 Label(message, systemImage: "exclamationmark.circle")
                     .font(.system(size: 13)).foregroundStyle(LibraryTheme.berry)
             }
-            saveAction("Save hardware") { saveCompute() }
-                .disabled(vm.Running || store.isBusy || store.details == nil || hardwareInput.validationMessage != nil)
+            saveAction("Save hardware", canSave: !vm.Running && store.details != nil && hardwareInput.validationMessage == nil) { saveCompute() }
             Divider()
             DisclosureGroup("Advanced identity") {
                 VStack(alignment: .leading, spacing: 10) {
@@ -694,7 +700,7 @@ struct SettingsView: View {
                     TextField("2222:22,8080:80", text: $runOptions.exposedPorts)
                         .modifier(SettingsGlassField())
                 }
-                HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     labeledField("Allow CIDRs") {
                         TextField("192.168.0.0/24", text: $runOptions.softnetAllow)
                             .modifier(SettingsGlassField())
@@ -707,7 +713,7 @@ struct SettingsView: View {
                 Text("Exposed ports are reachable from your network. Softnet allow and block rules still apply.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            saveAction("Save network") { store.saveRunOptions(runOptions, for: vm) }
+            saveAction("Save network") { saveLaunchOptions() }
         }
     }
 
@@ -734,7 +740,6 @@ struct SettingsView: View {
                     Spacer()
                     Button(disk.isInstaller ? "Eject ISO" : "Remove") {
                         runOptions.disks.removeAll { $0.id == disk.id }
-                        store.saveRunOptions(runOptions, for: vm)
                     }
                 }
                 .padding(12)
@@ -779,7 +784,7 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(.top, 10)
             }
-            saveAction("Save boot options") { store.saveRunOptions(runOptions, for: vm) }
+            saveAction("Save devices") { saveLaunchOptions() }
         }
     }
 
@@ -805,8 +810,23 @@ struct SettingsView: View {
         purpose = prefs.purpose ?? ""
         runOptions = prefs.runOptions ?? VMRunOptions()
         refit = prefs.displayRefit ?? false
-        refitTouched = false
         fillCompute()
+        baseline = snapshot
+        if let draft = store.settingsDrafts[draftKey] {
+            displayName = draft.displayName; note = draft.note; purpose = draft.purpose
+            cpu = draft.cpu; memory = draft.memory; display = draft.display
+            refit = draft.refit
+            if section == .network { runOptions = runOptions.replacingNetwork(with: draft.runOptions) }
+            if section == .boot { runOptions = draft.runOptions.replacingNetwork(with: runOptions) }
+        }
+    }
+
+    private func saveLaunchOptions() {
+        let latest = store.preferences.machines[vm.Name]?.runOptions ?? VMRunOptions()
+        let merged = section == .network
+            ? latest.replacingNetwork(with: runOptions)
+            : runOptions.replacingNetwork(with: latest)
+        if store.saveRunOptions(merged, for: vm) { didSave(snapshot) }
     }
 
     private func fillCompute() {
@@ -832,8 +852,15 @@ struct SettingsView: View {
             store.errorMessage = hardwareInput.validationMessage
             return
         }
-        if refitTouched { args.append(refit ? "--display-refit" : "--no-display-refit") }
-        store.run(args) { success in if success && refitTouched { store.saveDisplayRefit(refit, for: vm) } }
+        let submitted = snapshot
+        let changedRefit = baseline?.refit != refit
+        if changedRefit { args.append(refit ? "--display-refit" : "--no-display-refit") }
+        store.run(args) { success in
+            if success {
+                if changedRefit && !store.saveDisplayRefit(submitted.refit, for: vm) { return }
+                didSave(submitted)
+            }
+        }
     }
 
     private func resizeDisk() {
@@ -857,7 +884,6 @@ struct SettingsView: View {
         if iso, let type = UTType(filenameExtension: "iso") { panel.allowedContentTypes = [type] }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         runOptions.disks.append(VMDiskAttachment(path: url.path, readOnly: iso, isInstaller: iso))
-        store.saveRunOptions(runOptions, for: vm)
     }
 }
 
@@ -868,6 +894,8 @@ struct SharingView: View {
     @State private var name = ""
     @State private var path = ""
     @State private var readOnly = false
+    @State private var dropTargeted = false
+    @State private var savedMessage = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -910,8 +938,8 @@ struct SharingView: View {
                         Spacer()
                         if share.readOnly { Text("Read only").font(.caption).foregroundStyle(.secondary) }
                         Button(role: .destructive) {
-                            shares.removeAll { $0.id == share.id }
-                            store.saveShares(shares, for: vm)
+                            let updated = shares.filter { $0.id != share.id }
+                            if store.saveShares(updated, for: vm) { shares = updated; savedMessage = "Saved for next launch" }
                         } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("Remove shared folder \(share.name)")
@@ -921,6 +949,8 @@ struct SharingView: View {
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 Text("Add a folder").font(.subheadline.weight(.semibold))
+                Label("Drop a folder here, or choose one below.", systemImage: "square.and.arrow.down")
+                    .font(.callout).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Name in VM").font(.subheadline.weight(.medium))
                     TextField("Folder name", text: $name).modifier(SettingsGlassField())
@@ -943,6 +973,7 @@ struct SharingView: View {
                             in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 HStack {
                     Spacer()
+                    Text(savedMessage).font(.callout).foregroundStyle(.secondary)
                     Button(vm.Running ? "Save folder for next launch" : "Add shared folder") { addShare() }
                         .buttonStyle(LibraryPrimaryButtonStyle())
                         .controlSize(.large)
@@ -961,6 +992,17 @@ struct SharingView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(LibraryGlassSurface())
         }
+        .overlay { RoundedRectangle(cornerRadius: 18).stroke(dropTargeted ? LibraryTheme.berry : .clear, lineWidth: 3).allowsHitTesting(false) }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = LibraryDrop.folder(urls) else {
+                store.errorMessage = "Drop one folder to configure a shared directory."
+                return false
+            }
+            path = url.path
+            if name.isEmpty { name = url.lastPathComponent }
+            savedMessage = "Review the folder, then save to share it."
+            return true
+        } isTargeted: { dropTargeted = $0 }
         .onAppear { shares = store.preferences.machines[vm.Name]?.shares ?? [] }
     }
 
@@ -975,13 +1017,14 @@ struct SharingView: View {
 
     private func addShare() {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanName.isEmpty, !cleanName.contains(":"), !path.isEmpty,
-              FileManager.default.fileExists(atPath: path) else {
-            store.errorMessage = TartInputError.invalidShare.localizedDescription
+        if let message = LibraryDrop.shareValidation(name: cleanName, path: path, existing: shares) {
+            store.errorMessage = message
             return
         }
-        shares.append(SharedDirectory(name: cleanName, path: path, readOnly: readOnly))
-        store.saveShares(shares, for: vm)
+        let updated = shares + [SharedDirectory(name: cleanName, path: path, readOnly: readOnly)]
+        guard store.saveShares(updated, for: vm) else { return }
+        shares = updated
+        savedMessage = "Saved for next launch"
         name = ""; path = ""; readOnly = false
     }
 }

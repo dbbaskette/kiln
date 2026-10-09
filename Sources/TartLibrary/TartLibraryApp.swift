@@ -60,12 +60,6 @@ private extension FocusedValues {
 }
 
 final class RegistryAppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if let url = Bundle.main.url(forResource: "TartMascot", withExtension: "png") {
-            NSApplication.shared.applicationIconImage = NSImage(contentsOf: url)
-        }
-    }
-
     func applicationWillTerminate(_ notification: Notification) {
         if PreferenceFile.load().keepRegistryRunning != true && NativeRegistry.inspect().state == .running {
             _ = NativeRegistry.stop()
@@ -129,6 +123,10 @@ struct LibraryView: View {
     @State private var cloneImage: LibraryImage?
     @State private var publishVM: VM?
     @State private var renameName = ""
+    @State private var collapsedFamilies: Set<String> = []
+    @State private var importURL: URL?
+    @State private var showImport = false
+    @State private var importTargeted = false
     @FocusState private var searchFocused: Bool
 
     private var filteredMachines: [VM] {
@@ -153,6 +151,19 @@ struct LibraryView: View {
             if right.Name == rightBase { return false }
             return left.Name.localizedStandardCompare(right.Name) == .orderedAscending
         }
+    }
+
+    private var familyRows: [VMFamilyRow] {
+        let parents = Dictionary(uniqueKeysWithValues: filteredMachines.compactMap { vm in
+            store.relationship(for: vm).map { (vm.Name, $0.sourceName) }
+        })
+        return VMFamilies.rows(filteredMachines, parents: parents, collapsed: search.isEmpty ? collapsedFamilies : [])
+    }
+
+    private func toggleFamily(_ vm: VM) {
+        if collapsedFamilies.contains(vm.Name) { collapsedFamilies.remove(vm.Name) }
+        else { collapsedFamilies.insert(vm.Name) }
+        if !familyRows.contains(where: { $0.id == store.selectedID }) { store.selectedID = vm.id }
     }
 
     private var filteredImages: [LibraryImage] {
@@ -316,11 +327,25 @@ struct LibraryView: View {
                     Spacer(minLength: 0)
                 } else {
                     List(selection: $store.selectedID) {
-                        ForEach(filteredMachines) { vm in
-                            VMRow(vm: vm, relationship: store.relationship(for: vm), preferences: store.preferences.machines[vm.Name])
-                                .tag(vm.id)
-                                .contextMenu { machineMenu(for: vm) }
-                                .help(vm.Name)
+                        ForEach(familyRows) { row in
+                            HStack(spacing: 5) {
+                                if row.hasChildren {
+                                    Button { toggleFamily(row.vm) } label: {
+                                        Image(systemName: search.isEmpty && collapsedFamilies.contains(row.vm.Name) ? "chevron.right" : "chevron.down")
+                                            .font(.system(size: 10, weight: .semibold)).frame(width: 14, height: 28)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Toggle clones of \(row.vm.Name)")
+                                    .disabled(!search.isEmpty)
+                                }
+                                VMRow(vm: row.vm, relationship: store.relationship(for: row.vm),
+                                      preferences: store.preferences.machines[row.vm.Name],
+                                      operatingSystem: store.operatingSystems[row.vm.Name], isBase: row.hasChildren)
+                            }
+                            .padding(.leading, CGFloat(min(row.depth, 4)) * 16)
+                            .tag(row.id)
+                            .contextMenu { machineMenu(for: row.vm) }
+                            .help(row.vm.Name)
                         }
                     }
                     .listStyle(.sidebar)
@@ -340,6 +365,20 @@ struct LibraryView: View {
                 }
                 .font(.caption).padding(16)
             }
+            .overlay {
+                if importTargeted {
+                    RoundedRectangle(cornerRadius: 18).stroke(LibraryTheme.berry, lineWidth: 3)
+                        .padding(5).allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard !store.isBusy, let url = LibraryDrop.importFile(urls) else {
+                    store.errorMessage = "Drop one .tvm file to import a virtual machine."
+                    return false
+                }
+                importURL = url; showImport = true
+                return true
+            } isTargeted: { importTargeted = $0 }
             .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 440)
             .background(LibraryBackdrop())
         } detail: {
@@ -400,6 +439,9 @@ struct LibraryView: View {
         }
         .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
         .sheet(item: $store.loginVM) { vm in GuestLoginSheet(vm: vm).environmentObject(store) }
+        .sheet(isPresented: $showImport) {
+            if let importURL { ImportVMSheet(url: importURL).environmentObject(store) }
+        }
         .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
         .sheet(isPresented: $showClone) {
             if let vm = store.selectedVM {
@@ -463,8 +505,8 @@ struct LibraryView: View {
             if !filteredImages.contains(where: { $0.id == selectedImageID }) {
                 selectedImageID = filteredImages.first?.id
             }
-        } else if !filteredMachines.contains(where: { $0.id == store.selectedID }) {
-            store.selectedID = filteredMachines.first?.id
+        } else if !familyRows.contains(where: { $0.id == store.selectedID }) {
+            store.selectedID = familyRows.first?.id
         }
     }
 
@@ -505,17 +547,8 @@ struct LibraryView: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "tvm")!]
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let alert = NSAlert()
-        alert.messageText = "Import VM"
-        alert.informativeText = "Name this VM in your Tart library."
-        let field = NSTextField(string: url.deletingPathExtension().lastPathComponent)
-        field.frame = NSRect(x: 0, y: 0, width: 270, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Import")
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn {
-            store.run(["import", url.path, field.stringValue])
-        }
+        importURL = url
+        showImport = true
     }
 
     private func exportVM(_ vm: VM) {
@@ -530,6 +563,8 @@ private struct VMRow: View {
     let vm: VM
     let relationship: CloneRelationship?
     let preferences: VMPreferences?
+    let operatingSystem: String?
+    let isBase: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -540,29 +575,28 @@ private struct VMRow: View {
                     .frame(width: 10)
                     .accessibilityHidden(true)
             }
-            VMEmblem(running: vm.Running, cloned: relationship != nil, size: 40)
+            VMEmblem(running: vm.Running, cloned: relationship != nil, size: 36, operatingSystem: operatingSystem)
             VStack(alignment: .leading, spacing: 3) {
-                Text(preferences?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? vm.Name)
+                Text(VMIdentity.displayName(vm.Name, preference: preferences?.displayName))
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                 Text(relationship.map { "\($0.isInferred ? "Likely clone" : "Clone") · \($0.sourceName)" } ?? (preferences?.purpose.flatMap { $0.isEmpty ? nil : $0 } ?? "Local VM"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if preferences?.displayName?.isEmpty == false {
+                HStack(spacing: 5) {
+                    if isBase { Text("Base").foregroundStyle(LibraryTheme.violet) }
+                    if vm.Running { Label("Running", systemImage: "circle.fill").foregroundStyle(LibraryTheme.mint) }
+                }.font(.system(size: 10, weight: .medium))
+                if VMIdentity.displayName(vm.Name, preference: preferences?.displayName) != vm.Name {
                     Text(vm.Name).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer(minLength: 0)
-            if vm.Running {
-                Label("Running", systemImage: "circle.fill")
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(LibraryTheme.mint).font(.system(size: 9))
-                    .help("Running")
-            }
+
         }
         .padding(.vertical, 9)
-        .padding(.leading, relationship == nil ? 0 : 14)
+
     }
 }
 

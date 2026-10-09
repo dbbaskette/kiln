@@ -26,6 +26,8 @@ final class LibraryStore: ObservableObject {
     @Published var machines: [VM] = []
     @Published var selectedID: String?
     @Published var details: VMDetails?
+    @Published var operatingSystems: [String: String] = [:]
+    var settingsDrafts: [String: VMSettingsDraft] = [:]
     @Published var activity: [ActivityEntry] = []
     @Published var errorMessage: String?
     @Published var busyCount = 0
@@ -178,6 +180,9 @@ final class LibraryStore: ObservableObject {
             })
             let clipboardDisabled = Set(clipboardOptions.filter { $0.value }.keys)
             let clipboardEnabled = Set(clipboardOptions.filter { !$0.value }.keys)
+            let operatingSystems = Dictionary(uniqueKeysWithValues: (decoded ?? []).filter(\.isLocal).compactMap { vm in
+                VMIdentity.operatingSystem(name: vm.Name).map { (vm.Name, $0) }
+            })
             let inferred = decoded.map { CloneInference.infer(machines: $0) } ?? [:]
             let layouts = decoded.map { machines in
                 Dictionary(uniqueKeysWithValues: machines.filter(\.isLocal).map { ($0.Name, VMDiskLayout.inspect(name: $0.Name)) })
@@ -193,6 +198,7 @@ final class LibraryStore: ObservableObject {
                 self.tartVersion = version.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let decoded {
                     self.machines = decoded
+                    self.operatingSystems = operatingSystems
                     self.clipboardDisabledVMs = clipboardDisabled
                     self.clipboardEnabledVMs = clipboardEnabled
                     self.inferredCloneSources = inferred
@@ -328,8 +334,10 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private var detailsID: String?
+
     func loadDetails() {
-        details = nil
+        if detailsID != selectedID { details = nil; detailsID = selectedID }
         guard let vm = selectedVM, vm.isLocal else { return }
         let id = vm.id
         DispatchQueue.global(qos: .userInitiated).async {
@@ -748,14 +756,15 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func saveShares(_ shares: [SharedDirectory], for vm: VM) {
+    @discardableResult
+    func saveShares(_ shares: [SharedDirectory], for vm: VM) -> Bool {
         var value = preferences.machines[vm.Name] ?? VMPreferences()
         value.shares = shares
-        preferences.machines[vm.Name] = value
-        savePreferences()
+        return persistMachine(value, for: vm)
     }
 
-    func saveMetadata(displayName: String, note: String, purpose: String, for vm: VM) {
+    @discardableResult
+    func saveMetadata(displayName: String, note: String, purpose: String, for vm: VM) -> Bool {
         var value = preferences.machines[vm.Name] ?? VMPreferences()
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         value.displayName = name.isEmpty ? nil : name
@@ -763,24 +772,23 @@ final class LibraryStore: ObservableObject {
         value.note = cleanNote.isEmpty ? nil : cleanNote
         let cleanPurpose = purpose.trimmingCharacters(in: .whitespacesAndNewlines)
         value.purpose = cleanPurpose.isEmpty ? nil : cleanPurpose
-        preferences.machines[vm.Name] = value
-        savePreferences()
+        return persistMachine(value, for: vm)
     }
 
-    func saveRunOptions(_ options: VMRunOptions, for vm: VM) {
+    @discardableResult
+    func saveRunOptions(_ options: VMRunOptions, for vm: VM) -> Bool {
         do { _ = try options.arguments(vmName: vm.Name, shares: preferences.machines[vm.Name]?.shares ?? []) }
-        catch { errorMessage = error.localizedDescription; return }
+        catch { errorMessage = error.localizedDescription; return false }
         var value = preferences.machines[vm.Name] ?? VMPreferences()
         value.runOptions = options
-        preferences.machines[vm.Name] = value
-        savePreferences()
+        return persistMachine(value, for: vm)
     }
 
-    func saveDisplayRefit(_ enabled: Bool, for vm: VM) {
+    @discardableResult
+    func saveDisplayRefit(_ enabled: Bool, for vm: VM) -> Bool {
         var value = preferences.machines[vm.Name] ?? VMPreferences()
         value.displayRefit = enabled
-        preferences.machines[vm.Name] = value
-        savePreferences()
+        return persistMachine(value, for: vm)
     }
 
     func setCloneSource(_ source: String, for vm: VM) {
@@ -793,9 +801,17 @@ final class LibraryStore: ObservableObject {
         savePreferences()
     }
 
-    func savePreferences() {
-        do { try PreferenceFile.save(preferences) }
-        catch { errorMessage = "Could not save library settings: \(error.localizedDescription)" }
+    private func persistMachine(_ value: VMPreferences, for vm: VM) -> Bool {
+        let previous = preferences.machines[vm.Name]
+        preferences.machines[vm.Name] = value
+        guard savePreferences() else { preferences.machines[vm.Name] = previous; return false }
+        return true
+    }
+
+    @discardableResult
+    func savePreferences() -> Bool {
+        do { try PreferenceFile.save(preferences); return true }
+        catch { errorMessage = "Could not save library settings: \(error.localizedDescription)"; return false }
     }
 
     private func record(_ result: CommandResult) {

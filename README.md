@@ -48,6 +48,24 @@ Use Command-N for a new VM, Command-Shift-I to import, Command-F to search,
 and Command-R to refresh. See the [October interface review](docs/design/2026-10-07-library-redesign.md)
 for the design decisions and reference products.
 
+## Native macOS controls (0.4.0)
+
+- Start/Open Desktop, connection options, Clone, and More live in the window toolbar.
+- The category bar uses native Liquid Glass on macOS 26+, with an opaque fallback
+  for Reduce Transparency and conventional controls on older systems.
+- macOS and Linux have distinct artwork. Clone families can be collapsed; searching
+  expands matching results. Inferred origins remain labeled as likely clones.
+- Settings use grouped forms with explicit Save and Revert. Unsaved drafts survive
+  refreshes and page/VM changes during the app session; quitting discards drafts.
+  Network and Devices save independently. Launch settings apply on the next start.
+- Drop a `.tvm` file on the library to review its import name. Drop a folder on
+  Sharing to prepare it, then explicitly save. Shared-folder mounts change on the
+  next launch; files inside an existing mounted folder remain live.
+- Use ⌘1–⌘7 for detail pages, ⌘S to save the current form, ⌘F to search, ⌘R to
+  refresh, ⌘N for a new VM, and ⇧⌘I to import. Native list selection supports arrows.
+- A layered Icon Composer pastry icon follows system appearance. State transitions
+  respect Reduce Motion; saves and operations give inline completion feedback.
+
 ## Local OCI registry for stacked clones
 
 Tart Library has Start/Stop controls in **Images** for the official Distribution registry under [Apple container](https://github.com/apple/container). Docker is not required. Install Apple's separate `container` CLI (`brew install container`) and its kernel (`container system start --enable-kernel-install`) once. The app then creates and manages the `tart-registry` container. Images live in `~/TartRegistry/data` outside the container. Port 5001 is used because this Mac already has a listener on port 5000.
@@ -64,6 +82,9 @@ tart clone --stacked --insecure localhost:5001/golden-gate:base test-vm
 In the app, choose **Clone** on a stopped local macOS VM and select **Stacked**; the app handles publication and the OCI reference. Its forwarding endpoint binds to loopback only. The old [Docker Compose file](registry.compose.yaml) remains as a recovery option; its container is stopped and is not required by the app. Do not run both at once because they use the same port and storage directory.
 
 ## Development
+
+Use Xcode 26 or later to build the native glass controls and layered icon. The app
+retains a macOS 13 deployment target with availability fallbacks.
 
 ```sh
 SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/tart-library-module-cache \

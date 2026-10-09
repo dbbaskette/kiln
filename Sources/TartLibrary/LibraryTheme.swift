@@ -40,21 +40,25 @@ struct LibraryBackdrop: View {
     }
 }
 
-struct LibraryPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
+struct LibraryPrimaryButtonStyle: PrimitiveButtonStyle {
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .padding(.horizontal, 17).padding(.vertical, 11)
-            .foregroundStyle(enabled ? Color.white : Color.secondary)
-            .background(enabled ? LibraryTheme.action : Color.primary.opacity(0.07),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(enabled ? 0.14 : 0), lineWidth: 1)
-            }
-            .opacity(configuration.isPressed ? 0.8 : 1)
+        if #available(macOS 26.0, *) {
+            Button(configuration).buttonStyle(.glassProminent).tint(LibraryTheme.action)
+        } else {
+            Button(configuration).buttonStyle(.borderedProminent).tint(LibraryTheme.action)
+        }
+    }
+}
+
+struct LibraryNavigationGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 14))
+        } else {
+            content.background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+        }
     }
 }
 
@@ -107,9 +111,10 @@ struct VMEmblem: View {
     let running: Bool
     let cloned: Bool
     var size: CGFloat = 72
+    var operatingSystem: String? = nil
     var body: some View {
-        let tint = running ? LibraryTheme.mint : LibraryTheme.violet
-        Image(systemName: cloned ? "square.on.square" : "desktopcomputer")
+        let tint = running ? LibraryTheme.mint : operatingSystem == "linux" ? Color.orange : LibraryTheme.violet
+        Image(systemName: operatingSystem == "darwin" ? "apple.logo" : operatingSystem == "linux" ? "terminal.fill" : "desktopcomputer")
             .font(.system(size: size * 0.42, weight: .medium))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
@@ -127,6 +132,7 @@ struct VMEmblem: View {
 
 struct VMStateBadge: View {
     let vm: VM
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let color = vm.Running ? LibraryTheme.mint : Color.secondary
         Label(vm.State.capitalized, systemImage: vm.Running ? "circle.fill" : "circle")
@@ -135,5 +141,6 @@ struct VMStateBadge: View {
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(color.opacity(0.10), in: Capsule())
             .fixedSize()
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: vm.State)
     }
 }
