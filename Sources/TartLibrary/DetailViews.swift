@@ -16,6 +16,8 @@ struct VMDetailView: View {
     @State private var showProvisioning = false
     @State private var showCloneOriginEditor = false
     @State private var confirmStop = false
+    @State private var savedUsername: String?
+    @State private var accountMessage: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -239,6 +241,10 @@ struct VMDetailView: View {
                     }
                 }
             }
+            if vm.isLocal {
+                Divider()
+                guestLoginSection
+            }
             if vm.isLocal, let shares = store.preferences.machines[vm.Name]?.shares, !shares.isEmpty {
                 Divider()
                 Text("Shared folders").font(.title3.weight(.semibold))
@@ -300,6 +306,43 @@ struct VMDetailView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The saved login, with the password masked at a fixed length and copied
+    /// straight from Keychain. Only the username is kept in view state.
+    private var guestLoginSection: some View {
+        let credentialID = store.preferences.machines[vm.Name]?.credentialID
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Guest login").font(.title3.weight(.semibold))
+                Spacer()
+                Button(credentialID == nil ? "Add login…" : "Edit…") { store.loginVM = vm }
+            }
+            if let credentialID {
+                detailRow("Username", savedUsername ?? "…")
+                HStack {
+                    Text("Password").foregroundStyle(.secondary)
+                    Spacer()
+                    Text("••••••••").accessibilityLabel("Hidden password")
+                    Button {
+                        do {
+                            let username = try PasswordPasteboard.copySavedLogin(id: credentialID)
+                            accountMessage = "Password for \(username) copied. " + PasswordPasteboard.copiedMessage
+                        } catch { accountMessage = error.localizedDescription }
+                    } label: { Label("Copy password", systemImage: "doc.on.doc") }
+                        .help("Copy the password. It stays on this Mac and the clipboard clears after \(Int(PasswordPasteboard.clearAfter)) seconds.")
+                }
+                .font(.system(size: 13))
+                if let accountMessage { Text(accountMessage).font(.caption).foregroundStyle(.secondary) }
+            } else {
+                Text("No login is saved for this VM. Add the guest account's username and password to copy it here and sign in automatically.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: "\(vm.Name)|\(credentialID ?? "")") {
+            accountMessage = nil
+            savedUsername = credentialID.flatMap { try? GuestCredentialStore.load(id: $0)?.username }
         }
     }
 
@@ -756,7 +799,9 @@ struct SettingsView: View {
             Text("Requires the Tart guest agent on macOS or spice-vdagent on Linux. Changes apply on the next launch. CI runners that pass --no-clipboard override this UI setting. Password fields at the macOS login screen may not accept paste even when sharing is enabled.")
                 .font(.caption).foregroundStyle(.secondary)
             settingToggle("Enable audio", isOn: Binding(get: { !runOptions.noAudio }, set: { runOptions.noAudio = !$0 }))
-            settingToggle("Use Screen Sharing (VNC)", isOn: $runOptions.vnc)
+            settingToggle("Open in Screen Sharing instead of a Tart window", isOn: $runOptions.vnc)
+            Text("This option doesn't turn Screen Sharing on inside the guest. Turn it on first in the guest's System Settings → General → Sharing, or the VM will have no visible display. To view a guest that doesn't have it on, use Experimental VNC server under Advanced run options.")
+                .font(.caption).foregroundStyle(.secondary)
             settingToggle("Nested virtualization", isOn: $runOptions.nested)
             if store.details?.OS.lowercased() == "linux" {
                 labeledField("Rosetta mount tag") {

@@ -1,5 +1,39 @@
+import AppKit
 import Foundation
 import Security
+
+/// Copies a guest password the way password managers do: it stays on this Mac
+/// (no Universal Clipboard), clipboard-history apps are told to skip it, and it
+/// is cleared after a short time unless something else was copied since.
+enum PasswordPasteboard {
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    static let clearAfter: TimeInterval = 90
+    static var copiedMessage: String { "The clipboard clears in \(Int(clearAfter)) seconds." }
+
+    static func copy(_ password: String, to board: NSPasteboard = .general,
+                     schedule: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+                         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                     }) {
+        _ = board.prepareForNewContents(with: .currentHostOnly)
+        board.setString(password, forType: .string)
+        board.setString("", forType: concealedType)
+        board.setString("", forType: transientType)
+        let copied = board.changeCount
+        schedule(clearAfter) { if board.changeCount == copied { board.clearContents() } }
+    }
+
+    /// Read a saved login from Keychain only for the copy, never into view
+    /// state, and return its username for the confirmation.
+    @discardableResult
+    static func copySavedLogin(id: String) throws -> String {
+        guard let login = try GuestCredentialStore.load(id: id) else {
+            throw GuestLogin.LoginError(message: "The saved login is no longer in Keychain. Save it again in Guest login.")
+        }
+        copy(login.password)
+        return login.username
+    }
+}
 
 struct GuestCredentials: Codable, Equatable {
     let username: String

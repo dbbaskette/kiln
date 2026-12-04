@@ -46,6 +46,20 @@ struct CreateVMSheet: View {
     @State private var shareName = ""
     @State private var shareReadOnly = false
     @State private var startAfterCreation = false
+    @State private var createAdmin = true
+    @State private var adminFullName = ""
+    @State private var adminUsername = ""
+    @State private var adminPassword = ""
+    @State private var adminAutoLogin = true
+    @State private var adminRemoteLogin = true
+
+    /// Tart's first-boot provisioning needs macOS 27 on this Mac.
+    private let hostCanProvision = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    private var provisionsAdmin: Bool { kind == .macOS && hostCanProvision && createAdmin }
+    private var adminAccount: GuestProvisioning {
+        GuestProvisioning(fullName: adminFullName, username: adminUsername, password: adminPassword,
+                          automaticLogin: adminAutoLogin, remoteLogin: adminRemoteLogin)
+    }
 
     private var selectedLocalSource: VM? {
         store.machines.first { $0.isLocal && $0.Name == source.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -136,6 +150,8 @@ struct CreateVMSheet: View {
                     Text("“latest” downloads the newest compatible macOS restore image.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                administratorAccount
+                Divider()
             case .linux:
                 VStack(alignment: .leading, spacing: 5) {
                     Text("ARM Linux installer ISO").fontWeight(.medium)
@@ -183,12 +199,42 @@ struct CreateVMSheet: View {
                     }
                 }
             }
-            Toggle("Start after creation", isOn: $startAfterCreation)
-                .disabled(kind == .linux && installerISO.isEmpty)
+            Toggle("Start after creation", isOn: provisionsAdmin ? .constant(true) : $startAfterCreation)
+                .disabled((kind == .linux && installerISO.isEmpty) || provisionsAdmin)
+            if provisionsAdmin {
+                Text("The VM starts right away so macOS can create the administrator account on first boot.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let message = validationMessage {
                 Label(message, systemImage: "info.circle")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var administratorAccount: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Divider()
+            Toggle("Create an administrator account", isOn: $createAdmin).fontWeight(.medium)
+                .disabled(!hostCanProvision)
+            if provisionsAdmin {
+                TextField("Full name", text: $adminFullName).textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("Username, such as admin", text: $adminUsername).textFieldStyle(.roundedBorder)
+                    SecureField("Password", text: $adminPassword).textFieldStyle(.roundedBorder)
+                }
+                HStack(spacing: 18) {
+                    Toggle("Log in automatically", isOn: $adminAutoLogin)
+                    Toggle("Enable Remote Login (SSH)", isOn: $adminRemoteLogin)
+                }
+                Text("macOS creates this account on first boot instead of showing Setup Assistant, and makes it an administrator. The login is saved in this Mac's Keychain, so you can copy the password later from Guest login. Needs a macOS 27 or newer restore image.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(hostCanProvision
+                     ? "You'll create the first account, which macOS makes an administrator, in Setup Assistant when the VM first starts."
+                     : "Creating the account here needs macOS 27 on this Mac. Create it in Setup Assistant when the VM first starts; macOS makes that first account an administrator.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -209,8 +255,12 @@ struct CreateVMSheet: View {
                 reviewRow("Installer", kind == .linux ? installerISO : ipsw)
                 reviewRow("Resources", "\(cpu) CPUs · \(memory) MB RAM · \(diskSize) GB disk")
                 if !sharePath.isEmpty { reviewRow("Shared folder", sharePath) }
+                if kind == .macOS {
+                    reviewRow("Administrator", provisionsAdmin ? "\(adminUsername), saved in Keychain" : "Create in Setup Assistant")
+                }
             }
-            reviewRow("After creation", startAfterCreation ? "Start VM" : "Leave stopped")
+            reviewRow("After creation", provisionsAdmin ? "Start VM and create the administrator"
+                      : startAfterCreation ? "Start VM" : "Leave stopped")
             if let free = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())[.systemFreeSize] as? NSNumber {
                 reviewRow("Mac storage free", VMStorageUsage.format(free.int64Value))
             }
@@ -247,6 +297,7 @@ struct CreateVMSheet: View {
         if kind == .macOS && ipsw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Choose a macOS restore image or enter latest."
         }
+        if provisionsAdmin, let problem = adminAccount.problem { return problem }
         if kind == .linux && startAfterCreation && installerISO.isEmpty { return "Choose an ARM Linux installer ISO." }
         if !sharePath.isEmpty && (shareName.isEmpty || shareName.contains(":")) { return "Give the shared folder a name without a colon." }
         return nil
@@ -302,7 +353,17 @@ struct CreateVMSheet: View {
         store.preferences.machines[name] = settings
         store.savePreferences()
         store.selectedID = "local:\(name)"
-        if startAfterCreation {
+        if provisionsAdmin {
+            // Save first: an account whose password nobody kept can't be administered later.
+            do { try store.saveGuestLogin(adminAccount.credentials, forName: name) }
+            catch {
+                store.errorMessage = "\(name) was created but not started, because its login couldn't be saved in Keychain (\(error.localizedDescription)). Use More → First boot provisioning to create the administrator."
+                dismiss()
+                return
+            }
+            store.startNamedVM(name, provisioning: adminAccount)
+            adminPassword = ""
+        } else if startAfterCreation {
             if let vm = store.machines.first(where: { $0.isLocal && $0.Name == name }) { store.start(vm) }
             else { store.startNamedVM(name) }
         }

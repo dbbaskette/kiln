@@ -138,4 +138,21 @@ final class TartCoreTests: XCTestCase {
                                         automaticLogin: false, remoteLogin: false)
         XCTAssertFalse(invalid.isValid)
     }
+
+    func testNewAdministratorAccountSaysWhatToFixAndBecomesTheSavedLogin() {
+        func account(_ fullName: String, _ username: String, _ password: String) -> GuestProvisioning {
+            GuestProvisioning(fullName: fullName, username: username, password: password, automaticLogin: true, remoteLogin: true)
+        }
+        let valid = account("Test Admin", "admin", "fixture pass")
+        XCTAssertNil(valid.problem)
+        XCTAssertTrue(valid.isValid)
+        XCTAssertEqual(valid.credentials, GuestCredentials(username: "admin", password: "fixture pass"))
+
+        XCTAssertEqual(account("", "admin", "x").problem, "Enter the administrator's full name.")
+        XCTAssertEqual(account("Test", "Admin", "x").problem, "Use a lowercase username that starts with a letter, such as admin.")
+        XCTAssertEqual(account("Test", "admin", "").problem, "Enter a password for the administrator.")
+        XCTAssertEqual(account("Test", "admin", "a,b").problem, "Remove commas from the name and password. Tart's first-boot options can't contain them.")
+        XCTAssertEqual(account("Test", "admin", "a\nb").problem, "The password can't contain line breaks.")
+        XCTAssertFalse(account("Test", "admin", "a\nb").isValid)
+    }
 }

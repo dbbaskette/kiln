@@ -181,11 +181,24 @@ struct GuestProvisioning {
          "logsInAutomatically=\(automaticLogin)", "enablesRemoteLogin=\(remoteLogin)"].joined(separator: ",")
     }
 
-    var isValid: Bool {
-        !fullName.isEmpty && !username.isEmpty && !password.isEmpty &&
-        ![fullName, username, password].contains(where: { $0.contains(",") }) &&
-        username.range(of: #"^[a-z_][a-z0-9_-]*$"#, options: .regularExpression) != nil
+    /// macOS makes the first account it creates during setup an administrator.
+    /// This is the login Tart Library saves for the new VM.
+    var credentials: GuestCredentials { GuestCredentials(username: username, password: password) }
+
+    var problem: String? {
+        if fullName.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the administrator's full name." }
+        if username.range(of: #"^[a-z][a-z0-9_-]*$"#, options: .regularExpression) == nil {
+            return "Use a lowercase username that starts with a letter, such as admin."
+        }
+        if password.isEmpty { return "Enter a password for the administrator." }
+        if [fullName, password].contains(where: { $0.contains(",") }) {
+            return "Remove commas from the name and password. Tart's first-boot options can't contain them."
+        }
+        if !credentials.isValid { return "The password can't contain line breaks." }
+        return nil
     }
+
+    var isValid: Bool { problem == nil }
 }
 
 enum RunInputError: LocalizedError {

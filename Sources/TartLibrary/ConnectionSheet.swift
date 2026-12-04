@@ -11,6 +11,7 @@ struct ConnectionSheet: View {
     @State private var resolving = false
     @State private var message: String?
     @State private var showLogin = false
+    @State private var checkingScreenSharing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -43,9 +44,12 @@ struct ConnectionSheet: View {
                     Text("Tart guest agent").tag("agent")
                 }
                 .disabled(resolving)
-                Button { openNetwork(ssh: false) } label: { Label("Open Screen Sharing", systemImage: "display.2") }
-                    .disabled(!VMConnection.isIPAddress(address.trimmingCharacters(in: .whitespacesAndNewlines)))
-                Text("Screen Sharing or a VNC server must already be enabled in the guest.")
+                HStack {
+                    Button { openScreenSharing() } label: { Label("Open Screen Sharing", systemImage: "display.2") }
+                        .disabled(checkingScreenSharing || !VMConnection.isIPAddress(address.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    if checkingScreenSharing { ProgressView().controlSize(.small) }
+                }
+                Text("Screen Sharing (or a VNC server on Linux) must be turned on inside the guest, in its own System Settings → General → Sharing.")
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
                 HStack {
@@ -53,6 +57,10 @@ struct ConnectionSheet: View {
                         .accessibilityLabel("Guest username")
                     Button { openNetwork(ssh: true) } label: { Label("Open SSH", systemImage: "terminal") }
                         .disabled((try? VMConnection.url(address: address, username: username)) == nil)
+                    if let id = store.preferences.machines[vm.Name]?.credentialID {
+                        Button { copySavedPassword(id: id) } label: { Label("Copy password", systemImage: "key") }
+                            .help("Copy the saved guest password for your SSH app. The clipboard clears after \(Int(PasswordPasteboard.clearAfter)) seconds.")
+                    }
                 }
                 Text("Requires Remote Login (SSH) in the guest. Authentication happens in your SSH app.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -105,6 +113,28 @@ struct ConnectionSheet: View {
             }
             else { message = "No desktop window is available. Connect through Screen Sharing or SSH, or start with a display on the next run." }
         } catch { message = error.localizedDescription }
+    }
+
+    /// Check the guest first so a disabled service gets an explanation here
+    /// rather than the Screen Sharing app's generic connection error.
+    private func openScreenSharing() {
+        guard !checkingScreenSharing else { return }
+        checkingScreenSharing = true
+        message = nil
+        let name = vm.Name
+        DispatchQueue.global(qos: .userInitiated).async {
+            let status = VMConnection.guestScreenSharing(name: name)
+            DispatchQueue.main.async {
+                checkingScreenSharing = false
+                if status == .off { message = VMConnection.ConnectionError.screenSharingOff.localizedDescription }
+                else { openNetwork(ssh: false) }
+            }
+        }
+    }
+
+    private func copySavedPassword(id: String) {
+        do { message = "Password for \(try PasswordPasteboard.copySavedLogin(id: id)) copied. " + PasswordPasteboard.copiedMessage }
+        catch { message = error.localizedDescription }
     }
 
     private func openNetwork(ssh: Bool) {

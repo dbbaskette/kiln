@@ -6,9 +6,10 @@ import OSLog
 
 enum VMConnection {
     enum ConnectionError: LocalizedError {
-        case stopped, invalidAddress, invalidUsername, noAddress, noApplication, activationDenied
+        case stopped, invalidAddress, invalidUsername, noAddress, noApplication, activationDenied, screenSharingOff
         var errorDescription: String? {
             switch self {
+            case .screenSharingOff: return "Screen Sharing is turned off inside this VM, so the Screen Sharing app can't connect. Turn it on in the guest under System Settings → General → Sharing. The “Open in Screen Sharing” launch option doesn't turn it on. If the VM has no Tart window, start it again with that option off."
             case .stopped: return "This VM is no longer running. Refresh the library and start it before connecting."
             case .invalidAddress: return "Enter the VM's IPv4 or IPv6 address."
             case .invalidUsername: return "Enter a guest username using letters, numbers, underscores, dots, or hyphens."
@@ -69,6 +70,25 @@ enum VMConnection {
         let address = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.succeeded, isIPAddress(address) else { throw ConnectionError.noAddress }
         return address
+    }
+
+    enum ScreenSharingStatus: Equatable { case on, off, unknown }
+
+    /// Ask the guest, through the Tart guest agent, whether anything listens on
+    /// the Screen Sharing port. `unknown` means the agent couldn't answer (Linux,
+    /// no agent, still booting), so callers should open Screen Sharing anyway.
+    static func guestScreenSharing(name: String, run: VMInventory.Runner = { TartProcess.run($0, timeout: 8) }) -> ScreenSharingStatus {
+        let result = run(["exec", name, "/usr/sbin/netstat", "-an", "-p", "tcp"])
+        guard result.succeeded else { return .unknown }
+        let listening = result.output.split(whereSeparator: \.isNewline).contains { line in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 6, fields.last == "LISTEN" else { return false }
+            let local = fields[3]
+            // macOS prints "*.5900", Linux "0.0.0.0:5900". A loopback-only server isn't reachable from the host.
+            return (local.hasSuffix(".5900") || local.hasSuffix(":5900"))
+                && !local.hasPrefix("127.") && !local.hasPrefix("::1")
+        }
+        return listening ? .on : .off
     }
 
     static func isIPAddress(_ value: String) -> Bool {
