@@ -28,7 +28,15 @@ struct GuestLoginSheet: View {
             }
             VStack(alignment: .leading, spacing: 12) {
                 TextField("Guest username", text: $username).textFieldStyle(.roundedBorder)
-                SecureField("Guest password", text: $password).textFieldStyle(.roundedBorder)
+                HStack {
+                    SecureField("Guest password", text: $password).textFieldStyle(.roundedBorder)
+                    Button {
+                        PasswordPasteboard.copy(password)
+                        message = "Password copied. " + PasswordPasteboard.copiedMessage
+                    } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        .disabled(password.isEmpty)
+                        .help("Copy the password. It stays on this Mac and the clipboard clears after \(Int(PasswordPasteboard.clearAfter)) seconds.")
+                }
                 HStack {
                     Button("Import password file…", action: importPassword)
                     Menu("Use saved login from") {

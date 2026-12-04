@@ -122,14 +122,19 @@ final class LibraryStore: ObservableObject {
     }
 
     func saveGuestLogin(_ credentials: GuestCredentials, for vm: VM) throws {
+        try saveGuestLogin(credentials, forName: vm.Name)
+    }
+
+    /// By name, for a VM created moments ago that the library hasn't listed yet.
+    func saveGuestLogin(_ credentials: GuestCredentials, forName name: String) throws {
         guard credentials.isValid else { throw GuestLogin.LoginError(message: "Enter a valid guest username and a nonempty password without line breaks.") }
-        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        var settings = preferences.machines[name] ?? VMPreferences()
         // Editing a clone's login must not change its base or siblings.
-        let shared = settings.credentialID.map { id in preferences.machines.contains { $0.key != vm.Name && $0.value.credentialID == id } } ?? false
+        let shared = settings.credentialID.map { id in preferences.machines.contains { $0.key != name && $0.value.credentialID == id } } ?? false
         let id = shared ? UUID().uuidString : (settings.credentialID ?? UUID().uuidString)
         try GuestCredentialStore.save(credentials, id: id)
         settings.credentialID = id
-        preferences.machines[vm.Name] = settings
+        preferences.machines[name] = settings
         try PreferenceFile.save(preferences)
     }
 
@@ -654,8 +659,8 @@ final class LibraryStore: ObservableObject {
                 vmName: name, shares: settings.shares, headless: headless, recovery: recovery
             )
             if let provisioning {
-                guard provisioning.isValid else {
-                    errorMessage = "Enter a full name, a valid username, and a password without commas."
+                if let problem = provisioning.problem {
+                    errorMessage = problem
                     return
                 }
                 args.insert(contentsOf: ["--provisioning-opts", provisioning.tartValue], at: args.count - 1)

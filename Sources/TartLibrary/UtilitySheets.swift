@@ -140,7 +140,7 @@ struct VMProvisioningSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
             }
-            Text("Creates the initial macOS account when a new macOS 27 VM boots for the first time. It has no effect after setup has begun.")
+            Text("Creates the first macOS account, an administrator, when a new macOS 27 VM boots for the first time. It has no effect after setup has begun.")
                 .font(.subheadline).foregroundStyle(.secondary)
             TextField("Full name", text: $fullName).textFieldStyle(.roundedBorder)
             TextField("Username", text: $username).textFieldStyle(.roundedBorder)

@@ -44,6 +44,30 @@ a clone's login gives it a separate credential, preserving the base and siblings
 Existing clones can select **Use saved login from**. Forgetting a login removes
 the reference; the Keychain entry is deleted when no VM references it.
 
+The password stays masked on screen. The VM's **Overview → Guest login** section
+shows the saved username with a masked password. **Copy password** there, **Copy**
+in Guest login, and **Copy password** next to Open SSH put the real password on
+the clipboard for an SSH or Screen Sharing prompt. The copy stays on
+this Mac (no Universal Clipboard), is marked concealed so clipboard-history apps
+skip it, and is cleared after 90 seconds unless something else was copied since.
+With clipboard sharing on, a running guest also receives it.
+
+## Administrator account for new macOS VMs
+
+**New virtual machine → Install macOS** has **Create an administrator account**,
+on by default when this Mac runs macOS 27. Enter a full name, a lowercase
+username and a password. Tart Library saves that login in Keychain, then starts
+the VM with Tart's first-boot provisioning (`--provisioning-opts`). macOS creates
+the account instead of showing Setup Assistant, and the first account macOS
+creates is always an administrator. You can also turn on automatic login and
+Remote Login (SSH) there. The password is then masked but copyable in Guest login.
+
+This needs a macOS 27 or newer restore image and takes effect only on the VM's
+first boot. If the login can't be saved in Keychain, the VM is created but not
+started, so an account is never made without a kept password. Use
+**More → First boot provisioning** to create the account later. Clones get their
+accounts from their source VM instead.
+
 Automatic boot login and screen locking are separate guest settings. First boot
 provisioning offers automatic login and Keychain storage. The Guest login panel
 reports the running macOS guest's boot-login setting and offers explicit controls

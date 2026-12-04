@@ -57,6 +57,10 @@ struct ConnectionSheet: View {
                         .accessibilityLabel("Guest username")
                     Button { openNetwork(ssh: true) } label: { Label("Open SSH", systemImage: "terminal") }
                         .disabled((try? VMConnection.url(address: address, username: username)) == nil)
+                    if let id = store.preferences.machines[vm.Name]?.credentialID {
+                        Button { copySavedPassword(id: id) } label: { Label("Copy password", systemImage: "key") }
+                            .help("Copy the saved guest password for your SSH app. The clipboard clears after \(Int(PasswordPasteboard.clearAfter)) seconds.")
+                    }
                 }
                 Text("Requires Remote Login (SSH) in the guest. Authentication happens in your SSH app.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -126,6 +130,11 @@ struct ConnectionSheet: View {
                 else { openNetwork(ssh: false) }
             }
         }
+    }
+
+    private func copySavedPassword(id: String) {
+        do { message = "Password for \(try PasswordPasteboard.copySavedLogin(id: id)) copied. " + PasswordPasteboard.copiedMessage }
+        catch { message = error.localizedDescription }
     }
 
     private func openNetwork(ssh: Bool) {
