@@ -35,6 +35,31 @@ final class VMConnectionTests: XCTestCase {
         XCTAssertEqual(address, "192.168.64.7")
     }
 
+    func testScreenSharingCheckReadsGuestListenersThroughTheAgent() {
+        let header = "Active Internet connections (including servers)\nProto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n"
+        let sshOnly = header + """
+        tcp4       0      0  *.22                   *.*                    LISTEN
+        tcp6       0      0  *.22                   *.*                    LISTEN
+        tcp4       0      0  192.168.65.30.49152    192.168.65.1.5900      ESTABLISHED
+        tcp4       0      0  127.0.0.1.5900         *.*                    LISTEN
+        tcp4       0      0  *.15900                *.*                    LISTEN
+        """
+        let sharing = sshOnly + "\ntcp6       0      0  *.5900                 *.*                    LISTEN\n"
+        let linux = "tcp        0      0 0.0.0.0:5900            0.0.0.0:*               LISTEN\n"
+        for (output, expected) in [(sshOnly, VMConnection.ScreenSharingStatus.off), (sharing, .on), (linux, .on)] {
+            XCTAssertEqual(VMConnection.guestScreenSharing(name: "ci with spaces") { args in
+                XCTAssertEqual(args, ["exec", "ci with spaces", "/usr/sbin/netstat", "-an", "-p", "tcp"])
+                return CommandResult(arguments: args, output: output, status: 0)
+            }, expected)
+        }
+    }
+
+    func testScreenSharingCheckIsUnknownWithoutTheGuestAgent() {
+        XCTAssertEqual(VMConnection.guestScreenSharing(name: "linux") {
+            CommandResult(arguments: $0, output: "Error: failed to connect to the guest agent", status: 1)
+        }, .unknown)
+    }
+
     func testFailedOrMalformedIPDiscoveryIsActionable() {
         for (output, status) in [("192.168.64.7", Int32(1)), ("waiting for VM…", Int32(0)), ("", Int32(0))] {
             XCTAssertThrowsError(try VMConnection.address(name: "ci", resolver: "dhcp") {

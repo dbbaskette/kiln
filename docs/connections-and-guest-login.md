@@ -8,6 +8,19 @@ its existing Tart window. Run Tart Library in the foreground when connecting.
 or guest-agent IP discovery. The corresponding service must already be enabled
 inside the guest. Headless VMs use these network connections.
 
+Before opening Screen Sharing, Tart Library asks the guest agent whether
+anything is listening on port 5900. If nothing is, it explains that Screen
+Sharing is off in the guest instead of opening the Screen Sharing app to a
+connection error. Without a guest agent (Linux, or still booting) it opens
+Screen Sharing without checking.
+
+**Devices → Open in Screen Sharing instead of a Tart window** passes `--vnc` to
+`tart run`. Tart then has no window of its own and opens the Screen Sharing app
+at the guest's IP address. This option does not turn on Screen Sharing inside
+the guest. Turn that on first in the guest's System Settings → General → Sharing;
+otherwise the VM has no visible display. **Experimental VNC server** (`--vnc-experimental`)
+serves the display from the host instead and needs no guest setting.
+
 ## Clipboard
 
 Clipboard sharing is a launch option. Tart Library detects a running process's

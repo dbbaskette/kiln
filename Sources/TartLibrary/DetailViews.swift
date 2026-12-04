@@ -756,7 +756,9 @@ struct SettingsView: View {
             Text("Requires the Tart guest agent on macOS or spice-vdagent on Linux. Changes apply on the next launch. CI runners that pass --no-clipboard override this UI setting. Password fields at the macOS login screen may not accept paste even when sharing is enabled.")
                 .font(.caption).foregroundStyle(.secondary)
             settingToggle("Enable audio", isOn: Binding(get: { !runOptions.noAudio }, set: { runOptions.noAudio = !$0 }))
-            settingToggle("Use Screen Sharing (VNC)", isOn: $runOptions.vnc)
+            settingToggle("Open in Screen Sharing instead of a Tart window", isOn: $runOptions.vnc)
+            Text("This option doesn't turn Screen Sharing on inside the guest. Turn it on first in the guest's System Settings → General → Sharing, or the VM will have no visible display. To view a guest that doesn't have it on, use Experimental VNC server under Advanced run options.")
+                .font(.caption).foregroundStyle(.secondary)
             settingToggle("Nested virtualization", isOn: $runOptions.nested)
             if store.details?.OS.lowercased() == "linux" {
                 labeledField("Rosetta mount tag") {
