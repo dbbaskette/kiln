@@ -18,6 +18,7 @@ struct VMDetailView: View {
     @State private var confirmStop = false
     @State private var savedUsername: String?
     @State private var accountMessage: String?
+    @State private var guestAccounts: [String]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -321,6 +322,10 @@ struct VMDetailView: View {
             }
             if let credentialID {
                 detailRow("Username", savedUsername ?? "…")
+                if let warning = GuestAccounts.missingAccountMessage(username: savedUsername ?? "", accounts: guestAccounts) {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Text("Password").foregroundStyle(.secondary)
                     Spacer()
@@ -340,9 +345,14 @@ struct VMDetailView: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .task(id: "\(vm.Name)|\(credentialID ?? "")") {
+        .task(id: "\(vm.Name)|\(credentialID ?? "")|\(vm.Running)") {
             accountMessage = nil
+            guestAccounts = nil
             savedUsername = credentialID.flatMap { try? GuestCredentialStore.load(id: $0)?.username }
+            // Only a running guest can say which accounts it has; ask off the main thread.
+            guard credentialID != nil, vm.Running else { return }
+            let name = vm.Name
+            guestAccounts = await Task.detached(priority: .utility) { GuestAccounts.list(vmName: name) }.value
         }
     }
 

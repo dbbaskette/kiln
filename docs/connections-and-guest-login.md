@@ -39,6 +39,14 @@ login screen may reject paste even when normal desktop clipboard sharing works.
 preferences contain only a Keychain reference. Existing password text files can
 be imported without copying their contents through the clipboard.
 
+A saved login only stores a username and password in Keychain; it never creates
+an account in the guest. While a macOS VM is running, Tart Library reads the
+guest's local accounts through the guest agent (`dscl . -list /Users UniqueID`,
+UID 501 and up). If the username isn't one of them, Guest login says so, lists
+the real accounts with a button to use each, and won't save or sign in with it.
+The Overview's Guest login section shows the same warning for a login saved
+earlier. When the VM is stopped or the agent can't answer, nothing is checked.
+
 Clones created through Tart Library inherit their source's saved login. Editing
 a clone's login gives it a separate credential, preserving the base and siblings.
 Existing clones can select **Use saved login from**. Forgetting a login removes
