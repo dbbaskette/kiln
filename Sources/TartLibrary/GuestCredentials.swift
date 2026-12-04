@@ -93,6 +93,29 @@ enum GuestCredentialStore {
     }
 }
 
+/// The guest's own local user accounts, read through the Tart guest agent, so a
+/// saved login can be checked against accounts that actually exist.
+enum GuestAccounts {
+    /// Local people accounts (UID 501 and up, not `_` system accounts), or nil
+    /// when the agent can't answer (stopped VM, Linux, no agent).
+    static func list(vmName: String, run: VMInventory.Runner = { TartProcess.run($0, timeout: 8) }) -> [String]? {
+        let result = run(["exec", vmName, "/usr/bin/dscl", ".", "-list", "/Users", "UniqueID"])
+        guard result.succeeded else { return nil }
+        return result.output.split(whereSeparator: \.isNewline).compactMap { line in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count == 2, let uid = Int(fields[1]), uid >= 501, !fields[0].hasPrefix("_") else { return nil }
+            return String(fields[0])
+        }
+    }
+
+    /// Explain a login that can't work. Nil when it matches, or when there is
+    /// nothing to compare against (unknown, or no accounts yet on first boot).
+    static func missingAccountMessage(username: String, accounts: [String]?) -> String? {
+        guard !username.isEmpty, let accounts, !accounts.isEmpty, !accounts.contains(username) else { return nil }
+        return "This VM has no “\(username)” account. Its accounts: \(accounts.joined(separator: ", ")). Saving a login only stores it in this Mac's Keychain; it doesn't create the account in the guest."
+    }
+}
+
 enum GuestLogin {
     struct LoginError: LocalizedError {
         let message: String

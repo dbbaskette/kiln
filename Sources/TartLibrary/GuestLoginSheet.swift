@@ -12,8 +12,10 @@ struct GuestLoginSheet: View {
     @State private var message: String?
     @State private var busy = false
     @State private var bootLogin: String?
+    @State private var guestAccounts: [String]?
 
     private var credentials: GuestCredentials { GuestCredentials(username: username, password: password) }
+    private var missingAccount: String? { GuestAccounts.missingAccountMessage(username: username, accounts: guestAccounts) }
     private var saved: Bool { store.preferences.machines[vm.Name]?.credentialID != nil }
 
     var body: some View {
@@ -28,6 +30,17 @@ struct GuestLoginSheet: View {
             }
             VStack(alignment: .leading, spacing: 12) {
                 TextField("Guest username", text: $username).textFieldStyle(.roundedBorder)
+                if let missingAccount, let accounts = guestAccounts {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(missingAccount, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            ForEach(accounts.prefix(4), id: \.self) { account in
+                                Button("Use \(account)") { username = account }.controlSize(.small)
+                            }
+                        }
+                    }
+                }
                 HStack {
                     SecureField("Guest password", text: $password).textFieldStyle(.roundedBorder)
                     Button {
@@ -68,7 +81,7 @@ struct GuestLoginSheet: View {
                         do { try store.saveGuestLogin(credentials, for: vm); store.signIn(vm) }
                         catch { message = error.localizedDescription }
                     }
-                    .disabled(!vm.Running || !credentials.isValid || store.signingIn.contains(vm.Name))
+                    .disabled(!vm.Running || !credentials.isValid || missingAccount != nil || store.signingIn.contains(vm.Name))
                 }
                 if let status = store.signInMessages[vm.Name] {
                     Text(status).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -85,7 +98,7 @@ struct GuestLoginSheet: View {
                         do { try store.saveGuestLogin(credentials, for: vm); message = "Login saved in Keychain." }
                         catch { message = error.localizedDescription }
                     }
-                    .buttonStyle(.borderedProminent).disabled(!credentials.isValid)
+                    .buttonStyle(.borderedProminent).disabled(!credentials.isValid || missingAccount != nil)
                 }
             }
             .padding(20).modifier(LibraryGlassSurface())
@@ -98,7 +111,7 @@ struct GuestLoginSheet: View {
                     Button("Keep session unlocked") { applyScreenLock(unlocked: true) }
                     Button("Require password again") { applyScreenLock(unlocked: false) }
                 }
-                .disabled(!vm.Running || !credentials.isValid || store.details?.OS.lowercased() != "darwin")
+                .disabled(!vm.Running || !credentials.isValid || missingAccount != nil || store.details?.OS.lowercased() != "darwin")
                 Text("Requires a running macOS VM and Tart guest agent. Applies inside this guest only. A new macOS 27 VM can use automatic login during First boot provisioning.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -138,6 +151,11 @@ struct GuestLoginSheet: View {
 
     private func inspectBootLogin() {
         guard vm.Running else { return }
+        let name = vm.Name
+        DispatchQueue.global(qos: .utility).async {
+            let accounts = GuestAccounts.list(vmName: name)
+            DispatchQueue.main.async { guestAccounts = accounts }
+        }
         DispatchQueue.global(qos: .utility).async {
             let result = TartProcess.run(["exec", vm.Name, "/usr/sbin/sysadminctl", "-autologin", "status"], timeout: 8)
             DispatchQueue.main.async {

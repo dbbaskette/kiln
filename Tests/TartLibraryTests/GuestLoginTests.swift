@@ -95,4 +95,23 @@ final class GuestLoginTests: XCTestCase {
         XCTAssertFalse(result.succeeded)
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
     }
+
+    func testGuestAccountsAreTheGuestsLocalUsersReadThroughTheAgent() {
+        let dscl = "_amavisd                 83\ndaemon                   1\nharness                  501\nnobody                   -2\nroot                     0\nvm-admin                 502\n"
+        XCTAssertEqual(GuestAccounts.list(vmName: "ci with spaces") { args in
+            XCTAssertEqual(args, ["exec", "ci with spaces", "/usr/bin/dscl", ".", "-list", "/Users", "UniqueID"])
+            return CommandResult(arguments: args, output: dscl, status: 0)
+        }, ["harness", "vm-admin"])
+        XCTAssertNil(GuestAccounts.list(vmName: "linux") { CommandResult(arguments: $0, output: "no agent", status: 1) })
+    }
+
+    func testSavedLoginForAnAccountTheGuestLacksIsExplained() {
+        XCTAssertEqual(GuestAccounts.missingAccountMessage(username: "vmadmin", accounts: ["harness"]),
+                       "This VM has no “vmadmin” account. Its accounts: harness. Saving a login only stores it in this Mac's Keychain; it doesn't create the account in the guest.")
+        XCTAssertNil(GuestAccounts.missingAccountMessage(username: "harness", accounts: ["harness"]))
+        // Unknown (agent unavailable) or not yet set up: nothing to compare against.
+        XCTAssertNil(GuestAccounts.missingAccountMessage(username: "vmadmin", accounts: nil))
+        XCTAssertNil(GuestAccounts.missingAccountMessage(username: "vmadmin", accounts: []))
+        XCTAssertNil(GuestAccounts.missingAccountMessage(username: "", accounts: ["harness"]))
+    }
 }
