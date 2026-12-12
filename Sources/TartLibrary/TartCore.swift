@@ -40,6 +40,10 @@ struct SharedDirectory: Codable, Identifiable, Equatable {
 
 struct VMPreferences: Codable {
     var shares: [SharedDirectory] = []
+    var artwork: String?
+    var artworkID: UUID?
+    var artworkFit: Bool?
+    var favorite: Bool?
     var cloneSource: String? = nil
     var cloneImageReference: String? = nil
     var publishedImageFingerprint: String? = nil
@@ -80,6 +84,8 @@ struct VMRunOptions: Codable, Equatable {
     var disks: [VMDiskAttachment] = []
     var noClipboard = false
     var noAudio = false
+    var noUSB = false
+    var vsockPorts = ""
     var vnc = false
     var nested = false
     var rosettaTag: String = ""
@@ -95,7 +101,7 @@ struct VMRunOptions: Codable, Equatable {
     var rootDiskOptions = ""
 
     private enum CodingKeys: String, CodingKey {
-        case network, bridgedInterface, exposedPorts, disks, noClipboard, noAudio, vnc, nested,
+        case network, bridgedInterface, exposedPorts, disks, noClipboard, noAudio, noUSB, vsockPorts, vnc, nested,
              rosettaTag, suspendable, captureSystemKeys, noTrackpad, noPointer, noKeyboard,
              experimentalVNC, serialConsole, softnetAllow, softnetBlock, rootDiskOptions
     }
@@ -109,6 +115,8 @@ struct VMRunOptions: Codable, Equatable {
         exposedPorts = try values.decodeIfPresent(String.self, forKey: .exposedPorts) ?? ""
         disks = try values.decodeIfPresent([VMDiskAttachment].self, forKey: .disks) ?? []
         noClipboard = try values.decodeIfPresent(Bool.self, forKey: .noClipboard) ?? false
+        noUSB = try values.decodeIfPresent(Bool.self, forKey: .noUSB) ?? false
+        vsockPorts = try values.decodeIfPresent(String.self, forKey: .vsockPorts) ?? ""
         noAudio = try values.decodeIfPresent(Bool.self, forKey: .noAudio) ?? false
         vnc = try values.decodeIfPresent(Bool.self, forKey: .vnc) ?? false
         nested = try values.decodeIfPresent(Bool.self, forKey: .nested) ?? false
@@ -130,6 +138,15 @@ struct VMRunOptions: Codable, Equatable {
         if headless { args.append("--no-graphics") }
         if recovery { args.append("--recovery") }
         if noClipboard { args.append("--no-clipboard") }
+        if noUSB { args.append("--no-usb-accessories") }
+        if !vsockPorts.isEmpty {
+            var ports = Set<UInt32>()
+            for token in vsockPorts.split(separator: ",", omittingEmptySubsequences: false) {
+                guard let port = UInt32(token.trimmingCharacters(in: .whitespaces)), port > 0,
+                      port < UInt32.max, ports.insert(port).inserted else { throw RunInputError.invalidSockets }
+                args += ["--vsock-socket", String(port)]
+            }
+        }
         if noAudio { args.append("--no-audio") }
         if vnc { args.append("--vnc") }
         if experimentalVNC { args.append("--vnc-experimental") }
@@ -154,8 +171,13 @@ struct VMRunOptions: Codable, Equatable {
             if !softnetBlock.isEmpty { args += ["--net-softnet-block", softnetBlock] }
             let value = exposedPorts.trimmingCharacters(in: .whitespacesAndNewlines)
             if !value.isEmpty {
-                guard value.range(of: #"^\d{1,5}:\d{1,5}(,\d{1,5}:\d{1,5})*$"#, options: .regularExpression) != nil else {
-                    throw RunInputError.invalidPorts
+                var hosts = Set<UInt16>()
+                for pair in value.split(separator: ",", omittingEmptySubsequences: false) {
+                    let parts = pair.split(separator: ":", omittingEmptySubsequences: false)
+                    guard parts.count == 2, let host = UInt16(parts[0]), host > 0,
+                          let guest = UInt16(parts[1]), guest > 0, hosts.insert(host).inserted else {
+                        throw RunInputError.invalidPorts
+                    }
                 }
                 args += ["--net-softnet-expose", value]
             }
@@ -202,11 +224,12 @@ struct GuestProvisioning {
 }
 
 enum RunInputError: LocalizedError {
-    case missingBridge, invalidPorts
+    case missingBridge, invalidPorts, invalidSockets
     var errorDescription: String? {
         switch self {
         case .missingBridge: return "Choose a network interface for bridged networking."
-        case .invalidPorts: return "Enter ports as host:guest, separated by commas."
+        case .invalidSockets: return "Use unique vsock ports from 1 to 4294967294, separated by commas."
+        case .invalidPorts: return "Use host:guest pairs from 1 to 65535, with each host port listed once."
         }
     }
 }
@@ -295,8 +318,8 @@ struct CloneRequest {
     func arguments() throws -> [String] {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty else { throw CloneInputError.emptySource }
-        guard !name.isEmpty else { throw CloneInputError.emptyName }
+        guard !source.isEmpty, !source.hasPrefix("-") else { throw CloneInputError.emptySource }
+        guard LibraryDrop.importNameValidation(name, existing: []) == nil else { throw CloneInputError.emptyName }
         if mode == .stacked {
             guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 else {
                 throw CloneInputError.unsupportedHost
@@ -336,13 +359,11 @@ struct LibraryPreferences: Codable {
 enum TartInputError: LocalizedError {
     case emptyCommand
     case unterminatedQuote
-    case invalidShare
 
     var errorDescription: String? {
         switch self {
         case .emptyCommand: return "Enter a Tart command."
         case .unterminatedQuote: return "Close the quoted argument."
-        case .invalidShare: return "Choose a folder and give the share a name without a colon."
         }
     }
 }
@@ -395,13 +416,18 @@ struct CommandResult {
     var redactedForActivity: CommandResult {
         var args = arguments
         var text = output
-        if let index = args.firstIndex(of: "--provisioning-opts"), args.indices.contains(index + 1) {
-            let options = args[index + 1]
-            if let field = options.split(separator: ",").first(where: { $0.hasPrefix("password=") }) {
+        for index in args.indices {
+            let key = "--provisioning-opts"
+            let inline = args[index].hasPrefix(key + "=")
+            guard inline || args[index] == key else { continue }
+            let target = inline ? index : index + 1
+            guard args.indices.contains(target) else { continue }
+            let options = inline ? String(args[index].dropFirst(key.count + 1)) : args[target]
+            for field in options.split(separator: ",") where field.hasPrefix("password=") {
                 let password = String(field.dropFirst("password=".count))
                 if !password.isEmpty { text = text.replacingOccurrences(of: password, with: "<redacted>") }
             }
-            args[index + 1] = "<redacted>"
+            args[target] = inline ? key + "=<redacted>" : "<redacted>"
         }
         return CommandResult(arguments: args, output: text, status: status)
     }
@@ -423,7 +449,7 @@ enum TartProcess {
         return "tart"
     }
 
-    static func run(_ arguments: [String], input: String? = nil, timeout: TimeInterval? = nil, onOutput: ((String) -> Void)? = nil) -> CommandResult {
+    static func run(_ arguments: [String], input: String? = nil, inputFile: FileHandle? = nil, timeout: TimeInterval? = nil, onOutput: ((String) -> Void)? = nil) -> CommandResult {
         let process = Process()
         if executable == "tart" {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -436,7 +462,8 @@ enum TartProcess {
         process.standardOutput = pipe
         process.standardError = pipe
         let inputPipe = Pipe()
-        process.standardInput = inputPipe
+        if let inputFile { process.standardInput = inputFile }
+        else { process.standardInput = inputPipe }
         do {
             try process.run()
             let deadline = timeout.map { seconds in
@@ -455,7 +482,10 @@ enum TartProcess {
                 let chunk = pipe.fileHandleForReading.availableData
                 if chunk.isEmpty { break }
                 data.append(chunk)
-                onOutput?(String(decoding: chunk, as: UTF8.self))
+                if let onOutput {
+                    if data.count > 262_144 { data.removeFirst(data.count - 262_144) }
+                    onOutput(String(decoding: chunk, as: UTF8.self))
+                }
             }
             process.waitUntilExit()
             return CommandResult(arguments: arguments, output: String(decoding: data, as: UTF8.self), status: process.terminationStatus)
@@ -474,7 +504,14 @@ enum TartProcess {
         do {
             try process.run()
             DispatchQueue.global(qos: .utility).async {
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                // A display process may live for days. Keep only recent diagnostics.
+                var data = Data()
+                while true {
+                    let chunk = pipe.fileHandleForReading.availableData
+                    if chunk.isEmpty { break }
+                    data.append(chunk)
+                    if data.count > 65536 { data.removeFirst(data.count - 65536) }
+                }
                 process.waitUntilExit()
                 let result = CommandResult(arguments: arguments, output: String(decoding: data, as: UTF8.self), status: process.terminationStatus)
                 DispatchQueue.main.async { onExit(result) }

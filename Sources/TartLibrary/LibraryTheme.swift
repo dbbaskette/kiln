@@ -19,23 +19,38 @@ enum LibraryTheme {
     })
 }
 
-struct PastryMascot: View {
-    var size: CGFloat = 72
+struct LibraryResources {
+    static let app = LibraryResources(bundle: .main)
+    let version: String
+    let mascot: NSImage?
+
+    init(bundle: Bundle) {
+        let release = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        version = "v\(release ?? "dev") (\(build ?? "local"))"
+        mascot = Self.loadMascot(from: bundle)
+    }
+
     // Decoded once and downsampled: the source art is 1254 px square, and this
     // view is rebuilt whenever the sidebar is.
-    private static let artwork: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "TartMascot", withExtension: "png"),
+    private static func loadMascot(from bundle: Bundle) -> NSImage? {
+        guard let url = bundle.url(forResource: "TartMascot", withExtension: "png"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceThumbnailMaxPixelSize: 288
               ] as CFDictionary) else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-    }()
+    }
+}
+
+struct PastryMascot: View {
+    var size: CGFloat
+    let artwork: NSImage?
 
     var body: some View {
         Group {
-            if let image = Self.artwork {
+            if let image = artwork {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
             } else {
                 Image(systemName: "square.stack.3d.up.fill").resizable().scaledToFit().foregroundStyle(LibraryTheme.berry)
@@ -94,6 +109,7 @@ struct LibraryGlassSurface: ViewModifier {
 struct LibraryOperationStrip: View {
     let operation: OperationStatus
     let showActivity: () -> Void
+    let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -112,6 +128,11 @@ struct LibraryOperationStrip: View {
                     .accessibilityLabel(operation.progressSummary ?? "Operation progress")
             }
             Button("Show activity", action: showActivity)
+            if operation.finishedAt != nil {
+                Button(action: dismiss) { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help("Dismiss status").accessibilityLabel("Dismiss status")
+            }
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
         .background(.bar)
@@ -121,7 +142,6 @@ struct LibraryOperationStrip: View {
 
 struct VMEmblem: View {
     let running: Bool
-    let cloned: Bool
     var size: CGFloat = 72
     var operatingSystem: String? = nil
     var body: some View {

@@ -9,7 +9,7 @@ struct CloneRelationship: Equatable {
     }
 }
 
-struct CloneCandidate {
+struct CloneCandidate: Equatable {
     let name: String
     let fingerprint: Data
     let createdAt: Date
@@ -46,22 +46,6 @@ enum CloneInference {
             .map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tart")
         return home.appendingPathComponent("vms")
-    }
-
-    static func infer(machines: [VM], root: URL = vmRoot) -> [String: String] {
-        let candidates = machines.compactMap { vm -> CloneCandidate? in
-            guard vm.isLocal else { return nil }
-            let directory = root.appendingPathComponent(vm.Name, isDirectory: true)
-            guard VMDiskLayout.inspect(name: vm.Name, root: root) == .standalone else { return nil }
-            let config = directory.appendingPathComponent("config.json")
-            guard let data = try? Data(contentsOf: config),
-                  let fingerprint = fingerprint(for: data),
-                  let createdAt = try? directory.resourceValues(forKeys: [.creationDateKey]).creationDate else {
-                return nil
-            }
-            return CloneCandidate(name: vm.Name, fingerprint: fingerprint, createdAt: createdAt)
-        }
-        return infer(candidates: candidates)
     }
 
     static func fingerprint(for data: Data) -> Data? {
