@@ -10,8 +10,12 @@ struct VM: Identifiable, Hashable, Decodable {
     let Running: Bool
     let State: String
 
-    var id: String { "\(Source):\(Name)" }
-    var isLocal: Bool { Source.lowercased() == "local" }
+    var pcID: UUID? = nil
+    var isEmulated: Bool { pcID != nil }
+    var key: String { pcID.map { "qemu:\($0.uuidString)" } ?? Name }
+    var id: String { isEmulated ? key : "\(Source):\(Name)" }
+    var isTart: Bool { isLocal && !isEmulated }
+    var isLocal: Bool { isEmulated || Source.lowercased() == "local" }
     var diskCapacityLabel: String { Disk.map { "\($0) GB" } ?? (Running ? "Unavailable while running" : "Unavailable") }
 }
 
@@ -58,6 +62,24 @@ struct VMPreferences: Codable {
     // The secret lives in the local login Keychain; clones may share this ID.
     var credentialID: String? = nil
     var signInOnConnect: Bool? = nil
+    var intelApps: Bool? = nil
+}
+
+extension VMPreferences {
+    func wantsIntelApps(linux: Bool) -> Bool {
+        linux ? !(runOptions?.rosettaTag.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty : intelApps == true
+    }
+
+    mutating func setIntelApps(_ enabled: Bool, linux: Bool) {
+        intelApps = enabled
+        if linux {
+            var options = runOptions ?? VMRunOptions()
+            options.rosettaTag = enabled ? (wantsIntelApps(linux: true) ? options.rosettaTag : "rosetta") : ""
+            runOptions = options
+        } else {
+            runOptions?.rosettaTag = ""
+        }
+    }
 }
 
 struct VMDiskAttachment: Codable, Identifiable, Equatable {
@@ -494,7 +516,7 @@ enum TartProcess {
         }
     }
 
-    static func launchVM(_ arguments: [String], onExit: @escaping (CommandResult) -> Void) -> CommandResult? {
+    static func launchVM(_ arguments: [String], onStart: ((pid_t) -> Void)? = nil, onExit: @escaping (CommandResult) -> Void) -> CommandResult? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable == "tart" ? "/usr/bin/env" : executable)
         process.arguments = executable == "tart" ? ["tart"] + arguments : arguments
@@ -503,6 +525,7 @@ enum TartProcess {
         process.standardError = pipe
         do {
             try process.run()
+            onStart?(process.processIdentifier)
             DispatchQueue.global(qos: .utility).async {
                 // A display process may live for days. Keep only recent diagnostics.
                 var data = Data()

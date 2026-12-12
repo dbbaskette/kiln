@@ -68,6 +68,19 @@ final class GalleryPreviewTests: XCTestCase {
             try await render(root, size: CGSize(width: 1280, height: 820), dark: false,
                              output: file.appendingPathExtension("custom-\(layout).png"))
         }
+        for emulate in [false, true] {
+            let sheet = CreateVMSheet(emulate: emulate).environmentObject(store).tint(LibraryTheme.berry)
+            try await render(sheet, size: CGSize(width: 680, height: 590), dark: emulate,
+                             output: file.appendingPathExtension(emulate ? "modes.png" : "virtualize.png"))
+        }
+        let pc = EmulatedPC(name: "Fedora Workstation")
+        let guest = VM(Source: "qemu", Name: pc.name, Disk: 64, Size: 1, Accessed: "", Running: false, State: "Stopped", pcID: pc.id)
+        store.pcs[pc.key] = pc
+        store.operatingSystems[pc.key] = "linux"
+        let detail = PCDetailView(vm: guest, pc: pc, stop: {}) { Text("Rename…") }
+            .environmentObject(store).tint(LibraryTheme.berry)
+        try await render(detail, size: CGSize(width: 720, height: 590), dark: false,
+                         output: file.appendingPathExtension("pc.png"))
         let clone = CloneVMSheet(sourceVM: vms[0], preferStacked: true)
             .environmentObject(store).tint(LibraryTheme.berry)
             .frame(width: 590, height: 500).background(LibraryBackdrop())

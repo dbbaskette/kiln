@@ -42,7 +42,7 @@ struct VMDetailView: View {
                         HStack(spacing: 8) {
                             VMStateBadge(vm: vm)
                             if let relationship = store.relationship(for: vm) {
-                                if store.machines.contains(where: { $0.isLocal && $0.Name == relationship.sourceName }) {
+                                if store.machines.contains(where: { $0.isTart && $0.Name == relationship.sourceName }) {
                                     Button(relationship.label) { onNavigateToBase(relationship.sourceName) }.buttonStyle(.link)
                                 } else { Text(relationship.label).foregroundStyle(.secondary) }
                             } else if let purpose = info?.purpose { Text(purpose).foregroundStyle(.secondary) }
@@ -78,7 +78,7 @@ struct VMDetailView: View {
                     }
                 }
 
-                if vm.isLocal {
+                if vm.isTart {
                     detailNavigation
                     switch tab {
                     case .overview: ScrollView { overview.padding(22).modifier(LibraryGlassSurface()) }
@@ -230,7 +230,7 @@ struct VMDetailView: View {
                 Text("Tart does not report guest capacity for this VM right now. Storage on this Mac is measured separately.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let details = store.details, vm.isLocal {
+            if let details = store.details, vm.isTart {
                 Divider()
                 VStack(spacing: 12) {
                     detailRow("Operating system", details.OS.lowercased() == "darwin" ? "macOS" : details.OS.capitalized)
@@ -244,11 +244,15 @@ struct VMDetailView: View {
                     }
                 }
             }
-            if vm.isLocal {
+            if vm.isTart, let os = store.details?.OS.lowercased(), os == "darwin" || os == "linux" {
+                Divider()
+                IntelCompatibilityView(vm: vm, linux: os == "linux")
+            }
+            if vm.isTart {
                 Divider()
                 guestLoginSection
             }
-            if vm.isLocal, let shares = store.preferences.machines[vm.Name]?.shares, !shares.isEmpty {
+            if vm.isTart, let shares = store.preferences.machines[vm.Name]?.shares, !shares.isEmpty {
                 Divider()
                 HStack {
                     Text("Shared folders").font(.title3.weight(.semibold))
@@ -264,14 +268,14 @@ struct VMDetailView: View {
                     }.help(share.path)
                 }
             }
-            if vm.isLocal, let note = store.preferences.machines[vm.Name]?.note, !note.isEmpty {
+            if vm.isTart, let note = store.preferences.machines[vm.Name]?.note, !note.isEmpty {
                 Divider()
                 Text("Notes").font(.title3.weight(.semibold))
                 Text(note).font(.subheadline).textSelection(.enabled)
             }
-            if vm.isLocal {
+            if vm.isTart {
                 Divider()
-                let children = store.machines.filter { $0.isLocal && store.relationship(for: $0)?.sourceName == vm.Name }
+                let children = store.machines.filter { $0.isTart && store.relationship(for: $0)?.sourceName == vm.Name }
                 if !children.isEmpty {
                     Text("Clones from this base").font(.title3.weight(.semibold))
                     ForEach(children) { child in
@@ -286,7 +290,7 @@ struct VMDetailView: View {
                         TextField("Local VM or remote image", text: $cloneSource)
                             .textFieldStyle(.roundedBorder)
                         Menu("Choose local VM") {
-                            ForEach(store.machines.filter { $0.isLocal && $0.Name != vm.Name }) { candidate in
+                            ForEach(store.machines.filter { $0.isTart && $0.Name != vm.Name }) { candidate in
                                 Button(candidate.Name) { cloneSource = candidate.Name }
                             }
                         }
@@ -832,9 +836,15 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             settingToggle("Nested virtualization", isOn: $runOptions.nested)
             if store.details?.OS.lowercased() == "linux" {
-                labeledField("Rosetta mount tag") {
-                    TextField("Optional", text: $runOptions.rosettaTag)
-                        .modifier(SettingsGlassField())
+                settingToggle("Enable Intel apps", isOn: Binding(
+                    get: { !runOptions.rosettaTag.isEmpty },
+                    set: { runOptions.rosettaTag = $0 ? "rosetta" : "" }
+                ))
+                if !runOptions.rosettaTag.isEmpty {
+                    labeledField("Rosetta mount tag") {
+                        TextField("rosetta", text: $runOptions.rosettaTag).modifier(SettingsGlassField())
+                    }
+                    Text("Start the VM, then finish setup in Overview.").font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 settingToggle("Allow suspension", isOn: $runOptions.suspendable)

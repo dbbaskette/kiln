@@ -1,4 +1,23 @@
-# Tart Library 0.5
+# Tart Library 0.6
+
+## Choosing an execution mode
+
+Choose **New VM**. Use **Virtualize** for macOS and ARM Linux. Choose **Emulate** when the operating system itself needs an Intel processor. Switching between these choices in the wizard keeps their settings separate. An existing VM keeps its architecture.
+
+| Goal | Choose | Installer |
+| --- | --- | --- |
+| Native ARM speed | Virtualize, clear **Enable Intel apps** | Apple silicon IPSW or ARM64 Linux ISO |
+| Run some Intel apps inside ARM | Virtualize, leave **Enable Intel apps** selected | Same ARM installer |
+| Boot an Intel PC operating system | Emulate | x86-64 ISO |
+
+**Intel apps on ARM.** New installations request compatibility by default. Existing VMs retain their settings. Open **Overview** for status, controls and a setup command to paste in the guest when the Tart Guest Agent is missing. A gallery badge indicates the saved choice. Availability depends on the guest and application.
+
+- On macOS the app tests Rosetta by running an Intel process. If needed, use **Copy Setup Command** in the guest’s Terminal and review Apple’s terms there. Select **Check Again** afterward. Clearing the preference stops checks and leaves Rosetta installed.
+- On Linux, Tart attaches the translation share at startup. For opted-in launches, the guest agent tries to mount it read-only under /run and register the interpreter until shutdown. This requires root or passwordless sudo, VirtioFS and binfmt_misc. No packages are installed. Older custom mount tags remain intact. **Registered** confirms the handler, and dynamically linked apps may also require x86-64 libraries. After an in-guest reboot use **Check Again** and **Set Up for This Boot**. See [Apple’s Linux translation guide](https://developer.apple.com/documentation/virtualization/running-intel-binaries-in-linux-vms).
+
+**Emulated PCs.** Install QEMU with `brew install qemu` if needed. Choose Linux, Windows or Other PC, then drop an installer into Configure. Choose UEFI for modern systems, or Legacy BIOS for older installers. This uses software emulation, an optional NAT network and a sparse QCOW2 disk. TPM and Secure Boot are unavailable. macOS uses Virtualize. After installation, shut down, eject the ISO and save. Connect returns to the QEMU display. The installer remains at its original path.
+
+PC data lives under `~/Library/Application Support/Tart Library/Emulated/<UUID>/` by default, or under `$TART_HOME/Emulated/` with a custom Tart home. **Show in Finder** reveals the folder, including the last launch log. Delete moves this folder to the Trash. Tart-only cloning, registry, sharing and agent controls apply to virtualized machines. Search for ARM64, QEMU or Intel to narrow the gallery.
 
 ## Using the gallery
 
@@ -29,3 +48,6 @@ Tart 2.43 supports disabling USB accessories and exposing guest virtio socket po
 ## Verification
 
 The standard Swift suite runs with disposable local fixtures. Set `TART_GALLERY_RENDER` to an absolute PNG path to render the gallery, list, clone dialog and VM details with sample data in a graphical session. Build the release first to include the mascot and current version from the app bundle. Set `TART_TEST_LIVE_INVENTORY=1` on a Mac with Tart to compare the directory snapshot against Tart. The optional live transfer check accepts only a disposable `tart-workspace-test-*` VM via `TART_TEST_TRANSFER_VM`. It writes a binary fixture in that guest and verifies its contents and duplicate handling. Use the shared macOS test runner and let it stop and remove the clone.
+
+
+Execution tests use temporary folders. Set `TART_TEST_QEMU=1` for UEFI and BIOS lifecycle tests or `TART_TEST_PC_DISPLAY=1` for a brief native QEMU window. `TART_TEST_BOOT_ISO` accepts a temporary x86-64 ISO and writes a display capture beside it. Inspect the capture to verify boot progress. `TART_TEST_LINUX_TRANSLATION` requires an owned disposable `tart-workspace-linux-test-*` ARM guest launched with the rosetta tag. It registers the guest handler until shutdown. The existing disposable macOS transfer fixture also tests the Intel probe. Always stop and remove test clones after the run.

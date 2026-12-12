@@ -9,7 +9,7 @@ struct VMAllocation: Equatable {
     init(machines: [VM], details: [String: VMDetails]) {
         for vm in machines where vm.isLocal && vm.Running {
             running += 1
-            guard let config = details[vm.Name] else { unknown += 1; continue }
+            guard let config = details[vm.key] else { unknown += 1; continue }
             cpu += config.CPU
             memoryMB += config.Memory
         }
@@ -28,7 +28,7 @@ enum GalleryOrder: String, CaseIterable {
     func sorted(_ machines: [VM], preferences: [String: VMPreferences]) -> [VM] {
         machines.sorted { a, b in
             if self == .running, a.Running != b.Running { return a.Running }
-            let left = preferences[a.Name], right = preferences[b.Name]
+            let left = preferences[a.key], right = preferences[b.key]
             if self == .favorites, (left?.favorite == true) != (right?.favorite == true) {
                 return left?.favorite == true
             }
@@ -44,7 +44,7 @@ struct FavoriteButton: View {
     let vm: VM
 
     var body: some View {
-        let pinned = store.preferences.machines[vm.Name]?.favorite == true
+        let pinned = store.preferences.machines[vm.key]?.favorite == true
         let title = pinned ? "Remove from Favorites" : "Add to Favorites"
         Button { store.toggleFavorite(vm) } label: {
             Image(systemName: pinned ? "star.fill" : "star")
@@ -144,11 +144,12 @@ struct VMGallery<Actions: View>: View {
     }
 
     private func titleBlock(_ vm: VM, compact: Bool) -> some View {
-        let info = store.preferences.machines[vm.Name]
+        let info = store.preferences.machines[vm.key]
         let display = VMIdentity.displayName(vm.Name, preference: info?.displayName)
         let relation = store.relationship(for: vm)
+        let fallback = vm.isEmulated ? "Emulated PC · x86-64" : store.diskLayouts[vm.key]?.label ?? "Local VM"
         let subtitle = relation.map { "\($0.isInferred ? "Likely clone" : "Clone") of \($0.sourceName)" }
-            ?? info?.purpose ?? (display != vm.Name ? vm.Name : store.diskLayouts[vm.Name]?.label ?? "Local VM")
+            ?? info?.purpose ?? (display != vm.Name ? vm.Name : fallback)
         return VStack(alignment: .leading, spacing: 4) {
             Text(display).font(.system(size: compact ? 14 : 17, weight: .semibold, design: .rounded))
             Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -156,7 +157,7 @@ struct VMGallery<Actions: View>: View {
     }
 
     private func hardware(_ vm: VM) -> some View {
-        let details = store.detailsByName[vm.Name]
+        let details = store.detailsByName[vm.key]
         return HStack(spacing: 14) {
             if let details {
                 Label("\(details.CPU)", systemImage: "cpu").help("\(details.CPU) virtual CPUs")
@@ -193,24 +194,27 @@ struct VMGallery<Actions: View>: View {
                     .padding(.vertical, 7).padding(.horizontal, 13)
                     .background(LibraryTheme.action, in: Capsule())
             }.buttonStyle(.plain).fixedSize()
-                .disabled((store.isBusy && !vm.Running) || store.signingIn.contains(vm.Name))
+                .disabled((store.isBusy && !vm.Running) || store.signingIn.contains(vm.key))
                 .accessibilityLabel("\(vm.launchTitle) \(vm.Name)")
         }.fixedSize()
     }
 
     private func poster(_ vm: VM) -> some View {
-        MachineArtwork(name: vm.Name)
+        MachineArtwork(name: vm.key)
     }
 
     private func tile(_ vm: VM) -> some View {
-        let os = store.operatingSystems[vm.Name]
+        let os = store.operatingSystems[vm.key]
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let system = os == "darwin" ? "macOS" : os == "linux" ? "Linux" : "VM"
+        let intel = store.preferences.machines[vm.key]?.wantsIntelApps(linux: os == "linux") == true
+        let badge = vm.isEmulated ? "\(store.pcs[vm.key]?.system.rawValue ?? "PC") · x86-64" : system + (intel ? " · Intel setup" : "")
         return VStack(spacing: 0) {
             Button { select(vm) } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     poster(vm).aspectRatio(2.4, contentMode: .fit)
                         .overlay(alignment: .topLeading) {
-                            Label(os == "darwin" ? "macOS" : os == "linux" ? "Linux" : "VM",
+                            Label(badge,
                                   systemImage: os == "darwin" ? "apple.logo" : os == "linux" ? "terminal" : "desktopcomputer")
                                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                                 .padding(.horizontal, 9).padding(.vertical, 5)
@@ -242,7 +246,7 @@ struct VMGallery<Actions: View>: View {
         HStack(spacing: 10) {
             Button { select(vm) } label: {
                 HStack(spacing: 13) {
-                    if !compact || store.preferences.machines[vm.Name]?.artworkID != nil {
+                    if !compact || store.preferences.machines[vm.key]?.artworkID != nil {
                         poster(vm).frame(width: compact ? 44 : 68, height: compact ? 34 : 42)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }

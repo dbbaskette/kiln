@@ -9,26 +9,26 @@ struct VMFamilyRow: Identifiable {
 
 enum VMFamilies {
     static func rows(_ machines: [VM], parents: [String: String], collapsed: Set<String>) -> [VMFamilyRow] {
-        let names = Set(machines.map(\.Name))
+        let names = Set(machines.map(\.key))
         let children = Dictionary(grouping: machines.filter {
-            guard let parent = parents[$0.Name] else { return false }
-            return parent != $0.Name && names.contains(parent)
-        }, by: { parents[$0.Name]! })
+            guard let parent = parents[$0.key] else { return false }
+            return parent != $0.key && names.contains(parent)
+        }, by: { parents[$0.key]! })
         var visited = Set<String>()
         var result: [VMFamilyRow] = []
         func visit(_ vm: VM, depth: Int, hidden: Bool = false) {
-            guard visited.insert(vm.Name).inserted else { return }
-            let descendants = children[vm.Name] ?? []
+            guard visited.insert(vm.key).inserted else { return }
+            let descendants = children[vm.key] ?? []
             if !hidden { result.append(VMFamilyRow(vm: vm, depth: depth, hasChildren: !descendants.isEmpty)) }
             for child in descendants {
-                visit(child, depth: depth + 1, hidden: hidden || collapsed.contains(vm.Name))
+                visit(child, depth: depth + 1, hidden: hidden || collapsed.contains(vm.key))
             }
         }
-        for vm in machines where parents[vm.Name].map({ !names.contains($0) || $0 == vm.Name }) ?? true {
+        for vm in machines where parents[vm.key].map({ !names.contains($0) || $0 == vm.key }) ?? true {
             visit(vm, depth: 0)
         }
         // Malformed or cyclic provenance must never make a VM disappear.
-        for vm in machines where !visited.contains(vm.Name) { visit(vm, depth: 0) }
+        for vm in machines where !visited.contains(vm.key) { visit(vm, depth: 0) }
         return result
     }
 }
@@ -127,7 +127,7 @@ extension VMPreferences {
         return VMPreferences(shares: includeShares ? shares : [], cloneSource: source,
                              cloneImageReference: pinnedImage, runOptions: options,
                              displayRefit: displayRefit, credentialID: credentialID,
-                             signInOnConnect: signInOnConnect)
+                             signInOnConnect: signInOnConnect, intelApps: intelApps)
     }
 
     var unavailableAttachment: String? {

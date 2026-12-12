@@ -71,7 +71,13 @@ final class LibraryStore: ObservableObject {
     @Published var artworkVM: VM?
     let artworkLibrary: ArtworkLibrary
 
-    init(artworkLibrary: ArtworkLibrary = .shared) {
+    let pcStorage: PCStorage
+    @Published var intelLaunches: [String: IntelCompatibility.Launch] = [:]
+    @Published var pcs: [String: EmulatedPC] = [:]
+    @Published var pcProcesses: [UUID: Process] = [:]
+
+    init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard) {
+        self.pcStorage = pcStorage
         self.artworkLibrary = artworkLibrary
     }
 
@@ -82,17 +88,17 @@ final class LibraryStore: ObservableObject {
     @Published var signInMessages: [String: String] = [:]
 
     func setSignInOnConnect(_ enabled: Bool, for vm: VM) {
-        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.signInOnConnect = enabled
-        preferences.machines[vm.Name] = settings
+        preferences.machines[vm.key] = settings
         do { try PreferenceFile.save(preferences) }
         catch { errorMessage = error.localizedDescription }
     }
 
     func signIn(_ vm: VM, waitForAgent: Bool = false) {
-        guard vm.Running, !signingIn.contains(vm.Name) else { return }
+        guard vm.isTart, vm.Running, !signingIn.contains(vm.Name) else { return }
         do {
-            guard let id = preferences.machines[vm.Name]?.credentialID,
+            guard let id = preferences.machines[vm.key]?.credentialID,
                   let credentials = try GuestCredentialStore.load(id: id) else { loginVM = vm; return }
             guard let pid = try VMInventory.runningPID(at: CloneInference.vmRoot.appendingPathComponent(vm.Name)) else {
                 throw VMConnection.ConnectionError.stopped
@@ -120,7 +126,7 @@ final class LibraryStore: ObservableObject {
             // submission is never retried while waiting for the guest agent.
             for _ in 0..<20 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if let vm = machines.first(where: { $0.Name == name && $0.Running }) {
+                if let vm = machines.first(where: { $0.isTart && $0.Name == name && $0.Running }) {
                     signIn(vm, waitForAgent: true)
                     return
                 }
@@ -148,15 +154,15 @@ final class LibraryStore: ObservableObject {
 
     func useGuestLogin(from source: String, for vm: VM) throws {
         guard let id = preferences.machines[source]?.credentialID else { return }
-        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.credentialID = id
-        preferences.machines[vm.Name] = settings
+        preferences.machines[vm.key] = settings
         try PreferenceFile.save(preferences)
     }
 
     func forgetGuestLogin(for vm: VM) throws {
-        guard let id = preferences.machines[vm.Name]?.credentialID else { return }
-        preferences.machines[vm.Name]?.credentialID = nil
+        guard let id = preferences.machines[vm.key]?.credentialID else { return }
+        preferences.machines[vm.key]?.credentialID = nil
         try PreferenceFile.save(preferences)
         if !preferences.machines.values.contains(where: { $0.credentialID == id }) {
             try GuestCredentialStore.delete(id: id)
@@ -165,17 +171,18 @@ final class LibraryStore: ObservableObject {
 
     func connect(_ vm: VM) {
         guard vm.isLocal, vm.Running else { return }
+        if vm.isEmulated { showPC(vm); return }
         do {
             if try !VMConnection.openDisplay(name: vm.Name) { connectionVM = vm; return }
-            if preferences.machines[vm.Name]?.credentialID != nil,
-               preferences.machines[vm.Name]?.signInOnConnect != false { signIn(vm) }
+            if preferences.machines[vm.key]?.credentialID != nil,
+               preferences.machines[vm.key]?.signInOnConnect != false { signIn(vm) }
         } catch { errorMessage = error.localizedDescription }
     }
 
     var selectedVM: VM? { machines.first { $0.id == selectedID } }
     var details: VMDetails? {
         guard let vm = selectedVM, vm.isLocal else { return nil }
-        return detailsByName[vm.Name]
+        return detailsByName[vm.key]
     }
     var isBusy: Bool { busyCount > 0 }
     private let registryProxy = RegistryProxy()
@@ -211,8 +218,8 @@ final class LibraryStore: ObservableObject {
     }()
 
     func relationship(for vm: VM) -> CloneRelationship? {
-        guard vm.isLocal else { return nil }
-        let settings = preferences.machines[vm.Name]
+        guard vm.isTart else { return nil }
+        let settings = preferences.machines[vm.key]
         if settings?.suppressCloneInference == true { return nil }
         if let recorded = settings?.cloneSource, !recorded.isEmpty {
             return CloneRelationship(sourceName: recorded, isInferred: false)
@@ -241,11 +248,14 @@ final class LibraryStore: ObservableObject {
 
     private func runLocalPass(_ finished: @escaping () -> Void) {
         let enriched = enrichedMachines
+        let pcStorage = pcStorage
         let storage = storageIsStale ? nil : allocatedStorage
         storageIsStale = false
         Task {
             let snapshot = await Task.detached(priority: .userInitiated) {
-                InventorySnapshot.capture(enriched: enriched, storage: storage)
+                var snapshot = InventorySnapshot.capture(enriched: enriched, storage: storage)
+                pcStorage.appendInventory(to: &snapshot)
+                return snapshot
             }.value
             apply(snapshot)
             finished()
@@ -297,6 +307,7 @@ final class LibraryStore: ObservableObject {
     func apply(_ snapshot: InventorySnapshot) {
         if snapshot != appliedSnapshot {
             appliedSnapshot = snapshot
+            if pcs != snapshot.pcs { pcs = snapshot.pcs }
             if machines != snapshot.machines { machines = snapshot.machines }
             if operatingSystems != snapshot.operatingSystems { operatingSystems = snapshot.operatingSystems }
             if clipboardDisabledVMs != snapshot.clipboardDisabled { clipboardDisabledVMs = snapshot.clipboardDisabled }
@@ -305,11 +316,12 @@ final class LibraryStore: ObservableObject {
             if diskLayouts != snapshot.diskLayouts { diskLayouts = snapshot.diskLayouts }
             if allocatedStorage != snapshot.allocatedStorage { allocatedStorage = snapshot.allocatedStorage }
 
-            let local = Set(snapshot.machines.filter(\.isLocal).map(\.Name))
-            let running = Set(snapshot.machines.filter { $0.isLocal && $0.Running }.map(\.Name))
+            let local = Set(snapshot.machines.filter(\.isLocal).map(\.key))
+            let running = Set(snapshot.machines.filter { $0.isLocal && $0.Running }.map(\.key))
             // Forget a suspendable launch once its VM is seen to stop, not
             // before it has been seen to start.
             let stopped = runningNames.subtracting(running)
+            for name in stopped where intelLaunches[name] != nil { intelLaunches[name] = nil }
             let inspected = snapshot.clipboardEnabled.union(snapshot.clipboardDisabled)
             let pending = suspendableRunningNames.subtracting(inspected).filter { local.contains($0) && !stopped.contains($0) }
             let suspendable = pending.union(snapshot.suspendable)
@@ -537,7 +549,7 @@ final class LibraryStore: ObservableObject {
     /// Details come from each VM's config file as part of every inventory pass.
     /// This asks Tart only about a VM it lists but whose config could not be read here.
     func loadDetails() {
-        guard hasLoadedInventory, let vm = selectedVM, vm.isLocal,
+        guard hasLoadedInventory, let vm = selectedVM, vm.isTart,
               !nativeDetailNames.contains(vm.Name), fetchingDetails.insert(vm.Name).inserted else { return }
         let name = vm.Name
         Task {
@@ -557,6 +569,10 @@ final class LibraryStore: ObservableObject {
     }
 
     func run(_ arguments: [String], refreshAfter: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        run(arguments, refreshAfter: refreshAfter, onLaunch: nil, completion: completion)
+    }
+
+    private func run(_ arguments: [String], refreshAfter: Bool = true, onLaunch: ((pid_t) -> Void)?, completion: ((Bool) -> Void)? = nil) {
         guard !arguments.isEmpty else { return }
         if arguments[0] == "login" {
             errorMessage = "Use Registry login in Tart commands to enter credentials securely."
@@ -564,7 +580,7 @@ final class LibraryStore: ObservableObject {
         }
         if arguments[0] == "run" {
             let name = arguments.last
-            let launchError = TartProcess.launchVM(arguments) { result in
+            let launchError = TartProcess.launchVM(arguments, onStart: onLaunch) { result in
                 self.record(result)
                 if !result.succeeded { self.errorMessage = result.redactedForActivity.output }
                 if let name, self.suspendableRunningNames.contains(name) { self.suspendableRunningNames.remove(name) }
@@ -659,7 +675,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func sendFile(to vm: VM) {
-        guard vm.Running, !isBusy else { return }
+        guard vm.isTart, vm.Running, !isBusy else { return }
         let panel = NSOpenPanel()
         panel.message = "Send one file to the guest agent’s Tart Inbox folder. Existing files are kept."
         panel.prompt = "Send to \(vm.Name)"
@@ -681,14 +697,33 @@ final class LibraryStore: ObservableObject {
     }
 
     func start(_ vm: VM, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
+        if vm.isEmulated {
+            if let pc = pcs[vm.key] { startPC(pc) }
+            return
+        }
         startNamedVM(vm.Name, headless: headless, recovery: recovery, provisioning: provisioning)
+    }
+
+    func setIntelApps(_ enabled: Bool, vm: VM, linux: Bool) {
+        guard vm.isTart else { return }
+        var settings = preferences.machines[vm.key] ?? VMPreferences()
+        settings.setIntelApps(enabled, linux: linux)
+        guard persistMachine(settings, for: vm) else { return }
+        intelLaunches[vm.key] = nil
+        if linux {
+            settingsDrafts["\(vm.id)/\(SettingsSection.boot.rawValue)"]?.runOptions.rosettaTag = settings.runOptions?.rosettaTag ?? ""
+        }
     }
 
     func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
         let settings = preferences.machines[name] ?? VMPreferences()
         do {
             if let problem = settings.unavailableAttachment { errorMessage = problem; return }
-            var args = try (settings.runOptions ?? VMRunOptions()).arguments(
+            var options = settings.runOptions ?? VMRunOptions()
+            let os = operatingSystems[name] ?? VMIdentity.operatingSystem(name: name)
+            if os == "darwin" { options.rosettaTag = "" }
+            let tag = options.rosettaTag.trimmingCharacters(in: .whitespacesAndNewlines)
+            var args = try options.arguments(
                 vmName: name, shares: settings.shares, headless: headless, recovery: recovery
             )
             if let provisioning {
@@ -698,7 +733,10 @@ final class LibraryStore: ObservableObject {
                 }
                 args.insert(contentsOf: ["--provisioning-opts", provisioning.tartValue], at: args.count - 1)
             }
-            run(args) { success in
+            run(args, onLaunch: { pid in
+                guard !recovery, settings.intelApps == true, os == "darwin" || (os == "linux" && !tag.isEmpty) else { return }
+                self.prepareIntelApps(name: name, pid: pid, linux: os == "linux", tag: tag)
+            }) { success in
                 if success && settings.runOptions?.suspendable == true { self.suspendableRunningNames.insert(name) }
                 if success, !headless, !recovery, provisioning == nil,
                    settings.credentialID != nil, settings.signInOnConnect != false {
@@ -712,12 +750,12 @@ final class LibraryStore: ObservableObject {
         guard machines.contains(where: { $0.isLocal && $0.id == vm.id }) else {
             throw ArtworkLibrary.ArtworkError.unavailableVM
         }
-        preferences = try artworkLibrary.replacing(name: vm.Name, in: preferences, choice: choice,
+        preferences = try artworkLibrary.replacing(name: vm.key, in: preferences, choice: choice,
                                                    image: image, fit: fit, save: PreferenceFile.save)
     }
 
     func toggleFavorite(_ vm: VM) {
-        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.favorite = settings.favorite != true
         _ = persistMachine(settings, for: vm)
     }
@@ -733,7 +771,7 @@ final class LibraryStore: ObservableObject {
     func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if mode == .stacked, let localVM = machines.first(where: { $0.isLocal && $0.Name == trimmedSource }) {
+        if mode == .stacked, let localVM = machines.first(where: { $0.isTart && $0.Name == trimmedSource }) {
             cloneLocalStacked(localVM, as: name, includeShares: includeShares, completion: completion)
             return
         }
@@ -847,7 +885,7 @@ final class LibraryStore: ObservableObject {
 
             var repository = plan.repository
             var digest: String?
-            if let saved = preferences.machines[vm.Name],
+            if let saved = preferences.machines[vm.key],
                saved.publishedImageFingerprint == fingerprint,
                let savedDigest = saved.publishedImageDigest {
                 updateCloneStage("Checking existing OCI base…")
@@ -879,11 +917,11 @@ final class LibraryStore: ObservableObject {
                     guard available == candidateDigest else { continue }
                     digest = candidateDigest
                     repository = candidate.repository
-                    var sourceSettings = preferences.machines[vm.Name] ?? VMPreferences()
+                    var sourceSettings = preferences.machines[vm.key] ?? VMPreferences()
                     sourceSettings.publishedImageFingerprint = fingerprint
                     sourceSettings.publishedImageDigest = digest
                     sourceSettings.publishedImageReference = candidate.preferredReference
-                    preferences.machines[vm.Name] = sourceSettings
+                    preferences.machines[vm.key] = sourceSettings
                     savePreferences()
                     break
                 }
@@ -909,11 +947,11 @@ final class LibraryStore: ObservableObject {
                     errorMessage = "Base image was published, but its digest could not be read: \(error.localizedDescription)"
                     return
                 }
-                var sourceSettings = preferences.machines[vm.Name] ?? VMPreferences()
+                var sourceSettings = preferences.machines[vm.key] ?? VMPreferences()
                 sourceSettings.publishedImageFingerprint = fingerprint
                 sourceSettings.publishedImageDigest = digest
                 sourceSettings.publishedImageReference = plan.imageReference
-                preferences.machines[vm.Name] = sourceSettings
+                preferences.machines[vm.key] = sourceSettings
                 savePreferences()
             }
             guard let digest else { return }
@@ -939,7 +977,7 @@ final class LibraryStore: ObservableObject {
                 return
             }
 
-            let base = preferences.machines[vm.Name] ?? VMPreferences()
+            let base = preferences.machines[vm.key] ?? VMPreferences()
             preferences.machines[target] = base.cloneSettings(
                 source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
             revealName = target
@@ -979,6 +1017,12 @@ final class LibraryStore: ObservableObject {
     func rename(_ vm: VM, to name: String) {
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = nameProblem(target) { errorMessage = problem; return }
+        if vm.isEmulated {
+            guard var pc = pcs[vm.key] else { return }
+            pc.name = target
+            savePC(pc)
+            return
+        }
         run(["rename", vm.Name, target]) { success in
             if success {
                 self.preferences.machines[target] = self.preferences.machines.removeValue(forKey: vm.Name)
@@ -993,6 +1037,17 @@ final class LibraryStore: ObservableObject {
     }
 
     func delete(_ vm: VM) {
+        if vm.isEmulated {
+            guard let pc = pcs[vm.key] else { return }
+            do {
+                try requireStopped(pc)
+                try FileManager.default.trashItem(at: pcStorage.directory(pc.id), resultingItemURL: nil)
+                let previous = preferences.machines.removeValue(forKey: vm.key)
+                if savePreferences() { artworkLibrary.removeIfUnused(previous?.artworkID, in: preferences) }
+                refreshLocalState()
+            } catch { errorMessage = error.localizedDescription }
+            return
+        }
         run(["delete", vm.Name]) { success in
             if success {
                 let previous = self.preferences.machines.removeValue(forKey: vm.Name)
@@ -1005,14 +1060,14 @@ final class LibraryStore: ObservableObject {
 
     @discardableResult
     func saveShares(_ shares: [SharedDirectory], for vm: VM) -> Bool {
-        var value = preferences.machines[vm.Name] ?? VMPreferences()
+        var value = preferences.machines[vm.key] ?? VMPreferences()
         value.shares = shares
         return persistMachine(value, for: vm)
     }
 
     @discardableResult
     func saveMetadata(displayName: String, note: String, purpose: String, for vm: VM) -> Bool {
-        var value = preferences.machines[vm.Name] ?? VMPreferences()
+        var value = preferences.machines[vm.key] ?? VMPreferences()
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         value.displayName = name.isEmpty ? nil : name
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1024,22 +1079,25 @@ final class LibraryStore: ObservableObject {
 
     @discardableResult
     func saveRunOptions(_ options: VMRunOptions, for vm: VM) -> Bool {
-        do { _ = try options.arguments(vmName: vm.Name, shares: preferences.machines[vm.Name]?.shares ?? []) }
+        do { _ = try options.arguments(vmName: vm.Name, shares: preferences.machines[vm.key]?.shares ?? []) }
         catch { errorMessage = error.localizedDescription; return false }
-        var value = preferences.machines[vm.Name] ?? VMPreferences()
+        var value = preferences.machines[vm.key] ?? VMPreferences()
+        if (value.runOptions?.rosettaTag ?? "") != options.rosettaTag, operatingSystems[vm.key] == "linux" {
+            value.intelApps = !options.rosettaTag.isEmpty
+        }
         value.runOptions = options
         return persistMachine(value, for: vm)
     }
 
     @discardableResult
     func saveDisplayRefit(_ enabled: Bool, for vm: VM) -> Bool {
-        var value = preferences.machines[vm.Name] ?? VMPreferences()
+        var value = preferences.machines[vm.key] ?? VMPreferences()
         value.displayRefit = enabled
         return persistMachine(value, for: vm)
     }
 
     func setCloneSource(_ source: String, for vm: VM) {
-        var value = preferences.machines[vm.Name] ?? VMPreferences()
+        var value = preferences.machines[vm.key] ?? VMPreferences()
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         value.cloneSource = trimmed.isEmpty ? nil : trimmed
         // Editing the family label does not change the physical backing image.
@@ -1048,9 +1106,9 @@ final class LibraryStore: ObservableObject {
     }
 
     private func persistMachine(_ value: VMPreferences, for vm: VM) -> Bool {
-        let previous = preferences.machines[vm.Name]
-        preferences.machines[vm.Name] = value
-        guard savePreferences() else { preferences.machines[vm.Name] = previous; return false }
+        let previous = preferences.machines[vm.key]
+        preferences.machines[vm.key] = value
+        guard savePreferences() else { preferences.machines[vm.key] = previous; return false }
         return true
     }
 

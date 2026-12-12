@@ -19,6 +19,8 @@ enum GuestArtwork: String, CaseIterable, Identifiable {
         if let saved = preferences?.artwork, let choice = Self(rawValue: saved) { return choice }
         if preferences?.cloneSource != nil { return .alpine }
         if os == "linux" { return .desert }
+        if os == "windows" { return .aurora }
+        if os == "other pc" { return .orbit }
         if name.localizedCaseInsensitiveContains("golden") { return .bridge }
         return .coast
     }

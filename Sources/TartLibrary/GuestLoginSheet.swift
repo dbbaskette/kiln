@@ -53,7 +53,7 @@ struct GuestLoginSheet: View {
                 HStack {
                     Button("Import password file…", action: importPassword)
                     Menu("Use saved login from") {
-                        ForEach(store.machines.filter { $0.isLocal && $0.Name != vm.Name && store.preferences.machines[$0.Name]?.credentialID != nil }) { source in
+                        ForEach(store.machines.filter { $0.isTart && $0.Name != vm.Name && store.preferences.machines[$0.Name]?.credentialID != nil }) { source in
                             Button(source.Name) {
                                 do { try store.useGuestLogin(from: source.Name, for: vm); loadLogin() }
                                 catch { message = error.localizedDescription }

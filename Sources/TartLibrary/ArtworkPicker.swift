@@ -59,9 +59,9 @@ struct ArtworkPicker: View {
     private var previewImage: CGImage? { imported?.image ?? existing }
 
     private var automatic: GuestArtwork {
-        var prefs = store.preferences.machines[vm.Name]
+        var prefs = store.preferences.machines[vm.key]
         prefs?.artwork = nil
-        return .resolve(name: vm.Name, os: store.operatingSystems[vm.Name], preferences: prefs)
+        return .resolve(name: vm.key, os: store.operatingSystems[vm.key], preferences: prefs)
     }
 
     var body: some View {
@@ -141,7 +141,7 @@ struct ArtworkPicker: View {
                     Text(problem).font(.callout).foregroundStyle(.red).lineLimit(3)
                 } else if missing && choice == .custom && imported == nil {
                     Text("Image unavailable. Choose a replacement.").foregroundStyle(.secondary)
-                } else if store.preferences.machines[vm.Name]?.artworkID != nil && choice != .custom {
+                } else if store.preferences.machines[vm.key]?.artworkID != nil && choice != .custom {
                     Text("Saving removes the library’s copy.").foregroundStyle(.secondary)
                 } else if choice == .automatic {
                     Text("Automatic · \(automatic.rawValue)").foregroundStyle(.secondary)
@@ -157,7 +157,7 @@ struct ArtworkPicker: View {
         }
         .padding(22).frame(width: 650)
         .task {
-            guard let id = store.preferences.machines[vm.Name]?.artworkID else { return }
+            guard let id = store.preferences.machines[vm.key]?.artworkID else { return }
             existing = await ArtworkCache.shared.load(store.artworkLibrary.file(id))
             missing = existing == nil
         }

@@ -140,7 +140,7 @@ struct LibraryView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.machines.filter { vm in
             guard vm.isLocal else { return false }
-            let metadata = store.preferences.machines[vm.Name]
+            let metadata = store.preferences.machines[vm.key]
             switch filter {
             case .all: break
             case .favorites: guard metadata?.favorite == true else { return false }
@@ -149,8 +149,10 @@ struct LibraryView: View {
             case .images: return false
             }
             guard !query.isEmpty else { return true }
-            let os = store.operatingSystems[vm.Name]
-            let fields = [vm.Name, metadata?.displayName, metadata?.purpose, metadata?.note,
+            let os = store.operatingSystems[vm.key]
+            let intel = metadata?.wantsIntelApps(linux: os == "linux") == true
+            let engine = vm.isEmulated ? "QEMU emulated x86-64 Intel" : "ARM64 Tart virtualized" + (intel ? " Intel Rosetta x86-64" : "")
+            let fields = [vm.Name, engine, metadata?.displayName, metadata?.purpose, metadata?.note,
                           store.relationship(for: vm)?.sourceName, os == "darwin" ? "macOS" : os]
             return fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
         }.sorted { $0.Name.localizedStandardCompare($1.Name) == .orderedAscending }
@@ -167,7 +169,7 @@ struct LibraryView: View {
         var current = vm
         var seen = Set<String>()
         while let parent = store.relationship(for: current)?.sourceName, seen.insert(parent).inserted,
-              let ancestor = store.machines.first(where: { $0.isLocal && $0.Name == parent }) {
+              let ancestor = store.machines.first(where: { $0.isTart && $0.Name == parent }) {
             collapsedFamilies.remove(parent)
             current = ancestor
         }
@@ -178,7 +180,7 @@ struct LibraryView: View {
 
     private func revealIfReady() {
         guard let name = store.revealName,
-              let vm = store.machines.first(where: { $0.isLocal && $0.Name == name }) else { return }
+              let vm = store.machines.first(where: { $0.isLocal && $0.key == name }) else { return }
         filter = .all
         search = ""
         open(vm)
@@ -352,8 +354,8 @@ struct LibraryView: View {
                                     .disabled(!search.isEmpty)
                                 }
                                 VMRow(vm: row.vm, relationship: store.relationship(for: row.vm),
-                                      preferences: store.preferences.machines[row.vm.Name],
-                                      operatingSystem: store.operatingSystems[row.vm.Name], isBase: row.hasChildren)
+                                      preferences: store.preferences.machines[row.vm.key],
+                                      operatingSystem: store.operatingSystems[row.vm.key], isBase: row.hasChildren)
                             }
                             .padding(.leading, CGFloat(min(row.depth, 4)) * 16 + (row.hasChildren ? 0 : 19))
                             .tag(row.id)
@@ -426,7 +428,11 @@ struct LibraryView: View {
                         Button("Browse local VMs") { filter = .all; showGallery = true }
                     }
                 }
-            } else if let vm = store.selectedVM, filteredMachines.contains(where: { $0.id == vm.id }) {
+            } else if let vm = store.selectedVM, let pc = store.pcs[vm.key],
+                      filteredMachines.contains(where: { $0.id == vm.id }) {
+                PCDetailView(vm: vm, pc: pc, stop: { stopVM = vm }) { machineMenu(for: vm) }
+                    .id(vm.id)
+            } else if let vm = store.selectedVM, vm.isTart, filteredMachines.contains(where: { $0.id == vm.id }) {
                 VMDetailView(vm: vm, tab: $tab, onClone: {
                     cloneVM = vm
                 }, onPublish: {
@@ -438,7 +444,7 @@ struct LibraryView: View {
                 }, onDelete: { deleteVM = vm; showDelete = true }, onNavigateToBase: { name in
                     filter = .all
                     search = ""
-                    if let source = store.machines.first(where: { $0.isLocal && $0.Name == name }) { open(source) }
+                    if let source = store.machines.first(where: { $0.isLocal && $0.key == name }) { open(source) }
                 })
                 .id(vm.id)
             } else if store.hasLoadedInventory {
@@ -503,7 +509,7 @@ struct LibraryView: View {
         }
         .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
         .sheet(item: $store.artworkVM) { vm in
-            ArtworkPicker(vm: vm, preferences: store.preferences.machines[vm.Name]).environmentObject(store)
+            ArtworkPicker(vm: vm, preferences: store.preferences.machines[vm.key]).environmentObject(store)
         }
         .sheet(item: $store.loginVM) { vm in GuestLoginSheet(vm: vm).environmentObject(store) }
         .sheet(isPresented: $showImport) {
@@ -537,7 +543,7 @@ struct LibraryView: View {
             get: { stopVM != nil }, set: { if !$0 { stopVM = nil } }
         ), presenting: stopVM) { vm in
             Button("Stop VM", role: .destructive) {
-                if store.machines.contains(where: { $0.id == vm.id && $0.Running }) { store.run(["stop", vm.Name]) }
+                if store.machines.contains(where: { $0.id == vm.id && $0.Running }) { store.stopMachine(vm) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
@@ -547,7 +553,7 @@ struct LibraryView: View {
             Button("Delete VM", role: .destructive) { store.delete(vm) }
             Button("Cancel", role: .cancel) {}
         } message: { vm in
-            Text("Delete \(vm.Name) and its disk files? This cannot be undone. Other VMs are kept. Stacked clones may still need the immutable OCI image.")
+            Text(vm.isEmulated ? "Move \(vm.Name) and its virtual disk to the Trash? The original installer is kept." : "Delete \(vm.Name) and its disk files? This cannot be undone. Other VMs are kept. Stacked clones may still need the immutable OCI image.")
         }
         .alert("Unable to complete action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK") { store.errorMessage = nil }
@@ -566,7 +572,7 @@ struct LibraryView: View {
     private func count(for filter: LibraryFilter) -> Int {
         switch filter {
         case .all: return store.machines.filter(\.isLocal).count
-        case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.Name]?.favorite == true }.count
+        case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.key]?.favorite == true }.count
         case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
         case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
         case .images: return store.libraryImages.count
@@ -599,23 +605,30 @@ struct LibraryView: View {
         if vm.isLocal {
             if vm.Running {
                 Button("Connect") { store.connect(vm) }
-                Button("Send File…") { store.sendFile(to: vm) }.disabled(store.isBusy)
-                Button("Connection options…") { store.connectionVM = vm }
+                if vm.isTart {
+                    Button("Send File…") { store.sendFile(to: vm) }.disabled(store.isBusy)
+                    Button("Connection options…") { store.connectionVM = vm }
+                }
                 Button("Stop…") { stopVM = vm }.disabled(store.isBusy)
             } else {
                 Button(vm.launchTitle) { store.start(vm) }.disabled(store.isBusy)
             }
-            Button(store.preferences.machines[vm.Name]?.favorite == true ? "Remove from Favorites" : "Add to Favorites") {
+            Button(store.preferences.machines[vm.key]?.favorite == true ? "Remove from Favorites" : "Add to Favorites") {
                 store.toggleFavorite(vm)
             }
             ArtworkMenu(vm: vm)
             Divider()
-            Button("Clone…") { cloneVM = vm }.disabled(store.isBusy || vm.Running)
-            Button("Guest login…") { store.loginVM = vm }
-            Button("Publish to registry…") { publishVM = vm }.disabled(store.isBusy || vm.Running)
             Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running)
-            Button("Export…") { exportVM(vm) }.disabled(store.isBusy || vm.Running)
-            Button("Show in Finder") { NSWorkspace.shared.selectFile(CloneInference.vmRoot.appendingPathComponent(vm.Name).path, inFileViewerRootedAtPath: "") }
+            if vm.isTart {
+                Button("Clone…") { cloneVM = vm }.disabled(store.isBusy || vm.Running)
+                Button("Guest login…") { store.loginVM = vm }
+                Button("Publish to registry…") { publishVM = vm }.disabled(store.isBusy || vm.Running)
+                Button("Export…") { exportVM(vm) }.disabled(store.isBusy || vm.Running)
+            }
+            Button("Show in Finder") {
+                let folder = vm.pcID.map(store.pcStorage.directory) ?? CloneInference.vmRoot.appendingPathComponent(vm.Name)
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            }
             Divider()
             Button("Delete…", role: .destructive) { deleteVM = vm; showDelete = true }.disabled(store.isBusy || vm.Running)
         } else {
@@ -662,10 +675,10 @@ private struct VMRow: View {
                     if vm.Running {
                         Circle().fill(LibraryTheme.mint).frame(width: 6, height: 6)
                         Text("Running").fixedSize()
-                        if relationship != nil || isBase || preferences?.purpose?.isEmpty == false { Text("·") }
+                        if vm.isEmulated || relationship != nil || isBase || preferences?.purpose?.isEmpty == false { Text("·") }
                     }
                     if relationship != nil { Image(systemName: "arrow.turn.down.right") }
-                    Text(relationship.map { "\($0.isInferred ? "Likely clone of" : "Clone of") \($0.sourceName)" }
+                    Text(vm.isEmulated ? "x86-64 · Emulated" : relationship.map { "\($0.isInferred ? "Likely clone of" : "Clone of") \($0.sourceName)" }
                          ?? (isBase ? "Base VM" : preferences?.purpose ?? (vm.Running ? "" : vm.State.capitalized)))
                         .lineLimit(1).truncationMode(.middle)
                 }.font(.system(size: 11)).foregroundStyle(.secondary)

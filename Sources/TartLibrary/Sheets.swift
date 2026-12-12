@@ -31,6 +31,16 @@ struct CreateVMSheet: View {
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var kind: CreationKind?
+    @State private var emulate: Bool
+    @State private var intel = true
+    @State private var pc = EmulatedPC(name: "")
+    @State private var startPC = false
+    @State private var failure: String?
+
+    init(emulate: Bool = false) {
+        _emulate = State(initialValue: emulate)
+    }
+
     @State private var step = 0
     @State private var name = ""
     @State private var source = ""
@@ -63,7 +73,7 @@ struct CreateVMSheet: View {
     }
 
     private var selectedLocalSource: VM? {
-        store.machines.first { $0.isLocal && $0.Name == source.trimmingCharacters(in: .whitespacesAndNewlines) }
+        store.machines.first { $0.isTart && $0.Name == source.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     var body: some View {
@@ -71,7 +81,7 @@ struct CreateVMSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("New virtual machine").font(.title2.weight(.semibold))
-                    Text(step == 0 ? "Choose how to start." : step == 1 ? "Configure \(kind?.rawValue.lowercased() ?? "the VM")." : "Review before creating.")
+                    Text(step == 0 ? "Choose how to start." : step == 1 ? (emulate ? "Configure your x86-64 PC." : "Configure \(kind?.rawValue.lowercased() ?? "the VM").") : "Review before creating.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -88,64 +98,118 @@ struct CreateVMSheet: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if step == 0 { sourceChoices }
-                    else if step == 1 { configuration }
+                    if step == 0 {
+                        Picker("Execution", selection: $emulate) {
+                            Text("Virtualize  ·  ARM64").tag(false)
+                            Text("Emulate  ·  x86-64").tag(true)
+                        }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                        if emulate { PCSystemPicker(pc: $pc, problem: store.pcStorage.setupMessage) }
+                        else { sourceChoices }
+                    } else if emulate {
+                        pcConfiguration
+                    } else if step == 1 { configuration }
                     else { review }
+                    if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .disabled(store.isBusy)
             HStack {
                 if store.isBusy { ProgressView().controlSize(.small) }
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
-                if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy) }
+                if step > 0 { Button("Back") { step -= 1; failure = nil }.disabled(store.isBusy) }
                 Spacer()
                 Button(step == 2 ? "Create VM" : "Continue") {
                     if step == 2 { create() } else { step += 1 }
                 }
                     .buttonStyle(.borderedProminent)
-                    .disabled(store.isBusy || (step == 0 ? kind == nil : !validConfiguration))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(store.isBusy || (step == 0 ? (emulate ? store.pcStorage.setupMessage != nil : kind == nil) : !validConfiguration))
             }
         }
         .padding(24)
-        .frame(width: 650, height: 530)
+        .frame(width: 680, height: 590)
+        .background(LibraryBackdrop())
+    }
+
+    @ViewBuilder private var pcConfiguration: some View {
+        if step == 1 {
+            PCSettingsForm(pc: $pc, creating: true)
+                .onChange(of: pc.iso) { startPC = $0 != nil }
+            Toggle("Start installation after creation", isOn: $startPC).disabled(pc.iso == nil)
+        } else {
+            reviewRow("Name", pc.name)
+            reviewRow("Execution", "Emulated x86-64 · QEMU")
+            reviewRow("Guest", "\(pc.system.rawValue) · \(pc.firmware.rawValue)")
+            reviewRow("Installer", pc.iso ?? "Attach later")
+            reviewRow("Resources", "\(pc.cpu) CPUs · \(pc.memory) MB RAM · \(pc.diskGB) GB disk")
+            reviewRow("Network", pc.network ? "Shared (NAT)" : "Offline")
+            reviewRow("After creation", startPC ? "Boot from installer" : "Leave stopped")
+        }
+        if let validationMessage { Label(validationMessage, systemImage: "info.circle").foregroundStyle(.secondary) }
     }
 
     private var sourceChoices: some View {
-        VStack(spacing: 9) {
-            ForEach(CreationKind.allCases, id: \.self) { item in
-                Button {
-                    if kind != item {
-                        includeShares = false
-                        sharePath = ""
-                        shareName = ""
-                        allowHTTPRegistry = false
-                    }
-                    kind = item
-                    source = item == .localClone ? store.machines.first(where: \.isLocal)?.Name ?? "" : ""
-                    cloneMode = .standalone
-                    startAfterCreation = false
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: item.icon).font(.title3).frame(width: 30)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.rawValue).fontWeight(.semibold)
-                            Text(item.description).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if kind == item { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
-                    }
-                    .padding(13)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(kind == item ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
-                                in: RoundedRectangle(cornerRadius: 10))
-                }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                sourceButton(.macOS, scene: .bridge)
+                sourceButton(.linux, scene: .desert)
             }
+            HStack(spacing: 12) {
+                sourceButton(.localClone)
+                sourceButton(.image)
+            }
+            Label("Use Apple silicon for speed. Enable Intel apps in Configure for new installations.",
+                  systemImage: "cpu").font(.callout).foregroundStyle(.secondary)
+                .padding(.top, 4)
         }
+    }
+
+    private func sourceButton(_ item: CreationKind, scene: GuestArtwork? = nil) -> some View {
+        let chosen = kind == item
+        return Button {
+            guard !chosen else { return }
+            includeShares = false
+            sharePath = ""
+            shareName = ""
+            allowHTTPRegistry = false
+            kind = item
+            source = item == .localClone ? store.machines.first(where: \.isTart)?.Name ?? "" : ""
+            cloneMode = .standalone
+            startAfterCreation = item == .linux && !installerISO.isEmpty
+        } label: {
+            VStack(spacing: 0) {
+                if let scene {
+                    GuestLandscape(artwork: scene).frame(height: 84).clipped()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label(item.rawValue, systemImage: item.icon).font(.headline)
+                        Spacer()
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(chosen ? LibraryTheme.berry : Color.secondary)
+                    }
+                    Text(item.description).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                }.padding(14)
+            }
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(chosen ? LibraryTheme.berry : .secondary.opacity(0.25), lineWidth: chosen ? 2 : 1))
+        }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private var configuration: some View {
         VStack(alignment: .leading, spacing: 14) {
             TextField("VM name", text: $name).textFieldStyle(.roundedBorder)
+            if kind == .macOS || kind == .linux {
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle("Enable Intel apps (x86-64)", isOn: $intel)
+                    Text(intel ? (kind == .linux ? "Share Rosetta and register it at each start using guest administrator access. Without a guest agent, finish setup in Overview." : "Check Rosetta at startup. If needed, use Overview to install it inside macOS and review Apple’s terms.") : "Run ARM64 apps with native virtualization.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())
+            }
             switch kind {
             case .macOS:
                 VStack(alignment: .leading, spacing: 5) {
@@ -166,12 +230,12 @@ struct CreateVMSheet: View {
                         TextField("Choose an .iso file", text: $installerISO).textFieldStyle(.roundedBorder)
                         Button("Choose ISO…") { chooseFile(extension: "iso") { installerISO = $0; startAfterCreation = true } }
                     }
-                    Text("The ISO will be attached read only when this VM starts. Eject it after installation.")
+                    Text("Choose ARM64 even for Intel app support. Eject the ISO after installation.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             case .localClone:
                 Picker("Source VM", selection: $source) {
-                    ForEach(store.machines.filter(\.isLocal)) { vm in Text(vm.Name).tag(vm.Name) }
+                    ForEach(store.machines.filter(\.isTart)) { vm in Text(vm.Name).tag(vm.Name) }
                 }
                 .onChange(of: source) { _ in
                     includeShares = false
@@ -269,7 +333,8 @@ struct CreateVMSheet: View {
                     if let vm = selectedLocalSource { reviewRow("Source storage", "About \(vm.Size) GB") }
                 }
             } else {
-                reviewRow("Installer", kind == .linux ? installerISO : ipsw)
+                reviewRow("Execution", intel ? "ARM64 · Intel app setup requested" : "ARM64 · Native")
+                reviewRow("Installer", kind == .linux ? (installerISO.isEmpty ? "Attach later" : installerISO) : ipsw)
                 reviewRow("Resources", "\(cpu) CPUs · \(memory) MB RAM · \(diskSize) GB disk")
                 if !sharePath.isEmpty { reviewRow("Shared folder", sharePath) }
                 if kind == .macOS {
@@ -294,6 +359,10 @@ struct CreateVMSheet: View {
     private var validConfiguration: Bool { validationMessage == nil }
 
     private var validationMessage: String? {
+        if emulate {
+            if startPC && pc.iso == nil { return "Choose an installer or leave the PC stopped." }
+            return pc.problem ?? store.nameProblem(pc.name) ?? store.pcStorage.setupMessage
+        }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleanName.isEmpty { return "Name your new VM to continue." }
         if let problem = store.nameProblem(cleanName) { return problem }
@@ -314,6 +383,15 @@ struct CreateVMSheet: View {
             return "Choose a macOS restore image or enter latest."
         }
         if provisionsAdmin, let problem = adminAccount.problem { return problem }
+        if kind == .linux, !installerISO.isEmpty {
+            let file = URL(fileURLWithPath: installerISO)
+            if ["amd64", "x86_64", "x86-64"].contains(where: file.lastPathComponent.lowercased().contains) {
+                return "This looks like an Intel installer. Choose Emulate or use an ARM64 ISO."
+            }
+            if file.pathExtension.lowercased() != "iso" || !FileManager.default.isReadableFile(atPath: installerISO) {
+                return "Choose a readable ARM64 installer ISO."
+            }
+        }
         if kind == .linux && startAfterCreation && installerISO.isEmpty { return "Choose an ARM Linux installer ISO." }
         if !sharePath.isEmpty { return LibraryDrop.shareValidation(name: shareName, path: sharePath, existing: []) }
         return nil
@@ -336,6 +414,14 @@ struct CreateVMSheet: View {
     }
 
     private func create() {
+        if emulate {
+            pc.name = pc.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+                do { try await store.createPC(pc, start: startPC); dismiss() }
+                catch { failure = error.localizedDescription }
+            }
+            return
+        }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == .localClone || kind == .image {
             store.clone(source: source, as: trimmedName, mode: cloneMode,
@@ -359,10 +445,13 @@ struct CreateVMSheet: View {
 
     private func finish(name: String) {
         var settings = store.preferences.machines[name] ?? VMPreferences()
-        if kind == .linux && !installerISO.isEmpty {
-            var options = settings.runOptions ?? VMRunOptions()
-            options.disks.append(VMDiskAttachment(path: installerISO, isInstaller: true))
-            settings.runOptions = options
+        if kind == .macOS || kind == .linux {
+            settings.setIntelApps(intel, linux: kind == .linux)
+            if kind == .linux && !installerISO.isEmpty {
+                var options = settings.runOptions ?? VMRunOptions()
+                options.disks.append(VMDiskAttachment(path: installerISO, isInstaller: true))
+                settings.runOptions = options
+            }
         }
         if (kind == .macOS || kind == .linux) && !sharePath.isEmpty {
             settings.shares.append(SharedDirectory(name: shareName, path: sharePath, readOnly: shareReadOnly))
@@ -381,7 +470,7 @@ struct CreateVMSheet: View {
             store.startNamedVM(name, provisioning: adminAccount)
             adminPassword = ""
         } else if startAfterCreation {
-            if let vm = store.machines.first(where: { $0.isLocal && $0.Name == name }) { store.start(vm) }
+            if let vm = store.machines.first(where: { $0.isTart && $0.Name == name }) { store.start(vm) }
             else { store.startNamedVM(name) }
         }
         dismiss()
@@ -399,11 +488,11 @@ struct CloneVMSheet: View {
     @State private var includeShares = false
 
     init(sourceVM: VM, preferStacked: Bool = false) {
-        sourceIsLocal = sourceVM.isLocal
+        sourceIsLocal = sourceVM.isTart
         _source = State(initialValue: sourceVM.Name)
-        let baseName = sourceVM.isLocal ? sourceVM.Name : String(sourceVM.Name.split(separator: "/").last?.split(separator: ":").first ?? "new-vm")
+        let baseName = sourceVM.isTart ? sourceVM.Name : String(sourceVM.Name.split(separator: "/").last?.split(separator: ":").first ?? "new-vm")
         _name = State(initialValue: "\(baseName)-clone")
-        _mode = State(initialValue: (preferStacked || !sourceVM.isLocal) && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone)
+        _mode = State(initialValue: (preferStacked || !sourceVM.isTart) && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone)
         _allowHTTPRegistry = State(initialValue: sourceVM.Name.hasPrefix("localhost:5001/"))
     }
 
@@ -422,7 +511,7 @@ struct CloneVMSheet: View {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.hasPrefix("-") { return "Enter a valid source." }
         if sourceIsLocal {
-            guard let base = store.machines.first(where: { $0.isLocal && $0.Name == source }) else {
+            guard let base = store.machines.first(where: { $0.isTart && $0.Name == source }) else {
                 return "The source VM is no longer available."
             }
             if base.Running { return "Stop the source VM before cloning." }
@@ -467,7 +556,7 @@ struct CloneVMSheet: View {
                     .help("For an HTTP registry such as localhost:5001. Passes --insecure to Tart.")
             }
             if mode == .stacked && sourceIsLocal {
-                let sourceVM = store.machines.first { $0.isLocal && $0.Name == source }
+                let sourceVM = store.machines.first { $0.isTart && $0.Name == source }
                 let saved = store.preferences.machines[source]
                 Text(saved?.publishedImageDigest == nil
                      ? "Tart Library will check existing published images. If none matches, it will publish this base to the local registry. Source storage: about \(sourceVM?.Size ?? 0) GB."
