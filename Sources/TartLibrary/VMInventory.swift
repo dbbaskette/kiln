@@ -217,6 +217,7 @@ enum VMInventory {
 
 /// Everything the library shows that can be read without starting Tart.
 struct InventorySnapshot: Equatable {
+    var pcs: [String: EmulatedPC] = [:]
     var machines: [VM] = []
     var details: [String: VMDetails] = [:]
     var operatingSystems: [String: String] = [:]
