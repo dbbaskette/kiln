@@ -16,7 +16,7 @@ struct ConnectionSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 14) {
-                VMEmblem(running: true, cloned: false, size: 54)
+                VMEmblem(running: true, size: 54)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Connect to VM").font(.system(size: 25, weight: .bold, design: .rounded))
                     Text(vm.Name).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)

@@ -70,6 +70,8 @@ enum VMInventory {
         var allocatedStorage: [String: Int64] = [:]
         /// Every folder in the VM directory, including ones this reader skipped.
         var directoryNames: Set<String> = []
+        var layouts: [String: VMDiskLayout] = [:]
+        var candidates: [CloneCandidate] = []
     }
 
     /// `known` carries sizes measured earlier so a frequent caller does not
@@ -77,19 +79,25 @@ enum VMInventory {
     static func loadLocal(root: URL = CloneInference.vmRoot, reusingStorage known: [String: Int64]? = nil) -> LocalInventory {
         var inventory = LocalInventory()
         let manager = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .contentAccessDateKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentAccessDateKey, .creationDateKey]
         guard let entries = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: keys) else { return inventory }
         let formatter = ISO8601DateFormatter()
         for directory in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard let values = try? directory.resourceValues(forKeys: Set(keys)), values.isDirectory == true else { continue }
             let name = directory.lastPathComponent
             inventory.directoryNames.insert(name)
-            guard manager.fileExists(atPath: directory.appendingPathComponent("config.json").path),
+            let layout = VMDiskLayout.inspect(name: name, root: root)
+            inventory.layouts[name] = layout
+            guard layout != .unknown,
                   manager.fileExists(atPath: directory.appendingPathComponent("nvram.bin").path),
-                  VMDiskLayout.inspect(name: name, root: root) != .unknown else { continue }
+                  let data = try? Data(contentsOf: directory.appendingPathComponent("config.json")) else { continue }
+            if layout == .standalone, let created = values.creationDate,
+               let fingerprint = CloneInference.fingerprint(for: data) {
+                inventory.candidates.append(CloneCandidate(name: name, fingerprint: fingerprint, createdAt: created))
+            }
             let allocated = known?[name] ?? VMStorageUsage.allocatedBytes(at: directory)
-            // A VM that cannot be read here is left to Tart's own listing.
-            guard let info = try? metadata(at: directory, allocated: allocated, capacity: fileCapacityGB) else { continue }
+            guard let info = try? metadata(at: directory, allocated: allocated, capacity: fileCapacityGB,
+                                           data: data, layout: layout) else { continue }
             inventory.machines.append(VM(Source: "local", Name: name, Disk: info.Disk,
                                          Size: Int((allocated ?? 0) / 1_000_000_000),
                                          Accessed: values.contentAccessDate.map(formatter.string(from:)) ?? "Unknown",
@@ -126,17 +134,18 @@ enum VMInventory {
            Running: vm.Running, State: vm.State)
     }
 
-    private static func metadata(at directory: URL, allocated: Int64?, capacity: CapacityReader) throws -> VMDetails {
+    private static func metadata(at directory: URL, allocated: Int64?, capacity: CapacityReader,
+                                 data: Data? = nil, layout: VMDiskLayout? = nil) throws -> VMDetails {
         let configURL = directory.appendingPathComponent("config.json")
-        let config = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: configURL))
+        let config = try JSONDecoder().decode(Configuration.self, from: data ?? Data(contentsOf: configURL))
         let state = try state(at: directory)
         let format = config.diskFormat ?? "raw"
-        let stacked = FileManager.default.fileExists(atPath: directory.appendingPathComponent("overlay.asif").path)
+        let stacked = layout.map { $0 == .stacked } ?? FileManager.default.fileExists(atPath: directory.appendingPathComponent("overlay.asif").path)
         let diskFormat = stacked ? "asif" : format
         let disk = directory.appendingPathComponent(stacked ? "overlay.asif" : "disk.img")
         let size = state == "running" && diskFormat == "asif" ? nil : capacity(disk, diskFormat)
         return VMDetails(OS: config.os, CPU: config.cpuCount, Memory: config.memorySize / 1_048_576,
-                         Disk: size, DiskFormat: format,
+                         Disk: size, DiskFormat: diskFormat,
                          Size: VMStorageUsage.format(allocated),
                          Display: "\(config.display.width)x\(config.display.height)\(config.display.unit ?? "")",
                          Running: state == "running", State: state)
@@ -213,6 +222,7 @@ struct InventorySnapshot: Equatable {
     var operatingSystems: [String: String] = [:]
     var clipboardDisabled: Set<String> = []
     var clipboardEnabled: Set<String> = []
+    var suspendable: Set<String> = []
     var inferredCloneSources: [String: String] = [:]
     var diskLayouts: [String: VMDiskLayout] = [:]
     var allocatedStorage: [String: Int64] = [:]
@@ -229,16 +239,17 @@ struct InventorySnapshot: Equatable {
             let name = vm.Name
             snapshot.operatingSystems[name] = local.details[name]?.OS.lowercased()
                 ?? VMIdentity.operatingSystem(name: name, root: root)
-            snapshot.diskLayouts[name] = VMDiskLayout.inspect(name: name, root: root)
+            snapshot.diskLayouts[name] = local.layouts[name] ?? VMDiskLayout.inspect(name: name, root: root)
             if snapshot.allocatedStorage[name] == nil {
                 snapshot.allocatedStorage[name] = storage?[name]
                     ?? VMStorageUsage.allocatedBytes(at: root.appendingPathComponent(name))
             }
-            if vm.Running, let disabled = VMRuntimeOptions.clipboardDisabled(name: name, root: root) {
-                if disabled { snapshot.clipboardDisabled.insert(name) } else { snapshot.clipboardEnabled.insert(name) }
+            if vm.Running, let options = VMRuntimeOptions.inspect(name: name, root: root) {
+                if options.suspendable { snapshot.suspendable.insert(name) }
+                if options.clipboardDisabled { snapshot.clipboardDisabled.insert(name) } else { snapshot.clipboardEnabled.insert(name) }
             }
         }
-        snapshot.inferredCloneSources = CloneInference.infer(machines: snapshot.machines, root: root)
+        snapshot.inferredCloneSources = CloneInference.infer(candidates: local.candidates)
         return snapshot
     }
 }

@@ -34,9 +34,18 @@ enum VMFamilies {
 }
 
 enum VMIdentity {
+    static func availableCloneName(_ proposal: String, machines: [VM]) -> String {
+        let names = Set(machines.filter(\.isLocal).map { $0.Name.lowercased() })
+        guard names.contains(proposal.lowercased()) else { return proposal }
+        var number = 2
+        while names.contains("\(proposal.lowercased())-\(number)") { number += 1 }
+        return "\(proposal)-\(number)"
+    }
+
     static func displayName(_ name: String, preference: String?) -> String {
         if let preference, !preference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return preference }
-        return name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").capitalized
+        return name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+            .components(separatedBy: " ").map { $0 == $0.lowercased() ? $0.capitalized : $0 }.joined(separator: " ")
     }
 
     static func operatingSystem(name: String, root: URL = CloneInference.vmRoot) -> String? {
@@ -104,6 +113,35 @@ extension VMRunOptions {
         result.exposedPorts = networkOptions.exposedPorts
         result.softnetAllow = networkOptions.softnetAllow
         result.softnetBlock = networkOptions.softnetBlock
+        result.vsockPorts = networkOptions.vsockPorts
         return result
+    }
+}
+
+extension VMPreferences {
+    func cloneSettings(source: String, pinnedImage: String?, includeShares: Bool) -> VMPreferences {
+        var options = runOptions
+        options?.disks = []
+        // A second VM cannot bind the same host ports while its base is running.
+        options?.exposedPorts = ""
+        return VMPreferences(shares: includeShares ? shares : [], cloneSource: source,
+                             cloneImageReference: pinnedImage, runOptions: options,
+                             displayRefit: displayRefit, credentialID: credentialID,
+                             signInOnConnect: signInOnConnect)
+    }
+
+    var unavailableAttachment: String? {
+        for share in shares {
+            var folder: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: share.path, isDirectory: &folder) || !folder.boolValue {
+                return "Shared folder unavailable at \(share.path). Reconnect it or remove it in Sharing."
+            }
+        }
+        for disk in runOptions?.disks ?? [] where disk.path.hasPrefix("/") {
+            if !FileManager.default.isReadableFile(atPath: disk.path) {
+                return "Disk unavailable at \(disk.path). Reconnect it or remove it in Devices."
+            }
+        }
+        return nil
     }
 }

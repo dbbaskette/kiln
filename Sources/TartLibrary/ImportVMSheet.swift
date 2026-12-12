@@ -26,7 +26,8 @@ struct ImportVMSheet: View {
                         store.errorMessage = "The import file is no longer available."
                         return
                     }
-                    store.run(["import", url.path, name.trimmingCharacters(in: .whitespacesAndNewlines)])
+                    let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    store.run(["import", url.path, target]) { if $0 { store.revealName = target } }
                     dismiss()
                 }
                 .buttonStyle(LibraryPrimaryButtonStyle())

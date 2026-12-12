@@ -36,6 +36,7 @@ struct CreateVMSheet: View {
     @State private var source = ""
     @State private var cloneMode: CloneDiskMode = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone
     @State private var allowHTTPRegistry = false
+    @State private var includeShares = false
     @State private var ipsw = "latest"
     @State private var installerISO = ""
     @State private var diskSize = "50"
@@ -102,7 +103,7 @@ struct CreateVMSheet: View {
                     if step == 2 { create() } else { step += 1 }
                 }
                     .buttonStyle(.borderedProminent)
-                    .disabled(store.isBusy || (step == 0 ? kind == nil : step == 1 ? !validConfiguration : false))
+                    .disabled(store.isBusy || (step == 0 ? kind == nil : !validConfiguration))
             }
         }
         .padding(24)
@@ -113,6 +114,12 @@ struct CreateVMSheet: View {
         VStack(spacing: 9) {
             ForEach(CreationKind.allCases, id: \.self) { item in
                 Button {
+                    if kind != item {
+                        includeShares = false
+                        sharePath = ""
+                        shareName = ""
+                        allowHTTPRegistry = false
+                    }
                     kind = item
                     source = item == .localClone ? store.machines.first(where: \.isLocal)?.Name ?? "" : ""
                     cloneMode = .standalone
@@ -166,7 +173,12 @@ struct CreateVMSheet: View {
                 Picker("Source VM", selection: $source) {
                     ForEach(store.machines.filter(\.isLocal)) { vm in Text(vm.Name).tag(vm.Name) }
                 }
-                cloneModePicker(selection: $cloneMode)
+                .onChange(of: source) { _ in
+                    includeShares = false
+                    if !store.supportsStacking(source) { cloneMode = .standalone }
+                }
+                cloneModePicker(selection: $cloneMode, supportsStacking: store.supportsStacking(source))
+                CloneSharing(source: source, includeShares: $includeShares)
                 Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
             case .image:
                 TextField("OCI image, such as ghcr.io/org/image:tag", text: $source)
@@ -180,6 +192,11 @@ struct CreateVMSheet: View {
             }
             if kind == .linux || kind == .macOS {
                 HStack {
+                    Menu("Presets") {
+                        Button("Light · 2 CPU / 4 GB") { cpu = "2"; memory = "4096"; diskSize = "50" }
+                        Button("Developer · 4 CPU / 8 GB") { cpu = "4"; memory = "8192"; diskSize = "80" }
+                        Button("Build · 8 CPU / 16 GB") { cpu = "8"; memory = "16384"; diskSize = "120" }
+                    }.fixedSize()
                     LabeledContent("CPUs") { TextField("4", text: $cpu).frame(width: 65).textFieldStyle(.roundedBorder) }
                     LabeledContent("Memory (MB)") { TextField("4096", text: $memory).frame(width: 90).textFieldStyle(.roundedBorder) }
                     LabeledContent("Disk (GB)") { TextField("50", text: $diskSize).frame(width: 70).textFieldStyle(.roundedBorder) }
@@ -279,14 +296,13 @@ struct CreateVMSheet: View {
     private var validationMessage: String? {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleanName.isEmpty { return "Name your new VM to continue." }
-        if cleanName.contains("/") { return "VM names cannot contain a slash." }
-        if store.machines.contains(where: { $0.isLocal && $0.Name == cleanName }) {
-            return "A VM already uses this name. Choose another name."
-        }
+        if let problem = store.nameProblem(cleanName) { return problem }
         if kind == .localClone || kind == .image {
             if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return kind == .localClone ? "Choose a source VM." : "Enter an OCI image reference."
             }
+            if source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") { return "Choose a valid source." }
+            if kind == .localClone && selectedLocalSource == nil { return "Choose an available VM." }
             if kind == .localClone && selectedLocalSource?.Running == true {
                 return "Stop the source VM before making a clone."
             }
@@ -299,7 +315,7 @@ struct CreateVMSheet: View {
         }
         if provisionsAdmin, let problem = adminAccount.problem { return problem }
         if kind == .linux && startAfterCreation && installerISO.isEmpty { return "Choose an ARM Linux installer ISO." }
-        if !sharePath.isEmpty && (shareName.isEmpty || shareName.contains(":")) { return "Give the shared folder a name without a colon." }
+        if !sharePath.isEmpty { return LibraryDrop.shareValidation(name: shareName, path: sharePath, existing: []) }
         return nil
     }
 
@@ -323,7 +339,8 @@ struct CreateVMSheet: View {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == .localClone || kind == .image {
             store.clone(source: source, as: trimmedName, mode: cloneMode,
-                        allowHTTP: kind == .image && (source.hasPrefix("localhost:5001/") || allowHTTPRegistry)) { success in
+                        allowHTTP: kind == .image && (source.hasPrefix("localhost:5001/") || allowHTTPRegistry),
+                        includeShares: kind == .localClone && includeShares) { success in
                 if success { finish(name: trimmedName) }
             }
             return
@@ -347,12 +364,12 @@ struct CreateVMSheet: View {
             options.disks.append(VMDiskAttachment(path: installerISO, isInstaller: true))
             settings.runOptions = options
         }
-        if !sharePath.isEmpty {
+        if (kind == .macOS || kind == .linux) && !sharePath.isEmpty {
             settings.shares.append(SharedDirectory(name: shareName, path: sharePath, readOnly: shareReadOnly))
         }
         store.preferences.machines[name] = settings
-        store.savePreferences()
-        store.selectedID = "local:\(name)"
+        store.revealName = name
+        guard store.savePreferences() else { dismiss(); return }
         if provisionsAdmin {
             // Save first: an account whose password nobody kept can't be administered later.
             do { try store.saveGuestLogin(adminAccount.credentials, forName: name) }
@@ -379,6 +396,7 @@ struct CloneVMSheet: View {
     @State private var name: String
     @State private var mode: CloneDiskMode
     @State private var allowHTTPRegistry = false
+    @State private var includeShares = false
 
     init(sourceVM: VM, preferStacked: Bool = false) {
         sourceIsLocal = sourceVM.isLocal
@@ -397,19 +415,53 @@ struct CloneVMSheet: View {
         _allowHTTPRegistry = State(initialValue: image.host == RegistryImage.host)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("Clone VM").font(.title2.weight(.semibold))
-                Spacer()
-                Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }
+    @FocusState private var editingName: Bool
+
+    private var problem: String? {
+        if let nameProblem = store.nameProblem(name) { return nameProblem }
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.hasPrefix("-") { return "Enter a valid source." }
+        if sourceIsLocal {
+            guard let base = store.machines.first(where: { $0.isLocal && $0.Name == source }) else {
+                return "The source VM is no longer available."
             }
-            TextField("New VM name", text: $name)
-                .textFieldStyle(.roundedBorder)
-            TextField("Source VM or remote image", text: $source)
-                .textFieldStyle(.roundedBorder)
-                .disabled(sourceIsLocal)
-            cloneModePicker(selection: $mode)
+            if base.Running { return "Stop the source VM before cloning." }
+            if mode == .stacked && !store.supportsStacking(source) { return "Choose a standalone copy for this VM." }
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                if sourceIsLocal {
+                    MachineArtwork(name: source)
+                        .frame(width: 88, height: 54).clipShape(RoundedRectangle(cornerRadius: 11))
+                } else {
+                    Image(systemName: "shippingbox.fill").font(.largeTitle).foregroundStyle(LibraryTheme.berry)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Clone VM").font(.system(size: 21, weight: .bold, design: .rounded))
+                    if sourceIsLocal {
+                        Text("From \(source)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            if !sourceIsLocal {
+                LabeledContent("Source image") {
+                    TextField("Registry image", text: $source).textFieldStyle(.roundedBorder)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("New VM name").font(.subheadline.weight(.medium))
+                TextField("Name", text: $name).textFieldStyle(.roundedBorder).controlSize(.large).focused($editingName)
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(LibraryTheme.berry).font(.callout)
+                }
+            }
+            cloneModePicker(selection: $mode, supportsStacking: !sourceIsLocal || store.supportsStacking(source))
+            if sourceIsLocal { CloneSharing(source: source, includeShares: $includeShares) }
             if !sourceIsLocal {
                 Toggle("Use plain HTTP registry", isOn: $allowHTTPRegistry)
                     .help("For an HTTP registry such as localhost:5001. Passes --insecure to Tart.")
@@ -428,24 +480,28 @@ struct CloneVMSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text("\(name.isEmpty ? "New VM" : name) ← \(source.isEmpty ? "Choose a source" : source)")
-                .font(.subheadline.weight(.medium)).textSelection(.enabled)
-            Spacer(minLength: 0)
+            Divider()
             HStack {
                 if store.isBusy { ProgressView().controlSize(.small) }
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
+                Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create clone") {
-                    store.clone(source: source, as: name, mode: mode, allowHTTP: allowHTTPRegistry) { success in
+                    store.clone(source: source, as: name, mode: mode, allowHTTP: allowHTTPRegistry, includeShares: includeShares) { success in
                         if success { dismiss() }
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.isBusy || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(LibraryPrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(store.isBusy || problem != nil)
             }
         }
+        .onAppear {
+            name = VMIdentity.availableCloneName(name, machines: store.machines)
+            editingName = true
+        }
         .padding(24)
-        .frame(width: 590, height: 410)
+        .frame(width: 590).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -502,7 +558,25 @@ struct PublishImageSheet: View {
     }
 }
 
-private func cloneModePicker(selection: Binding<CloneDiskMode>) -> some View {
+private struct CloneSharing: View {
+    @EnvironmentObject var store: LibraryStore
+    let source: String
+    @Binding var includeShares: Bool
+
+    var body: some View {
+        if let shares = store.preferences.machines[source]?.shares, !shares.isEmpty {
+            Toggle(isOn: $includeShares) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Copy shared folders and their permissions")
+                    Text(shares.map { "\($0.name) (\($0.readOnly ? "read only" : "read/write"))" }.joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+        }
+    }
+}
+
+private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking: Bool = true) -> some View {
     VStack(alignment: .leading, spacing: 8) {
         Text("Disk layout").font(.subheadline.weight(.medium))
         HStack(spacing: 10) {
@@ -527,7 +601,7 @@ private func cloneModePicker(selection: Binding<CloneDiskMode>) -> some View {
                                 in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
-                .disabled(mode == .stacked && ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27)
+                .disabled(mode == .stacked && (!supportsStacking || ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27))
             }
         }
     }

@@ -41,6 +41,7 @@ extension OperationStatus {
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published var machines: [VM] = []
+    @Published var revealName: String?
     @Published var selectedID: String?
     @Published private(set) var detailsByName: [String: VMDetails] = [:]
     /// False until the VM directory has been read once, so launch can tell "loading" from "empty".
@@ -67,6 +68,13 @@ final class LibraryStore: ObservableObject {
     @Published var tartVersion = ""
     @Published var refreshing = false
     @Published var connectionVM: VM?
+    @Published var artworkVM: VM?
+    let artworkLibrary: ArtworkLibrary
+
+    init(artworkLibrary: ArtworkLibrary = .shared) {
+        self.artworkLibrary = artworkLibrary
+    }
+
     @Published var loginVM: VM?
     @Published var clipboardDisabledVMs: Set<String> = []
     @Published var clipboardEnabledVMs: Set<String> = []
@@ -286,7 +294,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Publishes only what changed, so a pass over an unchanged library redraws nothing.
-    private func apply(_ snapshot: InventorySnapshot) {
+    func apply(_ snapshot: InventorySnapshot) {
         if snapshot != appliedSnapshot {
             appliedSnapshot = snapshot
             if machines != snapshot.machines { machines = snapshot.machines }
@@ -302,7 +310,9 @@ final class LibraryStore: ObservableObject {
             // Forget a suspendable launch once its VM is seen to stop, not
             // before it has been seen to start.
             let stopped = runningNames.subtracting(running)
-            let suspendable = suspendableRunningNames.filter { local.contains($0) && !stopped.contains($0) }
+            let inspected = snapshot.clipboardEnabled.union(snapshot.clipboardDisabled)
+            let pending = suspendableRunningNames.subtracting(inspected).filter { local.contains($0) && !stopped.contains($0) }
+            let suspendable = pending.union(snapshot.suspendable)
             if suspendableRunningNames != suspendable { suspendableRunningNames = suspendable }
             runningNames = running
 
@@ -556,7 +566,7 @@ final class LibraryStore: ObservableObject {
             let name = arguments.last
             let launchError = TartProcess.launchVM(arguments) { result in
                 self.record(result)
-                if !result.succeeded { self.errorMessage = result.output }
+                if !result.succeeded { self.errorMessage = result.redactedForActivity.output }
                 if let name, self.suspendableRunningNames.contains(name) { self.suspendableRunningNames.remove(name) }
                 self.refresh()
             }
@@ -576,7 +586,7 @@ final class LibraryStore: ObservableObject {
         }
         busyCount += 1
         beginOperation("tart \(arguments[0])", stage: "Running…")
-        if arguments[0] != "delete" && arguments[0] != "login" {
+        if completion == nil && ["list", "get", "ip", "pull"].contains(arguments[0]) {
             operation?.retryArguments = arguments
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -643,7 +653,29 @@ final class LibraryStore: ObservableObject {
             DispatchQueue.main.async {
                 self.busyCount -= 1
                 self.record(result)
-                if !result.succeeded { self.errorMessage = result.output }
+                if !result.succeeded { self.errorMessage = result.redactedForActivity.output }
+            }
+        }
+    }
+
+    func sendFile(to vm: VM) {
+        guard vm.Running, !isBusy else { return }
+        let panel = NSOpenPanel()
+        panel.message = "Send one file to the guest agent’s Tart Inbox folder. Existing files are kept."
+        panel.prompt = "Send to \(vm.Name)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        busyCount += 1
+        beginOperation("Send \(url.lastPathComponent) to \(vm.Name)", stage: "Transferring…")
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                GuestTransfer.send(url, to: vm.Name)
+            }.value
+            busyCount -= 1
+            record(result)
+            updateOperationOutput(result.output)
+            finishOperation(result.succeeded)
+            if !result.succeeded {
+                errorMessage = "Couldn’t send the file. Check that the Tart Guest Agent is running.\n\(result.output)"
             }
         }
     }
@@ -655,6 +687,7 @@ final class LibraryStore: ObservableObject {
     func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
         let settings = preferences.machines[name] ?? VMPreferences()
         do {
+            if let problem = settings.unavailableAttachment { errorMessage = problem; return }
             var args = try (settings.runOptions ?? VMRunOptions()).arguments(
                 vmName: name, shares: settings.shares, headless: headless, recovery: recovery
             )
@@ -675,10 +708,33 @@ final class LibraryStore: ObservableObject {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, completion: ((Bool) -> Void)? = nil) {
+    func setArtwork(_ choice: ArtworkChoice, image: ArtworkLibrary.Prepared?, fit: Bool, for vm: VM) throws {
+        guard machines.contains(where: { $0.isLocal && $0.id == vm.id }) else {
+            throw ArtworkLibrary.ArtworkError.unavailableVM
+        }
+        preferences = try artworkLibrary.replacing(name: vm.Name, in: preferences, choice: choice,
+                                                   image: image, fit: fit, save: PreferenceFile.save)
+    }
+
+    func toggleFavorite(_ vm: VM) {
+        var settings = preferences.machines[vm.Name] ?? VMPreferences()
+        settings.favorite = settings.favorite != true
+        _ = persistMachine(settings, for: vm)
+    }
+
+    func nameProblem(_ name: String) -> String? {
+        LibraryDrop.importNameValidation(name, existing: Set(machines.filter(\.isLocal).map(\.Name)))
+    }
+
+    func supportsStacking(_ name: String) -> Bool {
+        operatingSystems[name] == "darwin" && diskLayouts[name] == .standalone
+    }
+
+    func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
         if mode == .stacked, let localVM = machines.first(where: { $0.isLocal && $0.Name == trimmedSource }) {
-            cloneLocalStacked(localVM, as: name, completion: completion)
+            cloneLocalStacked(localVM, as: name, includeShares: includeShares, completion: completion)
             return
         }
         let request = CloneRequest(source: source, name: name, mode: mode, allowHTTP: allowHTTP)
@@ -689,22 +745,18 @@ final class LibraryStore: ObservableObject {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
         run(arguments) { success in
             if success {
-                var newPreferences = self.preferences.machines[source] ?? VMPreferences()
-                newPreferences.cloneSource = source
-                newPreferences.cloneImageReference = mode == .stacked && source.contains("@sha256:") ? source : nil
-                newPreferences.publishedImageFingerprint = nil
-                newPreferences.publishedImageDigest = nil
-                newPreferences.publishedImageReference = nil
-                newPreferences.suppressCloneInference = false
-                self.preferences.machines[target] = newPreferences
-                self.savePreferences()
-                self.selectedID = "local:\(target)"
+                let base = self.preferences.machines[source] ?? VMPreferences()
+                self.preferences.machines[target] = base.cloneSettings(
+                    source: source, pinnedImage: mode == .stacked && source.contains("@sha256:") ? source : nil,
+                    includeShares: includeShares)
+                self.revealName = target
+                guard self.savePreferences() else { completion?(false); return }
             }
             completion?(success)
         }
     }
 
-    private func cloneLocalStacked(_ vm: VM, as name: String, completion: ((Bool) -> Void)?) {
+    private func cloneLocalStacked(_ vm: VM, as name: String, includeShares: Bool, completion: ((Bool) -> Void)?) {
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isBusy else {
             errorMessage = "Wait for the current Tart operation to finish."
@@ -713,16 +765,6 @@ final class LibraryStore: ObservableObject {
         }
         guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 else {
             errorMessage = CloneInputError.unsupportedHost.localizedDescription
-            completion?(false)
-            return
-        }
-        guard !target.isEmpty, !target.contains("/") else {
-            errorMessage = "Enter a local name for the clone."
-            completion?(false)
-            return
-        }
-        guard !machines.contains(where: { $0.isLocal && $0.Name == target }) else {
-            errorMessage = "A local VM named \(target) already exists."
             completion?(false)
             return
         }
@@ -897,16 +939,11 @@ final class LibraryStore: ObservableObject {
                 return
             }
 
-            var settings = preferences.machines[vm.Name] ?? VMPreferences()
-            settings.cloneSource = vm.Name
-            settings.cloneImageReference = pinnedReference
-            settings.publishedImageFingerprint = nil
-            settings.publishedImageDigest = nil
-            settings.publishedImageReference = nil
-            settings.suppressCloneInference = false
-            preferences.machines[target] = settings
-            savePreferences()
-            selectedID = "local:\(target)"
+            let base = preferences.machines[vm.Name] ?? VMPreferences()
+            preferences.machines[target] = base.cloneSettings(
+                source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
+            revealName = target
+            guard savePreferences() else { return }
             success = true
         }
     }
@@ -941,7 +978,7 @@ final class LibraryStore: ObservableObject {
 
     func rename(_ vm: VM, to name: String) {
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { errorMessage = "Enter a VM name."; return }
+        if let problem = nameProblem(target) { errorMessage = problem; return }
         run(["rename", vm.Name, target]) { success in
             if success {
                 self.preferences.machines[target] = self.preferences.machines.removeValue(forKey: vm.Name)
@@ -950,7 +987,7 @@ final class LibraryStore: ObservableObject {
                     self.preferences.machines[name] = settings
                 }
                 self.savePreferences()
-                self.selectedID = "local:\(target)"
+                self.revealName = target
             }
         }
     }
@@ -958,8 +995,10 @@ final class LibraryStore: ObservableObject {
     func delete(_ vm: VM) {
         run(["delete", vm.Name]) { success in
             if success {
-                self.preferences.machines.removeValue(forKey: vm.Name)
-                self.savePreferences()
+                let previous = self.preferences.machines.removeValue(forKey: vm.Name)
+                if self.savePreferences() {
+                    self.artworkLibrary.removeIfUnused(previous?.artworkID, in: self.preferences)
+                }
             }
         }
     }
@@ -1003,10 +1042,9 @@ final class LibraryStore: ObservableObject {
         var value = preferences.machines[vm.Name] ?? VMPreferences()
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         value.cloneSource = trimmed.isEmpty ? nil : trimmed
-        value.cloneImageReference = nil
+        // Editing the family label does not change the physical backing image.
         value.suppressCloneInference = trimmed.isEmpty
-        preferences.machines[vm.Name] = value
-        savePreferences()
+        _ = persistMachine(value, for: vm)
     }
 
     private func persistMachine(_ value: VMPreferences, for vm: VM) -> Bool {
@@ -1024,7 +1062,7 @@ final class LibraryStore: ObservableObject {
 
     private func record(_ result: CommandResult) {
         let safe = result.redactedForActivity
-        activity.insert(ActivityEntry(arguments: safe.arguments, output: safe.output, status: safe.status), at: 0)
+        activity.insert(ActivityEntry(arguments: safe.arguments, output: String(safe.output.suffix(65_536)), status: safe.status), at: 0)
         if activity.count > 100 { activity.removeLast() }
     }
 }

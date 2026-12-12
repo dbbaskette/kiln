@@ -2,7 +2,7 @@
 
 ## Current decision: keep the OCI registry container
 
-Use the existing Distribution 3.1.1 registry in Apple container first. It already implements the OCI protocol, persists data in ~/TartRegistry/data, and answers normal requests through the app's loopback relay. The failed base publication has not established that the registry is unsuitable: Tart used its default monolithic uploads with four concurrent transfers against a 1 GiB container limit. Diagnose large transfers with one worker and small resumable chunks before replacing the registry.
+Use the existing Distribution 3.1.4 registry in Apple container first. It already implements the OCI protocol, persists data in ~/TartRegistry/data, and answers normal requests through the app's loopback relay. The failed base publication has not established that the registry is unsuitable: Tart used its default monolithic uploads with four concurrent transfers against a 1 GiB container limit. Diagnose large transfers with one worker and small resumable chunks before replacing the registry.
 
 The easiest near-term UX is **Create stacked clone** on a stopped local VM. The app starts the managed registry, runs Tart push with chunked uploads and cache population, then invokes stock Tart's stacked clone command from the immutable OCI digest. Show the OCI image in Registry images and the clone's base digest in Clones. The user need not enter commands or manage the container. A standalone clone remains one click.
 

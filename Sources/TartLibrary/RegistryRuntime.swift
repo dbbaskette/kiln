@@ -39,7 +39,7 @@ struct NativeRegistryStatus: Equatable {
 
 enum NativeRegistry {
     static let name = "tart-registry"
-    static let image = "registry:3.1.1"
+    static let image = "registry:3.1.4"
     static var socketPath: String {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("TartRegistry/registry.sock").path
     }
