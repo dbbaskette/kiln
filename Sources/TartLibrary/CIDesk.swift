@@ -28,11 +28,13 @@ struct CIRun: Decodable, Identifiable {
     var finished: Double?
     var cleaned: Bool?
     var commit, fingerprint, detail: String?
+    var execution, client, patch: String?
     var steps: [CIStep]
-    var local: Bool { ["quick", "full", "release", "scan"].contains(mode) }
+    var local: Bool { ["quick", "full", "release", "scan", "workspace"].contains(mode) }
     var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
     var title: String {
-        ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan"][mode] ?? mode
+        if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
+        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan"][mode] ?? mode
     }
     var duration: String {
         guard let finished = finished ?? (active ? Date().timeIntervalSince1970 : nil) else { return "—" }
@@ -40,7 +42,7 @@ struct CIRun: Decodable, Identifiable {
         return t >= 60 ? "\(t / 60)m \(t % 60)s" : "\(t)s"
     }
     func matches(_ query: String) -> Bool {
-        query.isEmpty || ([name, title, status, commit ?? ""] + steps.flatMap { [$0.platform, $0.name] })
+        query.isEmpty || ([name, title, status, commit ?? "", detail ?? ""] + steps.flatMap { [$0.platform, $0.name] })
             .contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }
@@ -90,7 +92,7 @@ enum CITool {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             if process.terminationStatus != 0 {
-                if args.first == "run", (try? JSONDecoder().decode(CIRunResult.self, from: data)) != nil {
+                if ["run", "workspace"].contains(args.first ?? ""), (try? JSONDecoder().decode(CIRunResult.self, from: data)) != nil {
                     return data
                 }
                 throw ContainerIssue(String(decoding: data.suffix(1200), as: UTF8.self))
@@ -114,6 +116,8 @@ final class CIDesk: ObservableObject {
     @Published var editingError: String?
     @Published var saving = false
     @Published var managing = false
+    @Published var agentProject: String?
+    @Published var launching = false
     @Published var filter = "All"
     var preview = false
     private var refreshing = false
@@ -130,6 +134,7 @@ final class CIDesk: ObservableObject {
     }
 
     func select(_ id: String?) {
+        if id == "skills", let project { agentProject = project.id }
         selection = id
         selectedRun = nil
         filter = "All"
@@ -190,6 +195,21 @@ final class CIDesk: ObservableObject {
                 await refresh()
                 select(saved.id)
             } catch { editingError = error.localizedDescription }
+        }
+    }
+
+    func launch(_ request: WorkspaceRequest, project: CIProject) {
+        guard !launching else { return }
+        launching = true
+        error = nil
+        select(project.id)
+        Task {
+            defer { launching = false }
+            do {
+                let data = try JSONEncoder().encode(request)
+                _ = try await CITool.invoke(["workspace", project.id], input: String(decoding: data, as: UTF8.self))
+                await refresh()
+            } catch { self.error = error.localizedDescription }
         }
     }
 

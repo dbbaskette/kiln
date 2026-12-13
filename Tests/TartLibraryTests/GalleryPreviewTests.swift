@@ -97,6 +97,18 @@ final class GalleryPreviewTests: XCTestCase {
                 .frame(width: size.width, height: size.height)
             try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "ci-small.png" : "ci.png"))
         }
+        ci.snapshot.runs.insert(CIRun(id: "example", project: "Studio", name: "Studio", mode: "workspace",
+            status: "Passed", directory: "", started: 1797000001, finished: 1797000041, cleaned: true,
+            detail: "Check the import dialog on a clean Mac", execution: "isolated", client: "claude",
+            patch: "preview", steps: []), at: 0)
+        ci.select("skills")
+        for narrow in [false, true] {
+            let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(resources: resources, previewCI: ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "agents-small.png" : "agents.png"))
+        }
         let ciEditor = PipelineEditor(desk: ci, project: projects[0]).tint(LibraryTheme.berry).background(LibraryBackdrop())
         try await render(ciEditor, size: CGSize(width: 630, height: 628), dark: false, output: file.appendingPathExtension("pipeline.png"))
 

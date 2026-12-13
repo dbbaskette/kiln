@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Local CI. Only the signed container engine and the trusted Mac runner execute jobs."""
+"""Local CI and host CLI workspaces. Run saved pipeline steps in disposable guests."""
 import argparse
 import threading
 import contextlib
@@ -432,6 +432,8 @@ class Relay:
 
 
 class Pipeline:
+    step_offset = 0
+
     def __init__(self, repo, config, mode, run, project):
         self.repo, self.config, self.dir = repo, config, run
         self.source = run / "source"
@@ -576,7 +578,8 @@ class Pipeline:
                 except (sp.CalledProcessError, sp.TimeoutExpired):
                     pass
 
-
+    def guest_tick(self, output):
+        """Workspace tasks can coordinate a host client with the guest."""
 
     def linux(self, step, output, env, state):
         link = env
@@ -603,6 +606,7 @@ class Pipeline:
             self.watch()
             self.connect(load(folder / "status.json", {}).get("ip"))
             self.stream(folder / "output.log")
+            self.guest_tick(output)
             time.sleep(.25)
         self.stream(folder / "output.log")
         status = load(folder / "status.json", {})
@@ -653,6 +657,7 @@ class Pipeline:
                         self.stream(file)
                         for guest in output.glob("*/guest-console.log"):
                             self.stream(guest)
+                        self.guest_tick(output)
                         time.sleep(.35)
                 finally:
                     if proc.poll() is None:
@@ -670,12 +675,15 @@ class Pipeline:
         finally:
             config.unlink(missing_ok=True)
 
+    def planned_steps(self):
+        return plan(self.config, self.record["mode"])
+
     def execute(self):
         self.record["status"] = "Running"
-        self.deadline = time.monotonic() + self.config.get("timeout", 1800)
+        self.deadline = self.deadline or time.monotonic() + self.config.get("timeout", 1800)
         self.save()
         services = {}
-        for i, step in enumerate(plan(self.config, self.record["mode"])):
+        for i, step in enumerate(self.planned_steps(), start=self.step_offset):
             self.watch()
             state = self.record["steps"][i]
             state.update(status="Running", started=time.time())
@@ -707,14 +715,17 @@ class Pipeline:
                 state["finished"] = time.time()
                 self.save()
 
+    def capture(self):
+        commit, fingerprint = snapshot(self.repo, self.source)
+        self.record.update(commit=commit, fingerprint=fingerprint)
+        self.save()
+        self.log(f"Source {commit} • worktree {fingerprint[:12]}\n")
+
     def run(self):
         outcome = "Failed"
         lock = (ROOT / "queue.lock").open("a")
         try:
-            commit, fingerprint = snapshot(self.repo, self.source)
-            self.record.update(commit=commit, fingerprint=fingerprint)
-            self.save()
-            self.log(f"Source {commit} • worktree {fingerprint[:12]}\n")
+            self.capture()
             while True:
                 self.watch()
                 try:
@@ -878,6 +889,16 @@ def recover(directory):
 
 
 def dispatch(command, value, mode):
+    if command in ("workspace", "patch", "apply", "discard", "clients"):
+        sys.dont_write_bytecode = True  # Keep the signed resource directory immutable.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        if __name__ == "__main__":
+            sys.modules["tart_ci"] = sys.modules[__name__]
+        import workspace
+        if command == "workspace" and not re.fullmatch("[a-f0-9]{32}", value):
+            check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
+            value = project_id(Path(value))
+        return workspace.dispatch(command, value)
     if command == "inspect":
         for item in history():
             if item["id"] == value:
@@ -969,7 +990,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent".split())
+    parser.add_argument("command", choices="status clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()
@@ -978,7 +999,7 @@ def main():
         check(args.mode != "stdin" or args.command == "add", "Use stdin only with add.")
         result = dispatch(args.command, args.value, args.mode)
         print(json.dumps(result, ensure_ascii=False))
-        return int(args.command == "run" and result["status"] != "Passed")
+        return int(args.command in ("workspace", "run") and result["status"] != "Passed")
     except Exception as exc:
         message = exc.stderr if isinstance(exc, sp.CalledProcessError) and exc.stderr else str(exc)
         print(redact(str(message))[:1000], file=sys.stderr)

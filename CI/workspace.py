@@ -1,0 +1,498 @@
+#!/usr/bin/python3 -I
+"""Host-side workspace controller. The CLI owns sign-in. Only the guest interprets guest commands."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import time
+import uuid
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import tart_ci as ci  # noqa: E402
+
+MODES = ("local", "hybrid", "isolated")
+CLIENTS = {"codex": "Codex", "claude": "Claude Code"}
+LIMIT = 1024 * 1024
+PATCH_LIMIT = 4 * LIMIT
+SCRIPT = str(Path(__file__).resolve())
+
+
+def project_for(pid):
+    p = ci.load(ci.project_file(pid))
+    ci.check(p and p["id"] == pid, "Choose a registered project.")
+    repo = Path(p["path"])
+    ci.check(repo.resolve() == repo and ci.project_id(repo) == pid and repo.is_dir(),
+             "Project moved. Register it again.")
+    return p
+
+
+def client_env():
+    # Do not pass provider keys, SSH agents or personal shell startup variables to workers.
+    env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL") if k in os.environ}
+    env["PATH"] = ci.environment()["PATH"] + ":" + str(ci.HOME / ".local/bin")
+    env["TERM"] = "dumb"
+    return env
+
+
+def executable(client):
+    ci.check(client in CLIENTS, "Select Codex or Claude Code.")
+    path = shutil.which(client, path=client_env()["PATH"])
+    ci.check(path, f"Install the {CLIENTS[client]} CLI first.")
+    return path
+
+
+def verify_login(client, cwd):
+    command = [executable(client)] + (["login", "status"] if client == "codex" else ["auth", "status", "--json"])
+    result = sp.run(command, cwd=cwd, env=client_env(), capture_output=True, timeout=15)
+    ok = False
+    if not result.returncode:
+        if client == "codex":
+            ok = b"logged in using chatgpt" in (result.stdout + result.stderr).lower()
+        else:
+            info = json.loads(result.stdout)
+            ok = info.get("loggedIn") is True and info.get("authMethod") == "claude.ai"
+    ci.check(ok, f"Sign in with your subscription in Terminal using {client} "
+             + ("login" if client == "codex" else "auth login") + ". API key fallback is off.")
+
+
+def client_command(client, mode, session):
+    binary = executable(client)
+    if mode == "local":
+        return ([binary, "exec", "--sandbox", "workspace-write", "-"] if client == "codex"
+                else [binary, "-p", "--permission-mode", "acceptEdits"])
+    ci.check(mode in ("hybrid", "isolated"), "Invalid execution mode.")
+    server = dict(command="/usr/bin/python3", args=["-I", "-B", SCRIPT, "serve", str(session)])
+    if client == "claude":
+        return [binary, "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                "--disable-slash-commands", "--mcp-config", json.dumps({"mcpServers": {"tart": server}}),
+                "--allowedTools", "mcp__tart", "--permission-mode", "dontAsk"]
+    args = [binary, "exec", "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
+            "--sandbox", "read-only", "--strict-config"]
+    for flag in ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "computer_use",
+                 "view_image", "multi_agent", "multi_agent_v2", "code_mode_host", "exec_permission_approvals"):
+        args.extend(["--disable", flag])
+    args.extend(["--enable", "skip_host_skill_discovery"])
+    for key, value in dict(server, required=True, default_tools_approval_mode="approve",
+                           tool_timeout_sec=600).items():
+        args.extend(["-c", "mcp_servers.tart." + key + "=" + json.dumps(value)])
+    return args + ["-c", 'web_search="disabled"', "-"]
+
+
+def safe_path(root, raw):
+    ci.string(raw)
+    path = Path(raw)
+    ci.check(not path.is_absolute() and path.parts and all(
+        p.lower() not in (".git", ".claude", ".codex", ".ssh", ".aws", "..", ".mcp.json",
+                          "credentials.json", ".npmrc", ".netrc", "id_rsa", "id_ed25519")
+        and not p.lower().startswith(".env") and not p.lower().endswith((".key", ".pem", ".p12"))
+        for p in path.parts), "Use a relative project file outside private and assistant settings.")
+    target = root / path
+    ci.check(target.resolve() == target and not target.is_symlink(), "Links are not supported.")
+    ci.check(not target.exists() or (target.is_file() and target.stat().st_nlink == 1),
+             "Use a regular file without hard links.")
+    return target
+
+
+def read_text(path, limit=LIMIT):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+        meta = os.fstat(f.fileno())
+        ci.check(stat.S_ISREG(meta.st_mode) and meta.st_size <= limit, "Expected a small regular file.")
+        data = f.read(limit + 1)
+        ci.check(len(data) <= limit and b"\0" not in data, "Text files only.")
+        return data.decode()
+
+
+def hybrid(repo, name, args):
+    if name == "files":
+        names = ci.git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        matches = []
+        for raw in names.split(b"\0"):
+            if not raw or args.get("contains", "") not in os.fsdecode(raw):
+                continue
+            try:
+                path = safe_path(repo, os.fsdecode(raw))
+            except ci.Issue:
+                continue
+            if path.is_file():
+                matches.append(os.fsdecode(raw))
+                if len(matches) == 500:
+                    break
+        return "\n".join(matches)
+    path = safe_path(repo, args["path"])
+    ci.check(not ci.git(repo, "ls-files", "-z", "--ignored", "--others", "--exclude-standard", "--",
+                        ":(literal)" + args["path"]), "Ignored files are private.")
+    if name == "read":
+        return read_text(path)
+    if name == "edit":
+        old = read_text(path)
+        before = ci.string(args["before"])
+        ci.check(old.count(before) == 1, "Select exactly one matching block. Read again.")
+        text = old.replace(before, args["after"], 1)
+        ci.check(len(text.encode()) <= LIMIT, "File would exceed 1 MiB.")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(text.encode())
+        staged = Path(tmp.name)
+        try:
+            staged.chmod(path.stat().st_mode & 0o777)
+            ci.check(read_text(safe_path(repo, args["path"])) == old, "File changed. Read again.")
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+    elif name == "create":
+        ci.check(len(args["text"].encode()) <= LIMIT, "File would exceed 1 MiB.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with safe_path(repo, args["path"]).open("x") as f:
+            f.write(args["text"])
+    else:
+        raise ci.Issue("Unknown tool.")
+    return "Saved " + args["path"]
+
+
+# /source is read-only. Commands are delivered through that mount. The only writable
+# host share is this run's results. No request is evaluated by a host shell.
+GUEST = r'''
+set -eu
+command -v git >/dev/null || { echo 'Choose an image with Git and /bin/sh.'; exit 1; }
+git init -q
+git config user.name 'Workspace'
+git config user.email 'workspace@localhost'
+git add -f -A
+git commit --allow-empty -qm snapshot
+start=$(git rev-parse HEAD)
+echo ready > "$CI_RESULTS/ready"
+while [ ! -f "$CI_SOURCE/$channel/finish" ]; do
+  for script in "$CI_SOURCE/$channel"/*.sh; do
+    [ -f "$script" ] || continue
+    id=$(basename "$script" .sh)
+    [ ! -e "$CI_RESULTS/$id.exit" ] || continue
+    code=0
+    /bin/sh "$script" > "$CI_RESULTS/$id.log" 2>&1 || code=$?
+    echo "$code" > "$CI_RESULTS/$id.tmp"
+    mv "$CI_RESULTS/$id.tmp" "$CI_RESULTS/$id.exit"
+  done
+  sleep 0.2
+done
+git add -A
+git diff --cached --no-renames --no-ext-diff --no-textconv --binary "$start" > "$CI_RESULTS/changes.patch"
+'''
+
+
+def guest_call(session, command):
+    source = Path(session["source"])
+    out = Path(session["out"])
+    uid = uuid.uuid4().hex
+    tmp = source / (uid + ".request")
+    tmp.write_text(ci.string(command))
+    tmp.replace(source / (uid + ".sh"))
+    deadline = time.monotonic() + 540
+    while not (out / (uid + ".exit")).exists():
+        ci.check(source.is_dir() and time.monotonic() < deadline, "Guest stopped or timed out.")
+        time.sleep(.2)
+    return "Exit " + read_text(out / (uid + ".exit"), 32) + ci.redact(ci.tail(out / (uid + ".log"), 64000))
+
+
+TOOLS = {
+    "files": ("List up to 500 working files. Use contains to filter by substring.", ["contains"]),
+    "read": ("Read a relative UTF-8 file in this project.", ["path"]),
+    "create": ("Create a new UTF-8 project file. Never overwrites.", ["path", "text"]),
+    "edit": ("Replace one exact, unique text block in a project file.", ["path", "before", "after"]),
+    "guest": ("Run a shell script inside the same disposable guest. Each call starts in the "
+              "workspace root. Files persist. Use for reading, editing and testing.", ["command"]),
+}
+
+
+def respond(session, method, params):
+    names = ["guest"] if session["mode"] == "isolated" else ["files", "read", "create", "edit"]
+    if method == "initialize":
+        version = params.get("protocolVersion")
+        return dict(protocolVersion=version if version in ("2024-11-05", "2025-03-26", "2025-06-18",
+                    "2025-11-25") else "2025-06-18", capabilities={"tools": {}},
+                    serverInfo=dict(name="tart", version="1.0"))
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": [dict(name=n, description=TOOLS[n][0], inputSchema=dict(type="object",
+                properties={k: dict(type="string") for k in TOOLS[n][1]}, additionalProperties=False,
+                required=[] if n == "files" else TOOLS[n][1])) for n in names]}
+    ci.check(method == "tools/call", "Unsupported method.")
+    try:
+        name = params["name"]
+        args = params.get("arguments", {})
+        ci.check(name in names, "Tool disabled for this workspace.")
+        ci.keys(args, " ".join(TOOLS[name][1]))
+        ci.check(all(isinstance(x, str) for x in args.values()), "Text arguments required.")
+        with Path(session["events"]).open("a") as log:
+            log.write("• " + name + " " + ci.redact(args.get("path", ""))[:240] + "\n")
+        output = (guest_call(session, args["command"]) if name == "guest"
+                  else hybrid(Path(session["repo"]), name, args))
+        Path(session["events"]).with_name("tool-calls").write_text(name)
+        return dict(content=[dict(type="text", text=output)])
+    except Exception as error:
+        return dict(isError=True, content=[dict(type="text", text=ci.redact(str(error))[:500])])
+
+
+def serve(path):
+    session = ci.load(path)
+    ci.check(session["mode"] in ("hybrid", "isolated"), "Invalid session.")
+    for line in sys.stdin.buffer:
+        request = {}
+        try:
+            ci.check(len(line) <= 2 * LIMIT, "Request too large.")
+            request = json.loads(line)
+            if "id" not in request:
+                continue
+            result = respond(session, request["method"], request.get("params", {}))
+            response = dict(result=result)
+        except Exception as error:
+            response = dict(error=dict(code=-32601, message=str(error)[:500]))
+        print(json.dumps(dict(response, jsonrpc="2.0", id=request.get("id"))), flush=True)
+
+
+class Workspace(ci.Pipeline):
+    def __init__(self, project, directory, options):
+        ci.keys(options, "client mode prompt check step")
+        self.mode = options.get("mode", "hybrid")
+        self.client = options["client"]
+        self.task = ci.string(options["prompt"])
+        ci.check(self.mode in MODES and self.client in CLIENTS and len(self.task) <= 12000,
+                 "Choose a mode, assistant and task of up to 12,000 characters.")
+        config = ci.validate(project["config"])
+        slot = "quick"
+        self.channel = uuid.uuid4().hex
+        self.proc = None
+        self.finished_client = False
+        self.patch_dir = None
+        if self.mode == "hybrid":
+            slot = options.get("check", "full")
+            ci.check(slot in (*ci.SLOTS, "scan"), "Select a saved check.")
+        elif self.mode == "isolated":
+            step = config["steps"][ci.number(options.get("step", 0), 0, len(config["steps"]) - 1)]
+            spec = {k: v for k, v in step.items() if k in ("platform", "image", "cpus", "memory")}
+            spec.update(name="Guest workspace", run="channel=" + self.channel + "\n" + GUEST)
+            config = dict(steps=[spec], cache=False, base=config.get("base", ci.BASE),
+                          timeout=config.get("timeout", 1800))
+        else:
+            config = dict(steps=[dict(name="Host CLI", image="unused", run=":")],
+                          timeout=config.get("timeout", 1800))
+        self.step_offset = int(self.mode == "hybrid")
+        self.slot = slot
+        super().__init__(Path(project["path"]), config, slot, directory, project["id"])
+        self.record.update(mode="workspace", execution=self.mode, client=self.client,
+                           detail=ci.redact(self.task)[:240])
+        if self.mode == "local":
+            self.record["steps"] = []
+        if self.mode != "isolated":
+            self.record["steps"].insert(0, dict(name=CLIENTS[self.client], platform="host", status="Waiting"))
+        self.save()
+
+    def planned_steps(self):
+        return ci.plan(self.config, self.slot)
+
+    def capture(self):
+        if self.mode == "isolated":
+            super().capture()
+            for path in self.source.rglob("*"):
+                if path.is_dir() and not path.is_symlink():
+                    continue
+                try:
+                    safe_path(self.source, str(path.relative_to(self.source)))
+                except ci.Issue:
+                    path.unlink()
+            (self.source / self.channel).mkdir()
+        else:
+            self.record["commit"] = ci.git(self.repo, "rev-parse", "HEAD").decode().strip()
+            self.save()
+
+    def start_client(self, out=None):
+        self.watch()
+        cwd = self.dir / "client"
+        cwd.mkdir()
+        session = self.dir / "session.json"
+        settings = dict(mode=self.mode, events=str(self.dir / "console.log"))
+        if self.mode == "isolated":
+            settings.update(source=str(self.source / self.channel), out=str(out))
+            self.patch_dir = out
+            instruction = ("Use only the tart guest tool. Run shell commands there to inspect instructions, "
+                           "edit and test. Git diff is collected automatically. Do not commit or publish.")
+        elif self.mode == "hybrid":
+            settings["repo"] = str(self.repo)
+            instruction = ("Use only tart files, read, edit and create. Inspect project instructions. "
+                           "The controller runs " + self.slot + " CI in disposable guests when you finish.")
+        else:
+            cwd = self.repo
+            instruction = "Work in the local checkout with your normal tools. Do not publish."
+        ci.write(session, settings)
+        command = client_command(self.client, self.mode, session)
+        self.log("Starting " + CLIENTS[self.client] + " • " + self.mode + "\n")
+        # A file avoids pipe backpressure when a client exits during startup.
+        with tempfile.TemporaryFile() as prompt, (self.dir / "assistant.log").open("wb") as log:
+            prompt.write((instruction + "\n\nTask:\n" + self.task).encode())
+            prompt.seek(0)
+            self.proc = sp.Popen(command, cwd=cwd, env=client_env(), stdin=prompt, stdout=log, stderr=log,
+                                 start_new_session=True)
+
+    def completed(self):
+        self.stream(self.dir / "assistant.log")
+        if self.proc.poll() is None:
+            return False
+        self.stream(self.dir / "assistant.log")
+        ci.check(self.proc.returncode == 0, "Assistant failed. Check sign-in and the CLI output.")
+        if self.mode != "local":
+            ci.check(ci.tail(self.dir / "tool-calls", 1024), "No workspace tools ran. Check MCP availability.")
+        return True
+
+    def guest_tick(self, output):
+        if self.mode != "isolated":
+            return
+        if self.proc is None:
+            folders = output.glob("*/ready") if self.record["steps"][0]["platform"] == "macos" else [output / "ready"]
+            for marker in folders:
+                if marker.is_file() and not marker.parent.is_symlink():
+                    self.start_client(marker.parent)
+                    break
+        if self.proc and not self.finished_client and self.completed():
+            self.finished_client = True
+            (self.source / self.channel / "finish").touch()
+
+    def execute(self):
+        verify_login(self.client, self.dir)
+        self.deadline = time.monotonic() + self.config.get("timeout", 1800)
+        self.record["status"] = "Running"
+        state = self.record["steps"][0]
+        state.update(status="Running", started=time.time())
+        self.save()
+        try:
+            if self.mode == "isolated":
+                super().execute()
+                ci.check(self.proc and self.completed(), "Workspace ended before the assistant finished.")
+                data = patch_bytes(self.patch_dir / "changes.patch")
+                if data:
+                    (self.dir / "review.patch").write_bytes(data)
+                    self.record["patch"] = hashlib.sha256(data).hexdigest()
+                    self.log("Changes ready for review. Your checkout is unchanged.\n")
+                else:
+                    self.log("No changes returned.\n")
+            else:
+                self.start_client()
+                while not self.completed():
+                    self.watch()
+                    time.sleep(.35)
+                self.watch()
+                state.update(status="Passed", finished=time.time())
+                if self.mode == "hybrid":
+                    self.log("\nCapturing edited files for " + self.slot + " CI…\n")
+                    super().capture()
+                    super().execute()
+        except Exception as error:
+            if state["status"] != "Passed" or self.mode == "isolated":
+                state.update(status="Cancelled" if isinstance(error, ci.Cancelled) else "Failed",
+                             finished=time.time())
+            raise
+        finally:
+            if self.proc and self.proc.poll() is None:
+                try:
+                    os.killpg(self.proc.pid, signal.SIGTERM)
+                    self.proc.wait(timeout=4)
+                except ProcessLookupError:
+                    self.proc.wait()
+                except sp.TimeoutExpired:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                    self.proc.wait()
+            (self.dir / "session.json").unlink(missing_ok=True)
+
+
+def patch_bytes(path):
+    data = read_text(path, PATCH_LIMIT).encode()
+    ci.check(not any(c in data for c in (b"\x1b", b"\x08", b"\r\r")), "Invalid control characters in patch.")
+    ci.check(b"GIT binary patch" not in data and not re.search(
+        rb"(?m)^(?:new (?:file )?mode (?:120000|160000)|rename |copy )", data),
+        "Review binary, link or rename changes manually in Results.")
+    return data
+
+
+def review(action, uid, digest):
+    directory = ci.ROOT / "runs" / ci.identifier(uid)
+    with (directory / "lease").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record = ci.load(directory / "run.json")
+        ci.check(record.get("execution") == "isolated" and record.get("patch") and record.get("cleaned"),
+                 "No pending patch.")
+        path = directory / "review.patch"
+        data = patch_bytes(path)
+        expected = hashlib.sha256(data).hexdigest()
+        ci.check(expected == record["patch"], "Patch changed. Inspect Results.")
+        if action == "patch":
+            return dict(text=data.decode(), digest=expected)
+        ci.check(expected == digest, "Reopen the patch before deciding.")
+        if action == "apply":
+            project = project_for(record["project"])
+            repo = Path(project["path"])
+            with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                current = ci.snapshot(repo, Path(tmp) / "source")
+            ci.check(current == (record["commit"], record["fingerprint"]),
+                     "Your checkout changed. Review the patch in Results and reconcile it manually.")
+            def apply(*args):
+                result = sp.run([*ci.GIT, "-C", repo, "apply", "--whitespace=nowarn", *args, "-"],
+                                input=data, capture_output=True, timeout=45)
+                ci.check(result.returncode == 0, "Patch conflict. Inspect Results before retrying.")
+                return result.stdout
+            for line in apply("--numstat", "-z").split(b"\0"):
+                if line:
+                    name = os.fsdecode(line.split(b"\t", 2)[2])
+                    safe_path(repo, name)
+                    ci.check(not ci.git(repo, "ls-files", "--ignored", "--others", "--exclude-standard", "--",
+                                        ":(literal)" + name), "Cannot modify an ignored file.")
+            apply("--check")
+            apply()
+        else:
+            ci.check(action == "discard", "Unknown decision.")
+        record.pop("patch")
+        record["detail"] = ("Applied" if action == "apply" else "Discarded") + " • " + record["detail"]
+        ci.write(directory / "run.json", record)
+        path.unlink()
+        return dict(status=action)
+
+
+def dispatch(command, value):
+    if command == "clients":
+        clients = {}
+        with tempfile.TemporaryDirectory() as cwd:
+            for client in CLIENTS:
+                try:
+                    verify_login(client, cwd)
+                    clients[client] = "ready"
+                except (ci.Issue, ValueError, OSError, sp.SubprocessError):
+                    clients[client] = "login" if shutil.which(client, path=client_env()["PATH"]) else "missing"
+        return clients
+    if command != "workspace":
+        return review(command, value, sys.stdin.read().strip() if command != "patch" else "")
+    project = project_for(value)
+    options = json.load(sys.stdin)
+    directory = ci.ROOT / "runs" / uuid.uuid4().hex
+    directory.mkdir(parents=True)
+    with (directory / "lease").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        job = Workspace(project, directory, options)
+        def stop(*_):
+            (directory / "cancel").touch()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, stop)
+        return dict(job.run(), directory=str(directory))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["serve"])
+    parser.add_argument("session", type=Path)
+    serve(parser.parse_args().session)
