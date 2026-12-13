@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>A second Mac for experiments. A Linux desktop for everyday use. Redis when you need it.</strong>
+  <strong>Run macOS and Linux desktops, launch containers and test your code on Apple silicon.</strong>
 </p>
 
 <p align="center">
@@ -16,6 +16,13 @@
   <a href="#reference">Reference</a>
 </p>
 
+**Kiln** brings [Tart](https://tart.run/) virtual machines and Linux containers into one native Mac app. Clone a clean desktop, run a service or share a port with another device on your network.
+
+Use either library on its own. For development, [run local CI](#local-ci) in fresh VMs and containers or [give Codex or Claude Code a workspace](#agent-workspaces). You can get started without Docker Desktop or an AI account.
+
+<details>
+<summary>See the VM and container libraries</summary>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
@@ -24,9 +31,7 @@
   <img src="docs/images/containers.png" width="49%" alt="Container library with Nginx, Redis and Alpine, an open web port and live request logs">
 </p>
 
-**Kiln** is a native Mac app for [Tart](https://tart.run/) virtual machines and Linux containers on Apple silicon. Clone a clean desktop before trying a new installer, reconnect to a VM you started from Terminal, or run a service for an afternoon and keep its data for tomorrow.
-
-You can use both libraries without setting up a project, installing Docker Desktop or signing in to an AI service. When you’re working on code, [run your tests in fresh guests](#local-ci) or [give Claude Code or Codex a workspace](#agent-workspaces).
+</details>
 
 ## Get started
 
@@ -432,5 +437,12 @@ TART_GALLERY_RENDER="$TMPDIR/gallery.png" swift test --filter GalleryPreviewTest
 ```
 
 [Workflow review and memory measurements](docs/ux-audit.md) · [Verification options](docs/workspace.md#verification) · [Artwork](Resources/ARTWORK.md) · [Design notes](docs/design/2026-10-07-library-redesign.md)
+
+</details>
+
+<details>
+<summary>Video credits</summary>
+
+The Kiln overview uses an excerpt from *Happy Beats / Business Moves Vol. 1* by [Sascha Ende](https://ende.app/en/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The music was trimmed, faded and mixed with [Kenney](https://kenney.nl/) sound effects (CC0). The app screens show sample data.
 
 </details>
