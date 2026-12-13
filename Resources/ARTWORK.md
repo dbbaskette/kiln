@@ -1,18 +1,18 @@
-# Tart Studio mascot
+# Kiln artwork
 
-`TartMascot.png` is the transparent sidebar mascot. The app icon is now
-`TartIcon.icon`, an editable Apple Icon Composer document with original SVG layers
-for pastry, frosting, and face/sprinkles. Studio 1.0 pairs a twilight violet background with two gold stars. Layers are
-listed front to back. System rendering supplies depth, lighting, dark and
-monochrome appearances; no raster shadow or glass effect is baked into the SVGs.
+The app icon, sidebar and guide share the smiling pastry inside a glowing kiln.
+The Kiln wordmark carries the “Powered by Tart” credit.
+The copper arch, golden hearth and floating sparks sit behind the three pastry
+layers in Apple Icon Composer. The system supplies depth and lighting.
+The README banner uses the same vectors over a San Francisco sunset.
 
 `scripts/build-app.sh` uses Xcode's asset compiler to produce `Assets.car` and a
-`TartIcon.icns` compatibility fallback. The bundle uses `CFBundleIconName`; the app
+`KilnIcon.icns` compatibility fallback. The bundle uses `CFBundleIconName`; the app
 must not override `NSApplication.applicationIconImage`, which would flatten the
-layered appearance. Open `TartIcon.icon` in Icon Composer to edit or preview it.
+layered appearance. Open `KilnIcon.icon` in Icon Composer to edit or preview it.
 The build requires Xcode 26 or later (verified with the macOS 27 SDK).
 
-Generated with the built-in image generation tool on October 2, 2026.
+The original sidebar mascot (TartMascot.png) was generated with the built-in image generation tool on October 2, 2026.
 
 ## Generation prompt
 

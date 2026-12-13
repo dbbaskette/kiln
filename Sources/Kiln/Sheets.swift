@@ -1,0 +1,828 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+private enum CreationKind: String, CaseIterable {
+    case macOS = "Install macOS"
+    case linux = "Install Linux"
+    case localClone = "Clone local VM"
+    case image = "Use OCI image"
+
+    var icon: String {
+        switch self {
+        case .macOS: return "apple.logo"
+        case .linux: return "terminal"
+        case .localClone: return "desktopcomputer"
+        case .image: return "shippingbox"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .macOS: return "Use the latest compatible macOS or choose an IPSW."
+        case .linux: return "Choose an ARM Linux installer ISO and a disk."
+        case .localClone: return "Make a standalone copy or a stacked test VM."
+        case .image: return "Create a VM from a published OCI image."
+        }
+    }
+}
+
+struct CreateVMSheet: View {
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: CreationKind?
+    @State private var emulate: Bool
+    @State private var intel = true
+    @State private var pc = EmulatedPC(name: "")
+    @State private var startPC = false
+    @State private var failure: String?
+
+    init(emulate: Bool = false) {
+        _emulate = State(initialValue: emulate)
+    }
+
+    @State private var step = 0
+    @State private var name = ""
+    @State private var source = ""
+    @State private var cloneMode: CloneDiskMode = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone
+    @State private var allowHTTPRegistry = false
+    @State private var includeShares = false
+    @State private var ipsw = "latest"
+    @State private var installerISO = ""
+    @State private var diskSize = "50"
+    @State private var asif = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+    @State private var cpu = "4"
+    @State private var memory = "4096"
+    @State private var sharePath = ""
+    @State private var shareName = ""
+    @State private var shareReadOnly = false
+    @State private var startAfterCreation = false
+    @State private var createAdmin = true
+    @State private var adminFullName = ""
+    @State private var adminUsername = ""
+    @State private var adminPassword = ""
+    @State private var adminAutoLogin = true
+    @State private var adminRemoteLogin = true
+
+    /// Tart's first-boot provisioning needs macOS 27 on this Mac.
+    private let hostCanProvision = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    private var provisionsAdmin: Bool { kind == .macOS && hostCanProvision && createAdmin }
+    private var adminAccount: GuestProvisioning {
+        GuestProvisioning(fullName: adminFullName, username: adminUsername, password: adminPassword,
+                          automaticLogin: adminAutoLogin, remoteLogin: adminRemoteLogin)
+    }
+
+    private var selectedLocalSource: VM? {
+        store.machines.first { $0.isTart && $0.Name == source.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("New virtual machine").font(.title2.weight(.semibold))
+                    Text(step == 0 ? "Choose how to start." : step == 1 ? (emulate ? "Configure your x86-64 PC." : "Configure \(kind?.rawValue.lowercased() ?? "the VM").") : "Review before creating.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }
+            }
+            HStack(spacing: 8) {
+                ForEach(["Source", "Configure", "Review"].indices, id: \.self) { index in
+                    Text(["Source", "Configure", "Review"][index])
+                        .font(.caption.weight(index == step ? .semibold : .regular))
+                        .foregroundStyle(index == step ? Color.accentColor : .secondary)
+                    if index < 2 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
+                }
+            }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if step == 0 {
+                        Picker("Execution", selection: $emulate) {
+                            Text("Virtualize  ·  ARM64").tag(false)
+                            Text("Emulate  ·  x86-64").tag(true)
+                        }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                        if emulate { PCSystemPicker(pc: $pc, problem: store.pcStorage.setupMessage) }
+                        else { sourceChoices }
+                    } else if emulate {
+                        pcConfiguration
+                    } else if step == 1 { configuration }
+                    else { review }
+                    if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .disabled(store.isBusy)
+            HStack {
+                if store.isBusy { ProgressView().controlSize(.small) }
+                if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
+                if step > 0 { Button("Back") { step -= 1; failure = nil }.disabled(store.isBusy) }
+                Spacer()
+                Button(step == 2 ? "Create VM" : "Continue") {
+                    if step == 2 { create() } else { step += 1 }
+                }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(store.isBusy || (step == 0 ? (emulate ? store.pcStorage.setupMessage != nil : kind == nil) : !validConfiguration))
+            }
+        }
+        .padding(24)
+        .frame(width: 680, height: 590)
+        .background(LibraryBackdrop())
+    }
+
+    @ViewBuilder private var pcConfiguration: some View {
+        if step == 1 {
+            PCSettingsForm(pc: $pc, creating: true)
+                .onChange(of: pc.iso) { startPC = $0 != nil }
+            Toggle("Start installation after creation", isOn: $startPC).disabled(pc.iso == nil)
+        } else {
+            reviewRow("Name", pc.name)
+            reviewRow("Execution", "Emulated x86-64 · QEMU")
+            reviewRow("Guest", "\(pc.system.rawValue) · \(pc.firmware.rawValue)")
+            reviewRow("Installer", pc.iso ?? "Attach later")
+            reviewRow("Resources", "\(pc.cpu) CPUs · \(pc.memory) MB RAM · \(pc.diskGB) GB disk")
+            reviewRow("Network", pc.network ? "Shared (NAT)" : "Offline")
+            reviewRow("After creation", startPC ? "Boot from installer" : "Leave stopped")
+        }
+        if let validationMessage { Label(validationMessage, systemImage: "info.circle").foregroundStyle(.secondary) }
+    }
+
+    private var sourceChoices: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                sourceButton(.macOS, scene: .bridge)
+                sourceButton(.linux, scene: .desert)
+            }
+            HStack(spacing: 12) {
+                sourceButton(.localClone)
+                sourceButton(.image)
+            }
+            Label("Use Apple silicon for speed. Enable Intel apps in Configure for new installations.",
+                  systemImage: "cpu").font(.callout).foregroundStyle(.secondary)
+                .padding(.top, 4)
+        }
+    }
+
+    private func sourceButton(_ item: CreationKind, scene: GuestArtwork? = nil) -> some View {
+        let chosen = kind == item
+        return Button {
+            guard !chosen else { return }
+            includeShares = false
+            sharePath = ""
+            shareName = ""
+            allowHTTPRegistry = false
+            kind = item
+            source = item == .localClone ? store.machines.first(where: \.isTart)?.Name ?? "" : ""
+            cloneMode = .standalone
+            startAfterCreation = item == .linux && !installerISO.isEmpty
+        } label: {
+            VStack(spacing: 0) {
+                if let scene {
+                    GuestLandscape(artwork: scene).frame(height: 84).clipped()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label(item.rawValue, systemImage: item.icon).font(.headline)
+                        Spacer()
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(chosen ? LibraryTheme.berry : Color.secondary)
+                    }
+                    Text(item.description).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                }.padding(14)
+            }
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(chosen ? LibraryTheme.berry : .secondary.opacity(0.25), lineWidth: chosen ? 2 : 1))
+        }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private var configuration: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TextField("VM name", text: $name).textFieldStyle(.roundedBorder)
+            if kind == .macOS || kind == .linux {
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle("Enable Intel apps (x86-64)", isOn: $intel)
+                    Text(intel ? (kind == .linux ? "Share Rosetta and register it at each start using guest administrator access. Without a guest agent, finish setup in Overview." : "Check Rosetta at startup. If needed, use Overview to install it inside macOS and review Apple’s terms.") : "Run ARM64 apps with native virtualization.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())
+            }
+            switch kind {
+            case .macOS:
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("macOS restore image").fontWeight(.medium)
+                    HStack {
+                        TextField("latest or IPSW URL", text: $ipsw).textFieldStyle(.roundedBorder)
+                        Button("Choose IPSW…") { chooseFile(extension: "ipsw") { ipsw = $0 } }
+                    }
+                    Text("“latest” downloads the newest compatible macOS restore image.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                administratorAccount
+                Divider()
+            case .linux:
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("ARM Linux installer ISO").fontWeight(.medium)
+                    HStack {
+                        TextField("Choose an .iso file", text: $installerISO).textFieldStyle(.roundedBorder)
+                        Button("Choose ISO…") { chooseFile(extension: "iso") { installerISO = $0; startAfterCreation = true } }
+                    }
+                    Text("Choose ARM64 even for Intel app support. Eject the ISO after installation.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            case .localClone:
+                Picker("Source VM", selection: $source) {
+                    ForEach(store.machines.filter(\.isTart)) { vm in Text(vm.Name).tag(vm.Name) }
+                }
+                .onChange(of: source) { _ in
+                    includeShares = false
+                    if !store.supportsStacking(source) { cloneMode = .standalone }
+                }
+                cloneModePicker(selection: $cloneMode, supportsStacking: store.supportsStacking(source))
+                CloneSharing(source: source, includeShares: $includeShares)
+                Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
+            case .image:
+                TextField("OCI image, such as ghcr.io/org/image:tag", text: $source)
+                    .textFieldStyle(.roundedBorder)
+                cloneModePicker(selection: $cloneMode)
+                if !source.hasPrefix("localhost:5001/") {
+                    Toggle("Registry uses plain HTTP", isOn: $allowHTTPRegistry)
+                }
+                Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
+            case nil: EmptyView()
+            }
+            if kind == .linux || kind == .macOS {
+                HStack {
+                    Menu("Presets") {
+                        Button("Light · 2 CPU / 4 GB") { cpu = "2"; memory = "4096"; diskSize = "50" }
+                        Button("Developer · 4 CPU / 8 GB") { cpu = "4"; memory = "8192"; diskSize = "80" }
+                        Button("Build · 8 CPU / 16 GB") { cpu = "8"; memory = "16384"; diskSize = "120" }
+                    }.fixedSize()
+                    LabeledContent("CPUs") { TextField("4", text: $cpu).frame(width: 65).textFieldStyle(.roundedBorder) }
+                    LabeledContent("Memory (MB)") { TextField("4096", text: $memory).frame(width: 90).textFieldStyle(.roundedBorder) }
+                    LabeledContent("Disk (GB)") { TextField("50", text: $diskSize).frame(width: 70).textFieldStyle(.roundedBorder) }
+                }
+                Toggle("Use efficient ASIF disk", isOn: $asif)
+                    .disabled(ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26)
+                Divider()
+                Text("Optional shared folder").fontWeight(.medium)
+                HStack {
+                    TextField("Folder on this Mac", text: $sharePath).textFieldStyle(.roundedBorder)
+                    Button("Choose…") { chooseFolder() }
+                }
+                if !sharePath.isEmpty {
+                    HStack {
+                        TextField("Name in VM", text: $shareName).textFieldStyle(.roundedBorder)
+                        Toggle("Read only", isOn: $shareReadOnly)
+                    }
+                }
+            }
+            Toggle("Start after creation", isOn: provisionsAdmin ? .constant(true) : $startAfterCreation)
+                .disabled((kind == .linux && installerISO.isEmpty) || provisionsAdmin)
+            if provisionsAdmin {
+                Text("The VM starts right away so macOS can create the administrator account on first boot.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let message = validationMessage {
+                Label(message, systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var administratorAccount: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Divider()
+            Toggle("Create an administrator account", isOn: $createAdmin).fontWeight(.medium)
+                .disabled(!hostCanProvision)
+            if provisionsAdmin {
+                TextField("Full name", text: $adminFullName).textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("Username, such as admin", text: $adminUsername).textFieldStyle(.roundedBorder)
+                    SecureField("Password", text: $adminPassword).textFieldStyle(.roundedBorder)
+                }
+                HStack(spacing: 18) {
+                    Toggle("Log in automatically", isOn: $adminAutoLogin)
+                    Toggle("Enable Remote Login (SSH)", isOn: $adminRemoteLogin)
+                }
+                Text("macOS creates this account on first boot instead of showing Setup Assistant, and makes it an administrator. The login is saved in this Mac's Keychain, so you can copy the password later from Guest login. Needs a macOS 27 or newer restore image.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(hostCanProvision
+                     ? "You'll create the first account, which macOS makes an administrator, in Setup Assistant when the VM first starts."
+                     : "Creating the account here needs macOS 27 on this Mac. Create it in Setup Assistant when the VM first starts; macOS makes that first account an administrator.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var review: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            reviewRow("Name", name)
+            reviewRow("Source", kind?.rawValue ?? "")
+            if kind == .localClone || kind == .image {
+                reviewRow("Base", source)
+                reviewRow("Disk layout", cloneMode.rawValue)
+                if cloneMode == .stacked && selectedLocalSource != nil {
+                    Text("Kiln checks for a matching published base. If none exists, it publishes the stopped VM to the local registry before cloning. This may use substantial storage.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if let vm = selectedLocalSource { reviewRow("Source storage", "About \(vm.Size) GB") }
+                }
+            } else {
+                reviewRow("Execution", intel ? "ARM64 · Intel app setup requested" : "ARM64 · Native")
+                reviewRow("Installer", kind == .linux ? (installerISO.isEmpty ? "Attach later" : installerISO) : ipsw)
+                reviewRow("Resources", "\(cpu) CPUs · \(memory) MB RAM · \(diskSize) GB disk")
+                if !sharePath.isEmpty { reviewRow("Shared folder", sharePath) }
+                if kind == .macOS {
+                    reviewRow("Administrator", provisionsAdmin ? "\(adminUsername), saved in Keychain" : "Create in Setup Assistant")
+                }
+            }
+            reviewRow("After creation", provisionsAdmin ? "Start VM and create the administrator"
+                      : startAfterCreation ? "Start VM" : "Leave stopped")
+            if let free = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())[.systemFreeSize] as? NSNumber {
+                reviewRow("Mac storage free", VMStorageUsage.format(free.int64Value))
+            }
+        }
+    }
+
+    private func reviewRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
+            Text(value).textSelection(.enabled)
+        }.font(.subheadline)
+    }
+
+    private var validConfiguration: Bool { validationMessage == nil }
+
+    private var validationMessage: String? {
+        if emulate {
+            if startPC && pc.iso == nil { return "Choose an installer or leave the PC stopped." }
+            return pc.problem ?? store.nameProblem(pc.name) ?? store.pcStorage.setupMessage
+        }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanName.isEmpty { return "Name your new VM to continue." }
+        if let problem = store.nameProblem(cleanName) { return problem }
+        if kind == .localClone || kind == .image {
+            if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return kind == .localClone ? "Choose a source VM." : "Enter an OCI image reference."
+            }
+            if source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") { return "Choose a valid source." }
+            if kind == .localClone && selectedLocalSource == nil { return "Choose an available VM." }
+            if kind == .localClone && selectedLocalSource?.Running == true {
+                return "Stop the source VM before making a clone."
+            }
+            return nil
+        }
+        guard let size = Int(diskSize), size > 0, let cores = Int(cpu), cores > 0,
+              let ram = Int(memory), ram > 0 else { return "Enter positive CPU, memory, and disk sizes." }
+        if kind == .macOS && ipsw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Choose a macOS restore image or enter latest."
+        }
+        if provisionsAdmin, let problem = adminAccount.problem { return problem }
+        if kind == .linux, !installerISO.isEmpty {
+            let file = URL(fileURLWithPath: installerISO)
+            if ["amd64", "x86_64", "x86-64"].contains(where: file.lastPathComponent.lowercased().contains) {
+                return "This looks like an Intel installer. Choose Emulate or use an ARM64 ISO."
+            }
+            if file.pathExtension.lowercased() != "iso" || !FileManager.default.isReadableFile(atPath: installerISO) {
+                return "Choose a readable ARM64 installer ISO."
+            }
+        }
+        if kind == .linux && startAfterCreation && installerISO.isEmpty { return "Choose an ARM Linux installer ISO." }
+        if !sharePath.isEmpty { return LibraryDrop.shareValidation(name: shareName, path: sharePath, existing: []) }
+        return nil
+    }
+
+    private func chooseFile(extension fileExtension: String, set: (String) -> Void) {
+        let panel = NSOpenPanel()
+        if let type = UTType(filenameExtension: fileExtension) { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        set(url.path)
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        sharePath = url.path
+        if shareName.isEmpty { shareName = url.lastPathComponent }
+    }
+
+    private func create() {
+        if emulate {
+            pc.name = pc.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+                do { try await store.createPC(pc, start: startPC); dismiss() }
+                catch { failure = error.localizedDescription }
+            }
+            return
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .localClone || kind == .image {
+            store.clone(source: source, as: trimmedName, mode: cloneMode,
+                        allowHTTP: kind == .image && (source.hasPrefix("localhost:5001/") || allowHTTPRegistry),
+                        includeShares: kind == .localClone && includeShares) { success in
+                if success { finish(name: trimmedName) }
+            }
+            return
+        }
+        var args = ["create", trimmedName, "--disk-size", diskSize]
+        if asif { args += ["--disk-format", "asif"] }
+        if kind == .linux { args.append("--linux") }
+        else { args += ["--from-ipsw", ipsw] }
+        store.run(args) { success in
+            guard success else { return }
+            self.store.run(["set", trimmedName, "--cpu", cpu, "--memory", memory]) { configured in
+                if configured { finish(name: trimmedName) }
+            }
+        }
+    }
+
+    private func finish(name: String) {
+        var settings = store.preferences.machines[name] ?? VMPreferences()
+        if kind == .macOS || kind == .linux {
+            settings.setIntelApps(intel, linux: kind == .linux)
+            if kind == .linux && !installerISO.isEmpty {
+                var options = settings.runOptions ?? VMRunOptions()
+                options.disks.append(VMDiskAttachment(path: installerISO, isInstaller: true))
+                settings.runOptions = options
+            }
+        }
+        if (kind == .macOS || kind == .linux) && !sharePath.isEmpty {
+            settings.shares.append(SharedDirectory(name: shareName, path: sharePath, readOnly: shareReadOnly))
+        }
+        store.preferences.machines[name] = settings
+        store.revealName = name
+        guard store.savePreferences() else { dismiss(); return }
+        if provisionsAdmin {
+            // Save first: an account whose password nobody kept can't be administered later.
+            do { try store.saveGuestLogin(adminAccount.credentials, forName: name) }
+            catch {
+                store.errorMessage = "\(name) was created but not started, because its login couldn't be saved in Keychain (\(error.localizedDescription)). Use More → First boot provisioning to create the administrator."
+                dismiss()
+                return
+            }
+            store.startNamedVM(name, provisioning: adminAccount)
+            adminPassword = ""
+        } else if startAfterCreation {
+            if let vm = store.machines.first(where: { $0.isTart && $0.Name == name }) { store.start(vm) }
+            else { store.startNamedVM(name) }
+        }
+        dismiss()
+    }
+}
+
+struct CloneVMSheet: View {
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    let sourceIsLocal: Bool
+    @State private var source: String
+    @State private var name: String
+    @State private var mode: CloneDiskMode
+    @State private var allowHTTPRegistry = false
+    @State private var includeShares = false
+
+    init(sourceVM: VM, preferStacked: Bool = false) {
+        sourceIsLocal = sourceVM.isTart
+        _source = State(initialValue: sourceVM.Name)
+        let baseName = sourceVM.isTart ? sourceVM.Name : String(sourceVM.Name.split(separator: "/").last?.split(separator: ":").first ?? "new-vm")
+        _name = State(initialValue: "\(baseName)-clone")
+        _mode = State(initialValue: (preferStacked || !sourceVM.isTart) && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone)
+        _allowHTTPRegistry = State(initialValue: sourceVM.Name.hasPrefix("localhost:5001/"))
+    }
+
+    init(image: LibraryImage) {
+        sourceIsLocal = false
+        _source = State(initialValue: image.pinnedReference ?? image.preferredReference)
+        _name = State(initialValue: "\(image.name)-clone")
+        _mode = State(initialValue: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone)
+        _allowHTTPRegistry = State(initialValue: image.host == RegistryImage.host)
+    }
+
+    @FocusState private var editingName: Bool
+
+    private var problem: String? {
+        if let nameProblem = store.nameProblem(name) { return nameProblem }
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.hasPrefix("-") { return "Enter a valid source." }
+        if sourceIsLocal {
+            guard let base = store.machines.first(where: { $0.isTart && $0.Name == source }) else {
+                return "The source VM is no longer available."
+            }
+            if base.Running { return "Stop the source VM before cloning." }
+            if mode == .stacked && !store.supportsStacking(source) { return "Choose a standalone copy for this VM." }
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                if sourceIsLocal {
+                    MachineArtwork(name: source)
+                        .frame(width: 88, height: 54).clipShape(RoundedRectangle(cornerRadius: 11))
+                } else {
+                    Image(systemName: "shippingbox.fill").font(.largeTitle).foregroundStyle(LibraryTheme.berry)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Clone VM").font(.system(size: 21, weight: .bold, design: .rounded))
+                    if sourceIsLocal {
+                        Text("From \(source)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            if !sourceIsLocal {
+                LabeledContent("Source image") {
+                    TextField("Registry image", text: $source).textFieldStyle(.roundedBorder)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("New VM name").font(.subheadline.weight(.medium))
+                TextField("Name", text: $name).textFieldStyle(.roundedBorder).controlSize(.large).focused($editingName)
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(LibraryTheme.berry).font(.callout)
+                }
+            }
+            cloneModePicker(selection: $mode, supportsStacking: !sourceIsLocal || store.supportsStacking(source))
+            if sourceIsLocal { CloneSharing(source: source, includeShares: $includeShares) }
+            if !sourceIsLocal {
+                Toggle("Use plain HTTP registry", isOn: $allowHTTPRegistry)
+                    .help("For an HTTP registry such as localhost:5001. Passes --insecure to Tart.")
+            }
+            if mode == .stacked && sourceIsLocal {
+                let sourceVM = store.machines.first { $0.isTart && $0.Name == source }
+                let saved = store.preferences.machines[source]
+                Text(saved?.publishedImageDigest == nil
+                     ? "Kiln will check existing published images. If none matches, it will publish this base to the local registry. Source storage: about \(sourceVM?.Size ?? 0) GB."
+                     : "Kiln will check and reuse this base image if unchanged, then create the clone. Source storage: about \(sourceVM?.Size ?? 0) GB.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Local image: \(saved?.publishedImageReference ?? LocalStackedClonePlan(sourceName: source).imageReference)")
+                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                if let free = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())[.systemFreeSize] as? NSNumber {
+                    Text("Mac storage free: \(VMStorageUsage.format(free.int64Value))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            HStack {
+                if store.isBusy { ProgressView().controlSize(.small) }
+                if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create clone") {
+                    store.clone(source: source, as: name, mode: mode, allowHTTP: allowHTTPRegistry, includeShares: includeShares) { success in
+                        if success { dismiss() }
+                    }
+                }
+                .buttonStyle(LibraryPrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(store.isBusy || problem != nil)
+            }
+        }
+        .onAppear {
+            name = VMIdentity.availableCloneName(name, machines: store.machines)
+            editingName = true
+        }
+        .padding(24)
+        .frame(width: 590).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct PublishImageSheet: View {
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    let vm: VM
+    let onPublished: (String) -> Void
+    @State private var repositoryAndTag: String
+
+    init(vm: VM, onPublished: @escaping (String) -> Void) {
+        self.vm = vm
+        self.onPublished = onPublished
+        _repositoryAndTag = State(initialValue: "\(vm.Name):base")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            HStack {
+                Text("Publish VM image").font(.title2.weight(.semibold))
+                Spacer()
+                Button("Cancel") { dismiss() }
+            }
+            Text("Publish \(vm.Name) to an OCI registry so it can be used as a stacked clone base.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            HStack {
+                Text("localhost:5001/")
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                TextField("repository:tag", text: $repositoryAndTag)
+                    .textFieldStyle(.roundedBorder)
+            }
+            Text("The local registry stores images in ~/TartRegistry/data and is reachable only on this Mac at localhost:5001.")
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            HStack {
+                if store.isBusy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Publish image") {
+                    let target = "localhost:5001/" + repositoryAndTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    store.publish(vm, as: target, allowHTTP: true) { success in
+                        if success {
+                            onPublished(target)
+                            dismiss()
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isBusy || repositoryAndTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 560, height: 280)
+    }
+}
+
+private struct CloneSharing: View {
+    @EnvironmentObject var store: LibraryStore
+    let source: String
+    @Binding var includeShares: Bool
+
+    var body: some View {
+        if let shares = store.preferences.machines[source]?.shares, !shares.isEmpty {
+            Toggle(isOn: $includeShares) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Copy shared folders and their permissions")
+                    Text(shares.map { "\($0.name) (\($0.readOnly ? "read only" : "read/write"))" }.joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+        }
+    }
+}
+
+private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking: Bool = true) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+        Text("Disk layout").font(.subheadline.weight(.medium))
+        HStack(spacing: 10) {
+            ForEach(CloneDiskMode.allCases) { mode in
+                Button {
+                    selection.wrappedValue = mode
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Image(systemName: selection.wrappedValue == mode ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(Color.accentColor)
+                            Text(mode == .standalone ? "Standalone copy" : "Stacked clone").fontWeight(.semibold)
+                        }
+                        Text(mode == .standalone
+                             ? "Own disk file; APFS may share initial blocks."
+                             : "Immutable OCI base with a private overlay.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(11)
+                    .background(selection.wrappedValue == mode ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .disabled(mode == .stacked && (!supportsStacking || ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27))
+            }
+        }
+    }
+}
+
+struct AdvancedSheet: View {
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var command = ""
+    @State private var host = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var insecureRegistry = false
+    @State private var skipValidation = false
+    @State private var showLogin = false
+
+    private let examples = [
+        "list --format json", "get <vm> --format json", "ip <vm>",
+        "exec <vm> uname -a", "pull <image>", "push <vm> <remote-image>",
+        "prune --entries caches", "run --disk /path/to/linux.iso <vm>",
+        "--help"
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Tart commands").font(.title2.weight(.semibold))
+                    Text("Run any installed Tart subcommand with its native options. Arguments are passed directly to Tart.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Done") { dismiss() }
+            }
+            HStack {
+                Text("tart").font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                TextField("command and arguments", text: $command)
+                    .font(.system(.body, design: .monospaced))
+                    .onSubmit(execute)
+                Button("Run", action: execute)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            HStack {
+                Button("Registry login…") { showLogin = true }
+                Text("Passwords go to Tart through standard input and are saved by Tart in Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Examples").font(.headline)
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(examples, id: \.self) { example in
+                        Button(example) { command = example }
+                            .font(.system(.caption, design: .monospaced))
+                    }
+                }
+            }
+            Divider()
+            HStack {
+                Text("Activity").font(.headline)
+                Spacer()
+                if store.isBusy { ProgressView().controlSize(.small) }
+            }
+            if store.activity.isEmpty {
+                Text("Commands and their output will appear here.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(store.activity) { entry in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Image(systemName: entry.status == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                        .foregroundStyle(entry.status == 0 ? .green : .red)
+                                    Text("tart " + entry.arguments.joined(separator: " "))
+                                        .font(.system(.subheadline, design: .monospaced))
+                                        .textSelection(.enabled)
+                                    Spacer()
+                                    Text(entry.date, style: .time).font(.caption).foregroundStyle(.secondary)
+                                }
+                                if !entry.output.isEmpty {
+                                    Text(entry.output)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(10)
+                                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 780, height: 600)
+        .sheet(isPresented: $showLogin) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Registry login").font(.title2.weight(.semibold))
+                TextField("Registry host", text: $host)
+                TextField("Username", text: $username)
+                SecureField("Password or token", text: $password)
+                Toggle("Allow insecure HTTP", isOn: $insecureRegistry)
+                Toggle("Skip credential validation", isOn: $skipValidation)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showLogin = false }
+                    Button("Login") {
+                        store.login(host: host, username: username, password: password, insecure: insecureRegistry, skipValidation: skipValidation)
+                        password = ""
+                        showLogin = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(host.isEmpty || username.isEmpty || password.isEmpty)
+                }
+            }
+            .padding(24)
+            .frame(width: 390)
+        }
+    }
+
+    private func execute() {
+        do {
+            let args = try ArgumentTokenizer.parse(command)
+            if args.contains("<vm>") || args.contains("<image>") || args.contains("<remote-image>") || args.contains("<name>") {
+                store.errorMessage = "Replace the example placeholders with real values."
+                return
+            }
+            store.run(args)
+        } catch {
+            store.errorMessage = error.localizedDescription
+        }
+    }
+}

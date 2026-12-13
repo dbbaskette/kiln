@@ -127,6 +127,35 @@ def relative(path):
     return path
 
 
+def secret_bindings(step):
+    """A plan may request names only. The native helper checks the local grant at launch."""
+    requested = step.get("secrets", {})
+    check(isinstance(requested, dict) and len(requested) <= 16, "Use up to 16 secret references.")
+    if not requested:
+        return []
+    check(step.get("platform") != "macos", "Secret delivery requires a Linux container.")
+    result = []
+    reserved = set(CACHE) | {"CI", "CI_SOURCE", "CI_RESULTS", "MAVEN_ARGS", "MAVEN_OPTS", "CARGO_HOME",
+                             "PGPASSWORD", "PGUSER", "PGDATABASE", "PGHOST", "PGPORT", "REDIS_PASSWORD"}
+    for key, item in requested.items():
+        check(isinstance(key, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", key), "Invalid secret key.")
+        # Short references support applications that expect the original variable.
+        if isinstance(item, str):
+            item = dict(ref=item, delivery="env")
+        keys(item, "ref delivery")
+        ref = item.get("ref")
+        delivery = item.get("delivery", "file")
+        check(isinstance(ref, str) and len(ref) <= 128 and
+              all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", segment) for segment in ref.split("/")),
+              "Use a Keychain reference such as shared/npm.")
+        check(delivery in ("env", "file"), "Choose file or env delivery.")
+        names = {key, key+"_FILE"} if delivery == "file" else {key}
+        check(not names.intersection(reserved), "Reserved or conflicting secret destination.")
+        reserved.update(names)
+        result.append(dict(key=key, reference=ref, file=delivery=="file"))
+    return result
+
+
 def validate(config):
     keys(config, "project base steps services artifacts cache timeout security")
     check(config.get("security", "off") in ("off", "report", "block", "block-new"), "Security must be off, report, block or block-new.")
@@ -153,7 +182,8 @@ def validate(config):
         check(isinstance(env, dict) and all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k)
               and isinstance(v, str) for k, v in env.items()), "Use string environment values.")
     for step in steps:
-        keys(step, "name run guest image platform when memory cpus services")
+        keys(step, "name run guest image platform when memory cpus services secrets")
+        secret_bindings(step)
         string(step.get("name"))
         check(step.get("when", "quick") in SLOTS, "Choose quick, full or release.")
         check(type(step.get("services", True)) is bool, "Use true or false for services.")
@@ -546,6 +576,17 @@ class Pipeline:
             if data:
                 self.log(data.decode(errors="replace"))
 
+    def bind_secrets(self, spec, step):
+        bindings = secret_bindings(step)
+        if not bindings:
+            return
+        check(not step.get("scan"), "Scanners cannot receive Keychain secrets.")
+        mode = self.record["mode"]
+        purpose = ("environment" if mode == "environment" else
+                   "agent" if mode == "workspace" or self.record.get("agentReview") else "ci")
+        spec.update(secretBindings=bindings,
+                    secretContext=dict(run=self.dir.name, project=self.record["project"], purpose=purpose))
+
     def launch(self, spec):
         uid = spec["id"]
         self.record["owned"].append(uid)
@@ -626,6 +667,13 @@ class Pipeline:
             values[prefix + "_PORT"] = str(relay.port)
             if name == "postgres":
                 values.update(PGHOST=relay.host, PGPORT=str(relay.port))
+        if hasattr(self, "fixtures"):
+            relay = Relay(peer, self.fixtures.server_address)
+            self.relays.append(relay)
+            values["STUDIO_MOCK_URL"] = f"http://{relay.host}:{relay.port}"
+            if self.lab["telemetry"]:
+                values["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = values["STUDIO_MOCK_URL"] + "/v1/traces"
+                values["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] = "http/json"
         temporary = self.bridge.with_suffix(".tmp")
         temporary.write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in values.items()))
         temporary.replace(self.bridge)
@@ -650,9 +698,10 @@ class Pipeline:
         link = env
         env = {}
         mounts = [mount(self.source, "/source"), mount(output, "/results", False)]
-        shared = (self.config.get("cache", True) and not step.get("scan")
+        protected = bool(step.get("secrets"))
+        shared = (not protected and self.config.get("cache", True) and not step.get("scan")
                   and package_library().shared_step(step) and not (self.source / ".mvn/maven.config").exists())
-        if self.config.get("cache", True) or step.get("scan"):
+        if (not protected and self.config.get("cache", True)) or step.get("scan"):
             key = cache_key(self.source, self.record["project"], step)
             directory = ROOT / "cache" / ("scanner" if step.get("scan") else self.record["project"]) / key
             if shared:
@@ -670,6 +719,7 @@ class Pipeline:
                       memory=step.get("memory", 1024), cpus=step.get("cpus", 2),
                       command=["/bin/sh", "-ec", script(self.config, step, exports=link)],
                       mounts=mounts, environment=[k+"="+v for k, v in env.items()])
+        self.bind_secrets(spec, step)
         if not step.get("scan"):
             if shared:
                 package_library().run_maven(self, spec, output, state, ROOT, Relay.bridge, mount)
@@ -816,6 +866,8 @@ class Pipeline:
             if __name__ == "__main__":
                 sys.modules["tart_ci"] = sys.modules[__name__]
             import studio
+            self.record["locks"] = {file:studio.digest(self.source/file) for file in LOCKS
+                                    if (self.source/file).is_file() and not (self.source/file).is_symlink()}
             studio.prepare_replay(self)
         self.save()
         self.log(f"Source {commit} • worktree {fingerprint[:12]}\n")
@@ -1009,7 +1061,53 @@ def recover(directory):
         return record
 
 
+def windowed_runs(limit, compact=False):
+    """Keep all live runs, a page of history and the latest result for each saved project."""
+    import heapq
+    ongoing, recent, latest = [], [], {}
+    projects = set() if compact else {p.stem for p in (ROOT / "projects").glob("*.json")}
+    count = 0
+    for run in history():
+        if compact:
+            run = {k:run[k] for k in ("id","project","name","mode","status","directory","started","finished") if k in run}
+            run["steps"] = []
+        if run["status"] in ("Queued","Running","Cleaning","Allocated"):
+            ongoing.append(run)
+            continue
+        count += 1
+        key = (run["started"], run["id"], count, run)
+        if len(recent) < limit:
+            heapq.heappush(recent, key)
+        elif key > recent[0]:
+            heapq.heapreplace(recent, key)
+        pid = run.get("project")
+        if compact:
+            continue
+        # Older failures needing cleanup and latest reports must remain actionable.
+        if run.get("cleaned") is False:
+            latest[("cleanup", run["id"])] = run
+        if pid in projects or pid == "0" * 32:
+            slots = ["latest"]
+            if run["mode"] in ("verify", "environment", "workspace"):
+                slots.append(run["mode"])
+            if any(s.get("findings") is not None for s in run.get("steps", [])):
+                slots.append("scan")
+            for slot in slots:
+                if (pid, slot) not in latest or latest[pid, slot]["started"] < run["started"]:
+                    latest[pid, slot] = run
+    selected = {item[3]["id"]: item[3] for item in recent}
+    selected.update((item["id"], item) for item in latest.values())
+    return sorted(ongoing + list(selected.values()), key=lambda r:-r["started"]), count > len(selected)
+
+
 def dispatch(command, value, mode):
+    if command == "hub":
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        if __name__ == "__main__":
+            sys.modules["tart_ci"] = sys.modules[__name__]
+        import hub
+        return hub.dispatch(value, json.loads(sys.stdin.buffer.read(1048577) or b"{}"))
     if command in ("workspace", "patch", "apply", "discard", "clients", "connect", "connection"):
         sys.dont_write_bytecode = True  # Keep the signed resource directory immutable.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1066,11 +1164,18 @@ def dispatch(command, value, mode):
                 return dict(log="Waiting for output…")
         raise Issue("Run no longer available.")
     if command == "status":
+        if value == "activity":
+            runs, more = windowed_runs(16, compact=True)
+            return dict(runs=runs, more=more)
         projects = [load(p) for p in (ROOT / "projects").glob("*.json")]
         for project in projects:
             project["text"] = json.dumps(project["config"], indent=2, ensure_ascii=False)
+        if value.isdigit():
+            runs, more = windowed_runs(max(1,int(value)))
+        else:
+            runs, more = sorted(history(), key=lambda r: r["started"], reverse=True), False
         return dict(projects=sorted(projects, key=lambda p: p["name"].lower()),
-                    runs=sorted(history(), key=lambda r: r["started"], reverse=True), agent=agent_status())
+                    runs=runs, more=more, agent=agent_status())
     if command == "agent":
         check(value in ("status","start","stop","install"), "Choose status, install, start or stop.")
         return agent_control(value)
@@ -1174,7 +1279,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check studio security risk scan-cache packages clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

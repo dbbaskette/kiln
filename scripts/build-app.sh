@@ -4,17 +4,17 @@ set -euo pipefail
 project_dir="${0:A:h:h}"
 cd "$project_dir"
 
-export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/tart-studio-module-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/kiln-module-cache"
 export CLANG_MODULE_CACHE_PATH="$SWIFTPM_MODULECACHE_OVERRIDE"
 swift build --disable-sandbox --scratch-path .build -c release
 swift build --package-path ContainerEngine --disable-sandbox -c release --only-use-versions-from-resolved-file
 engine_bin="$(swift build --package-path ContainerEngine -c release --show-bin-path)"
 bin_dir="$(swift build --disable-sandbox --scratch-path .build -c release --show-bin-path)"
 
-app_dir="$project_dir/dist/Tart Studio.app"
+app_dir="$project_dir/dist/Kiln.app"
 mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
-cp "$bin_dir/TartStudio" "$app_dir/Contents/MacOS/TartStudio"
+cp "$bin_dir/Kiln" "$app_dir/Contents/MacOS/Kiln"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
 bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
 cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
@@ -22,42 +22,41 @@ codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlem
 codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
-cp CI/tart_ci.py CI/packages.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
-cp skills/tart-scan/SKILL.md "$ci_dir/scan.md"
-cp skills/tart-studio/SKILL.md "$ci_dir/"
+cp CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/tart_ci.py CI/packages.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
+cp skills/kiln-scan/SKILL.md "$ci_dir/scan.md"
+cp skills/kiln/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
 cp -R CI/Runner/profiles "$ci_dir/Runner/"
-cp Resources/TartMascot.png "$app_dir/Contents/Resources/TartMascot.png"
 # Icon Composer provides layered appearances plus an .icns fallback for older macOS.
 icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
 trap 'rm -rf "$icon_build_dir"' EXIT
 xcrun actool --compile "$icon_build_dir" --platform macosx \
-  --minimum-deployment-target 13.0 --app-icon TartIcon \
-  --output-partial-info-plist "$icon_build_dir/icon-info.plist" Resources/TartIcon.icon
-cp "$icon_build_dir/Assets.car" "$icon_build_dir/TartIcon.icns" "$app_dir/Contents/Resources/"
+  --minimum-deployment-target 13.0 --app-icon KilnIcon \
+  --output-partial-info-plist "$icon_build_dir/icon-info.plist" Resources/KilnIcon.icon
+cp "$icon_build_dir/Assets.car" "$icon_build_dir/KilnIcon.icns" "$app_dir/Contents/Resources/"
 rm -f "$app_dir/Contents/Resources/AppIcon.icns"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleExecutable</key><string>TartStudio</string>
+  <key>CFBundleExecutable</key><string>Kiln</string>
   <key>CFBundleIdentifier</key><string>dev.local.tartlibrary</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleDisplayName</key><string>Tart Studio</string>
-  <key>CFBundleName</key><string>Tart Studio</string>
-  <key>CFBundleIconFile</key><string>TartIcon</string>
-  <key>CFBundleIconName</key><string>TartIcon</string>
+  <key>CFBundleDisplayName</key><string>Kiln</string>
+  <key>CFBundleName</key><string>Kiln</string>
+  <key>CFBundleIconFile</key><string>KilnIcon</string>
+  <key>CFBundleIconName</key><string>KilnIcon</string>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>dev.local.tartlibrary.navigation</string>
-    <key>CFBundleURLSchemes</key><array><string>tart-studio</string></array>
+    <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4.0</string>
-  <key>CFBundleVersion</key><string>24</string>
+  <key>CFBundleShortVersionString</key><string>1.6.0</string>
+  <key>CFBundleVersion</key><string>27</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocalNetworkUsageDescription</key><string>Tart Studio connects to its local OCI registry for VM images.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to its local OCI registry for VM images.</string>
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsLocalNetworking</key><true/>
   </dict>

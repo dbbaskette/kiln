@@ -1,32 +1,59 @@
 <h1 align="center">
-  <img src="docs/images/tart-studio.svg" alt="Tart Studio 1.4 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
+  <img src="docs/images/kiln.svg" alt="Kiln 1.6 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
 </h1>
 
 <p align="center">
-  <strong>Give your agent a clean Mac. Get a second opinion before you merge.</strong><br>
-  Start in Claude Code or Codex. Test on macOS or Linux. Use Isolated mode to review a patch before it touches your checkout.
+  <strong>Give your agent a clean workspace. Test on a fresh Mac. Review before you merge.</strong><br>
+  Start in Claude Code or Codex. Kiln runs your checks on macOS or Linux, gathers the results and cleans up the guests.
 </p>
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
-  <a href="#upgrading-from-tart-library">Upgrade</a> &nbsp; · &nbsp;
-  <a href="#studio-verify">Studio Verify</a> &nbsp; · &nbsp;
+  <a href="#upgrading-to-kiln">Upgrade</a> &nbsp; · &nbsp;
+  <a href="#developer-lab">Developer lab</a> &nbsp; · &nbsp;
+  <a href="#mcp-tools">MCP tools</a> &nbsp; · &nbsp;
+  <a href="#kiln-verify">Kiln Verify</a> &nbsp; · &nbsp;
   <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
   <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
+  <a href="#kiln-secrets">Secrets</a> &nbsp; · &nbsp;
   <a href="#package-library">Packages</a> &nbsp; · &nbsp;
   <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
   <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
   <a href="#reference">Reference</a>
 </p>
 
-**Tart Studio** brings agent workspaces, [Tart](https://tart.run/) virtual machines, Linux containers and local CI together in one native Mac app. Let an agent experiment on a disposable copy, or edit locally and run your saved checks in fresh guests. You can close Studio and follow the run from chat.
+**Kiln** brings agent workspaces, [Tart](https://tart.run/) virtual machines, Linux containers and local CI together in one native Mac app. Let an agent experiment on a disposable copy, or edit locally and run your saved checks in fresh guests. You can close Kiln and follow the run from chat.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
   <img src="docs/images/gallery-light.png" alt="The VM gallery groups a QA clone under its macOS base and shows two running desktops with Connect buttons" width="100%">
 </picture>
 
-## Studio Verify
+**Find the right tool in a keystroke.** Press **⌘K** and type a repository name, “scan”, “trace”, “bisect” or “RAM”. The seven areas on the left keep machines, projects, agents and diagnostics within reach. [See the navigation map →](docs/workspace.md#find-your-tools)
+
+## Developer lab
+
+**Can your app handle a slow payment API?** Open **Develop → Mock**. Give a route a two-second delay and a 503 response. Launch your app, watch the failed request in **Observe**, then switch the mock to success and retry.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lab-dark.png">
+  <img src="docs/images/lab.png" alt="Developer lab shows a sample environment, its guest memory, HTTP errors and request timeline" width="100%">
+</picture>
+
+**Gateway** gives each environment a local address. **Observe** links gateway calls, mock replies and instrumented spans by trace ID. From a failed pipeline, choose **Investigate failure** to compare revisions, replay the saved files or let **Detective** narrow a supported Linux regression to a candidate commit. [Try it with your own app →](docs/developer-lab.md)
+
+## MCP tools
+
+**Choose exactly which tools a workload can call.** Give a coding assistant the latest checks and failure evidence. Let a test container see mock routes. Set a default for an image digest or assign a profile to one Tart VM.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mcp-dark.png">
+  <img src="docs/images/mcp.png" alt="A sample MCP profile grants four tools to three recipients" width="100%">
+</picture>
+
+Start with five read-only Kiln tools in **Agents → MCP tools**. You can also connect trusted local stdio servers. External tools execute as your Mac user. Connected chats see every profile assigned to that client. Managed workers use the matching project profile. [Set up a guest and review permissions →](docs/developer-lab.md#give-a-workload-a-small-set-of-tools)
+
+## Kiln Verify
 
 **One assistant writes the change. A fresh session reviews it.** Run a full pipeline and a Trivy scan against the same working files. Open the report to see why the reviewer flagged a line, which checks ran, how long each took and what changed on screen.
 
@@ -37,11 +64,11 @@
 
 | Try it in chat | What happens |
 | --- | --- |
-| `$tart-review --reviewer same` | A fresh Codex session reviews your working diff using one subscription. |
-| `/tart-verify --reviewer codex` | Start in Claude Code, run the checks and ask Codex for the review. |
-| `$tart-verify --no-agent` | Run CI and Trivy without launching a reviewer. |
+| `$kiln-review --reviewer same` | A fresh Codex session reviews your working diff using one subscription. |
+| `/kiln-verify --reviewer codex` | Start in Claude Code, run the checks and ask Codex for the review. |
+| `$kiln-verify --no-agent` | Run CI and Trivy without launching a reviewer. |
 
-Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) once. In **Local CI → Studio Verify → Settings**, choose a reviewer, review depth and focus areas. Start manually or opt into review after a managed task or before a merge through Studio skills. [Configure visual checks, benchmarks and proposed fixes →](docs/studio-verify.md)
+Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) once. In **Quality → Kiln Verify → Settings**, choose a reviewer, review depth and focus areas. Start manually or opt into review after a managed task or before a merge through Kiln skills. [Configure visual checks, benchmarks and proposed fixes →](docs/studio-verify.md)
 
 ## Your project dashboard
 
@@ -52,8 +79,8 @@ Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) onc
 
 - **Try a risky upgrade.** Save a checkpoint, test npm or Maven upgrades in a guest, then inspect the resulting lockfile or POM in Artifacts.
 - **Reproduce yesterday’s failure.** Launch the saved source and pipeline in new guests even after your checkout moves on.
-- **Preview a full stack.** Give Studio an app command and a port. Add PostgreSQL and Redis, seed the database, browse the app locally and let the stack shut down when idle.
-- **Keep an eye on your Mac.** Set a memory budget, get completion alerts and jump to the latest runs from the menu bar. Press **⌘ K** to switch tools.
+- **Preview a full stack.** Give Kiln an app command and a port. Add PostgreSQL and Redis, seed the database, browse the app locally and let the stack shut down when idle.
+- **Keep an eye on your Mac.** Open **Manage → Resources** to see the app’s own footprint, check guest reservations and set a memory budget. Turn on completion alerts and jump to recent runs from the menu bar.
 
 [Build your first environment and explore the project tools →](docs/studio-verify.md#development-environments)
 
@@ -64,24 +91,24 @@ Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) onc
 **Claude Code**
 
 ```text
-/tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
+/kiln-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 ```
 
 **Codex**
 
 ```text
-$tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
+$kiln-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 ```
 
 **No project setup in the UI.** Your first workspace shortcut saves the checks on this Mac when the task starts. Previewing a plan alone saves nothing.
 
-**Look for a run ID.** A workspace shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Studio’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
+**Look for a run ID.** A workspace shortcut asks your assistant to preview the saved checks and start a separate worker through Kiln’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
 
 | Mode | Claude Code | Codex | What changes on your Mac |
 | --- | --- | --- | --- |
-| 🌗 **Hybrid** · default | `/tart-hybrid` | `$tart-hybrid` | The worker edits your checkout through scoped file tools. Full CI then tests a snapshot. Edits remain if checks fail. |
-| 🧊 **Isolated** | `/tart-isolated` | `$tart-isolated` | The worker edits a guest copy. Ask it to run tests explicitly. Review the patch before applying it. |
-| 💻 **Local** | `/tart-local` | `$tart-local` | The worker uses its normal CLI tools in your checkout. You choose when to run checks. |
+| 🌗 **Hybrid** · default | `/kiln-hybrid` | `$kiln-hybrid` | The worker edits your checkout through scoped file tools. Full CI then tests a snapshot. Edits remain if checks fail. |
+| 🧊 **Isolated** | `/kiln-isolated` | `$kiln-isolated` | The worker edits a guest copy. Ask it to run tests explicitly. Review the patch before applying it. |
+| 💻 **Local** | `/kiln-local` | `$kiln-local` | The worker uses its normal CLI tools in your checkout. You choose when to run checks. |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-workspaces-dark.png">
@@ -90,25 +117,25 @@ $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 
 ### Check dependencies and scan from chat
 
-- **Update public npm packages.** Try `$tart-hybrid Check both examples for npm updates, update the compatible dependencies and verify the lockfiles.` The worker can query npm and run a clean install in disposable Node 22 guests. Each checkout keeps its pinned versions.
-- **Scan without an extra AI worker.** Use `$tart-scan` in Codex or `/tart-scan` in Claude Code. Trivy checks your working files for high and critical dependency vulnerabilities, misconfigurations and secrets. You get a count by severity and a local report, even in projects without a test plan.
+- **Update public npm packages.** Try `$kiln-hybrid Check both examples for npm updates, update the compatible dependencies and verify the lockfiles.` The worker can query npm and run a clean install in disposable Node 22 guests. Each checkout keeps its pinned versions.
+- **Scan without an extra AI worker.** Use `$kiln-scan` in Codex or `/kiln-scan` in Claude Code. Trivy checks your working files for high and critical dependency vulnerabilities, misconfigurations and secrets. You get a count by severity and a local report, even in projects without a test plan.
 
 ### Try a change without touching your checkout
 
 Say you want to upgrade a dependency, but you’re unsure what will break. Choose an environment in your saved pipeline that has Git and the tools your project needs. In a Node project that uses lodash and has a lockfile, try this in Claude Code.
 
 ```text
-/tart-isolated Upgrade lodash to the latest patch in its current minor version. Run npm ci and npm test. Return the patch and summarize any failures.
+/kiln-isolated Upgrade lodash to the latest patch in its current minor version. Run npm ci and npm test. Return the patch and summarize any failures.
 ```
 
-In Codex, start with `$tart-isolated`. The worker edits a disposable copy. Ask to see the diff in chat, then use **Review changes** in Studio to apply or discard it. Your checkout stays untouched until you choose **Apply changes**.
+In Codex, start with `$kiln-isolated`. The worker edits a disposable copy. Ask to see the diff in chat, then use **Review changes** in Kiln to apply or discard it. Your checkout stays untouched until you choose **Apply changes**.
 
-**Just need the tests?** Use `/tart-studio` or `$tart-studio` followed by “Run Quick Test on my working files and explain the first failure.” The general skill uses the existing chat without starting another coding agent.
+**Just need the tests?** Use `/kiln` or `$kiln` followed by “Run Quick Test on my working files and explain the first failure.” The general skill uses the existing chat without starting another coding agent.
 
 ### Connect once
 
-1. [Install Tart Studio](#get-started), then sign in to [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://developers.openai.com/codex/cli/) with `claude auth login` or `codex login`.
-2. In **Local CI → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
+1. [Install Kiln](#get-started), then sign in to [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://developers.openai.com/codex/cli/) with `claude auth login` or `codex login`.
+2. In **Agents → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
 3. Start a fresh chat in a trusted Git checkout with at least one commit. Your first task automatically adds the project to Local CI using its `.tart-ci.yml` or detected tests. Existing projects keep their saved settings. Include the details in your command because the worker receives the task text only.
 
 Ask your assistant to check or cancel a run by ID, even after reopening the chat in the same client and project. For an isolated change, open **Workspace activity → Review changes** to apply or discard the patch.
@@ -122,36 +149,37 @@ For the full app, use an **Apple silicon Mac with macOS 26+ and Xcode 26+**. Ski
 
 ```sh
 brew install openai/tools/tart
-git clone https://github.com/dbbaskette/tart-studio.git
-cd tart-studio
+git clone https://github.com/dbbaskette/kiln.git
+cd kiln
 ./scripts/build-app.sh
 open dist
 ```
 
-Drag **Tart Studio.app** into **Applications** and open it there. Connect your assistants after moving the app so their shortcuts point to the installed copy. The first build downloads Swift dependencies and [verifies the Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources).
+Drag **Kiln.app** into **Applications** and open it there. Connect your assistants after moving the app so their shortcuts point to the installed copy. The first build downloads Swift dependencies and [verifies the Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources).
 
 | Try this first | Where to go |
 | --- | --- |
-| 🖥️ Connect to an existing desktop | **Running → Connect**. Tart Studio finds VMs started outside the app. |
+| 🖥️ Connect to an existing desktop | **Running → Connect**. Kiln finds VMs started outside the app. |
 | 🌐 Preview a folder of HTML | **Containers → New… → Use preset → Web server**. [Mount the folder and open your site](#run-a-container). |
-| 🧪 Test uncommitted changes | **Local CI → Add Project**. Review the commands, save, then choose **Quick Test**. |
-| ✨ Ask for a fix in chat | **Local CI → Agent workspaces**. Connect your client once, then [try a command](#agent-workspaces). |
+| 🧪 Test uncommitted changes | **Projects → Add Project**. Review the commands, save, then choose **Quick Test**. |
+| ✨ Ask for a fix in chat | **Agents → Agent workspaces**. Connect your client once, then [try a command](#agent-workspaces). |
 
 The VM interface targets macOS 13+. Containers and the managed registry require macOS 26+. You can use the library and run local CI without a coding assistant or a GitHub runner.
 
-**Find your way around Studio 1.4.** Click the pastry to open the Studio Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
+**Find your way around Kiln 1.6.** Click the pastry to open the Kiln Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
 
 <p align="center">
-  <img src="docs/images/studio-guide.png" width="518" alt="The Studio Guide with the four destinations and their keyboard shortcuts">
+  <img src="docs/images/studio-guide.png" width="518" alt="The Kiln Guide with the seven destinations and their keyboard shortcuts">
 </p>
 
-## Upgrading from Tart Library
+## Upgrading to Kiln
 
-1. Let active runs finish, quit Tart Library and install **Tart Studio.app** in Applications. Open Studio and check your machines and run history. Both apps share their data, so keep only one open at a time.
-2. Press **⌃⌘4**. For each assistant you use, choose **Connect** to update the installed path. Start a fresh chat. The general skill is now `/tart-studio` in Claude Code and `$tart-studio` in Codex. The three task commands stay the same.
-3. Update scripts that call the app to use `/Applications/Tart Studio.app`. For a clone of this repository, run `git remote set-url origin https://github.com/dbbaskette/tart-studio.git`.
+1. Let active runs finish and quit Tart Studio or Tart Library. Move **Kiln.app** to Applications and open it. Only run one version at a time.
+2. In **Agent workspaces**, choose **Connect** for each assistant and open a fresh chat. Try `$kiln-hybrid` in Codex or `/kiln-hybrid` in Claude Code. Kiln keeps the `tart-workspaces` server name and skips customized legacy shortcuts.
+3. Update scripts to use `/Applications/Kiln.app`. Old `tart-studio://open/` links still work. Put new environment definitions in `.kiln.yml`. Kiln reads `.tart-studio.yml` when the new file is absent. CI pipelines still use `.tart-ci.yml`.
+4. For older clones, run `git remote set-url origin https://github.com/dbbaskette/kiln.git`.
 
-Studio keeps the original preferences, Keychain service, container disks and CI history in place. Leave the existing **Tart Library** support folder and registry images where they are. macOS may ask you to reapprove Accessibility for [guest sign-in](docs/connections-and-guest-login.md).
+Kiln keeps the original preferences, Keychain service, container disks and CI history in place. Leave the existing **Tart Library** support folder and registry images where they are. macOS may ask you to reapprove Accessibility for [guest sign-in](docs/connections-and-guest-login.md).
 
 ## Test before you push
 
@@ -186,7 +214,7 @@ steps:
 Quick Test runs the first step on ARM64. Full CI also builds on Linux AMD64 through Rosetta. To preview the saved plan and run a quick check from the project root, use the bundled CLI.
 
 ```sh
-ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
 "$ci" plan "$PWD" full
 "$ci" run "$PWD" quick
 "$ci" latest "$PWD"
@@ -198,11 +226,24 @@ ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 
 **When GitHub should start the job** · The optional [GitHub runner](docs/runner.md) handles approved Actions jobs on demand. It holds zero worker VMs while idle. A local run leaves GitHub’s required checks unchanged.
 
-[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/tart-studio/SKILL.md)
+[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/kiln/SKILL.md)
+
+## Kiln Secrets
+
+**One Keychain item can serve your dev container, a local build and a Hybrid check.** Give each workload access separately. Rotate the credential once and restart the workloads that use it. The reference in your project stays the same.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/secrets-dark.png">
+  <img src="docs/images/secrets.png" alt="Kiln Secrets showing a shared npm credential, its expiration and access for a container and a local pipeline" width="100%">
+</picture>
+
+Open **Manage → Kiln Secrets** to generate a password or import selected names from a `.env` file. In a Linux container or pipeline step, open **Secrets → Attach**. Choose a memory-backed file or an environment variable. Grant access only to trusted code. For unattended jobs, check Keychain access first.
+
+[Try a disposable password, migrate a project and set up agent permissions](docs/studio-secrets.md)
 
 ## Security
 
-Open **Local CI → Security** and pick a project or **Scan folder** for a Git checkout you haven’t registered. Select a scan to see what changed. Click **New**, **Existing**, **Resolved** or **Accepted** to narrow the list. To defer a finding, record a reason and an expiration date.
+Open **Quality → Security** and pick a project or **Scan folder** for a Git checkout you haven’t registered. Select a scan to see what changed. Click **New**, **Existing**, **Resolved** or **Accepted** to narrow the list. To defer a finding, record a reason and an expiration date.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/security-dark.png">
@@ -220,13 +261,13 @@ Open **Local CI → Security** and pick a project or **Scan folder** for a Git c
   <img src="docs/images/packages.png" alt="Package Library with a shared storage breakdown, npm and Maven version groups, and a filter for Trivy findings" width="100%">
 </picture>
 
-Open **Local CI → Package Library** to see public tarballs from Hybrid’s npm lockfile tool and Maven Central downloads from Studio’s Maven 3.9 pipelines. Search by name, version or advisory ID. Expand a package to copy a coordinate, or sort by size before clearing a cache under **Manage**. **Scan Cache** checks every indexed version in both shared stores for known high and critical vulnerabilities. **Findings** shows exact version matches from saved project and cache reports. An empty list says nothing about unscanned dependencies.
+Open **Manage → Package Library** to see public tarballs from Hybrid’s npm lockfile tool and Maven Central downloads from Kiln’s Maven 3.9 pipelines. Search by name, version or advisory ID. Expand a package to copy a coordinate, or sort by size before clearing a cache under **Manage**. **Scan Cache** checks every indexed version in both shared stores for known high and critical vulnerabilities. **Findings** shows exact version matches from saved project and cache reports. An empty list says nothing about unscanned dependencies.
 
-Downloads persist after Studio quits. The Maven mirror runs only during a build. [See which builds share downloads and how to opt out](docs/local-ci.md#package-library).
+Downloads persist after Kiln quits. The Maven mirror runs only during a build. [See which builds share downloads and how to opt out](docs/local-ci.md#package-library).
 
 ## Run a container
 
-Preview a site and watch requests arrive in the same window. Tart Studio bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple’s separate `container` CLI are optional.
+Preview a site and watch requests arrive in the same window. Kiln bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple’s separate `container` CLI are optional.
 
 1. Choose **Containers → New… → Use preset → Web server**.
 2. Drop in the folder containing `index.html`. Mount it read-only at `/usr/share/nginx/html` and keep the default port mapping.
@@ -278,7 +319,7 @@ Rosetta translates applications. [QEMU](https://www.qemu.org/) emulates the enti
   <img src="docs/images/artwork.png" width="44%" alt="Artwork picker with built-in landscapes and a custom image">
 </p>
 
-1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27+, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Tart Studio can publish the base and pin its digest.
+1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27+, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Kiln can publish the base and pin its digest.
 2. **Make it recognizable.** Pick a landscape or drop in your own artwork. The sidebar groups clones under their base. Confirm inferred relationships marked **Likely clone** in Overview.
 3. **Bring in your build.** Use **Send File** with the Tart Guest Agent, or add a folder under **Sharing** and start the VM. [Guest login, clipboard and connections](docs/connections-and-guest-login.md)
 4. **Clean up.** Shut down the test guest and delete its clone. Keep the images backing your remaining stacked clones.
@@ -305,9 +346,10 @@ Published VM bases appear in **VM Images**. Linux container images appear in **C
 | --- | --- |
 | ⌃ ⌘ 1 / 2 | Virtual machines / Containers |
 | ⌃ ⌘ 3 / 4 | Local CI / Agent workspaces |
-| ⌘ N | Add a project in Local CI, create a container in Containers, or create a VM elsewhere |
+| ⌃ ⌘ 5 / 6 / 7 | Develop / Quality / Manage |
+| ⌘ N | Create a VM in VMs, a container in Containers, or add a project in other areas |
 | ⇧ ⌘ I | Import a VM |
-| ⌘ K | Open the project command palette |
+| ⌘ K | Find a tool or project |
 | ⌘ F / ⌘ R | Search / refresh |
 | ⌘ 0 | Switch between the library and details |
 | ⌘ 1–7 | Jump to a Tart detail page |
@@ -327,6 +369,6 @@ The screenshots use sample data. Build the app first, then render them from a gr
 TART_GALLERY_RENDER="$TMPDIR/gallery.png" swift test --filter GalleryPreviewTests
 ```
 
-[Verification options](docs/workspace.md#verification) · [Artwork](Resources/ARTWORK.md) · [Design notes](docs/design/2026-10-07-library-redesign.md)
+[Workflow review and memory measurements](docs/ux-audit.md) · [Verification options](docs/workspace.md#verification) · [Artwork](Resources/ARTWORK.md) · [Design notes](docs/design/2026-10-07-library-redesign.md)
 
 </details>

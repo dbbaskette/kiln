@@ -1,8 +1,28 @@
-# Tart Studio user guide
+# Kiln user guide
 
-Click the pastry in the sidebar or choose **Studio → Studio Guide** to switch between tools. Use **⌃⌘1** for virtual machines, **⌃⌘2** for containers, **⌃⌘3** for all CI runs or **⌃⌘4** for agent workspaces.
+## Find your tools
 
-[Upgrading from Tart Library](../README.md#upgrading-from-tart-library) covers existing installations, skills and data locations.
+Press **⌘K** to find a repository or a tool. Try “Claude”, “RAM”, “Trivy”, “replay” or “ports”. Use the arrow keys and Return to open a result. **⌘F** filters the current view where supported. Click the Kiln logo to open the Kiln Guide.
+
+| Shortcut | Area | What lives here |
+| --- | --- | --- |
+| ⌃⌘1 | VMs | Local machines, clone families, favorites, VM images and registry |
+| ⌃⌘2 | Containers | Linux workloads, terminals, logs and images |
+| ⌃⌘3 | Projects | Local CI, repositories, dashboard, checkpoints, artifacts and GitHub runner |
+| ⌃⌘4 | Agents | Codex, Claude Code, workspace activity and [MCP tools](developer-lab.md#give-a-workload-a-small-set-of-tools) |
+| ⌃⌘5 | Develop | Environments, data services, [Observe, Detective, Mock and Gateway](developer-lab.md) |
+| ⌃⌘6 | Quality | Kiln Verify, Security, Performance and Dependencies |
+| ⌃⌘7 | Manage | Resources, Kiln Secrets and Package Library |
+
+Select a repository in **Projects** to see its runs and **Pipeline** settings. Project-aware tools carry the selection with you. Open **Local CI** for all runs. The initial page retains active jobs, the latest 100 completed runs, outstanding cleanup and recent project results. Choose **Load older runs** to include earlier history in searches.
+
+![Memory controls with sample values](images/resources-dark.png)
+
+In **Manage → Resources**, the Kiln app figure samples the main process’s physical memory footprint every five seconds while this panel is open. Helper processes, guests and other apps are separate. Reservations are estimated Linux workload budgets for active Kiln jobs. They exclude manual containers, VM desktops and runtime overhead. The limit previews settings until you save. The battery option halves the budget on battery power. For a live stack’s measured guest usage open **Develop → Observe**.
+
+The screenshots in this guide use demonstration data.
+
+[Upgrading to Kiln](../README.md#upgrading-to-kiln) covers existing installations, skills and data locations.
 
 Open [Local CI](local-ci.md) to test a Git checkout, inspect results or configure Trivy. Use [Agent workspaces](agent-workspaces.md) to connect Claude Code or Codex and start tasks from chat. The GitHub runner is optional.
 
@@ -29,7 +49,7 @@ PC data lives under `~/Library/Application Support/Tart Library/Emulated/<UUID>/
 
 ## Using the gallery
 
-Open **Local VMs** and choose **Gallery** or **List**. The library remembers your choice. Select a card or sidebar row for details. Press **⌘0** to switch views. **⌘F** searches names, descriptions, notes, guest operating systems and clone sources. Press Return to open a single match or Escape to clear the search. Stars stay in this Mac’s Tart Studio preferences. Favorites, Running and Clones filter the library. The running count and allocated resources cover all running local guests, even when a filter hides some of them. These are configured resources, not utilization readings.
+Open **Local VMs** and choose **Gallery** or **List**. The library remembers your choice. Select a card or sidebar row for details. Press **⌘0** to switch views. **⌘F** searches names, descriptions, notes, guest operating systems and clone sources. Press Return to open a single match or Escape to clear the search. Stars stay in this Mac’s Kiln preferences. Favorites, Running and Clones filter the library. The running count and allocated resources cover all running local guests, even when a filter hides some of them. These are configured resources, not utilization readings.
 
 Use **Start**, **Resume**, or **Connect** directly in either view. The square Stop button asks for confirmation. To avoid losing unsaved changes, shut down from inside the guest instead. The sidebar keeps clone families together. Inferred relationships remain labeled as likely until confirmed.
 
@@ -37,13 +57,13 @@ Use **Start**, **Resume**, or **Connect** directly in either view. The square St
 
 Click the picture in VM details or choose **Artwork…** from a VM’s ellipsis menu. Select one of 12 scenes, click **Choose Image…**, or drop one local image from Finder onto the preview. **Fill** crops the center and **Fit** keeps the whole image visible. Choose **Save** to apply the preview or **Cancel** to leave the current artwork unchanged.
 
-Tart Studio stores a resized PNG with a longest edge of up to 1,440 pixels in `~/Library/Application Support/Tart Library/Artwork/`. You can move the original. Switching to **Automatic** or another scene and saving removes an unused copy. The original file stays untouched. Artwork belongs to the local library and follows the VM when renamed in the app. Clones start with their own automatic artwork.
+Kiln stores a resized PNG with a longest edge of up to 1,440 pixels in `~/Library/Application Support/Tart Library/Artwork/`. You can move the original. Switching to **Automatic** or another scene and saving removes an unused copy. The original file stays untouched. Artwork belongs to the local library and follows the VM when renamed in the app. Clones start with their own automatic artwork.
 
 ## Creating a workspace
 
 In **New VM**, choose a macOS restore image, an ARM Linux installer, a local source or an OCI image. Light, Developer and Build presets set CPU, RAM and disk together for a fresh install. Review the three numbers before creation. A preset sets disk capacity as well as memory.
 
-The Clone sheet suggests the next available name. You can change it before creating the VM. Local clones retain the guest’s contents, including any signed-in sessions on its disk. They can reference the base’s saved login in the host Keychain. Tart Studio clears the display name, notes, favorite, additional disk attachments and forwarded host ports. Copy shared folders only when the new guest should have the same access, including write access. A standalone disk and an OCI-backed stacked disk have different dependencies. Editing the displayed parent leaves the backing image unchanged.
+The Clone sheet suggests the next available name. You can change it before creating the VM. Local clones retain the guest’s contents, including any signed-in sessions on its disk. They can reference the base’s saved login in the host Keychain. Kiln clears the display name, notes, favorite, additional disk attachments and forwarded host ports. Copy shared folders only when the new guest should have the same access, including write access. A standalone disk and an OCI-backed stacked disk have different dependencies. Editing the displayed parent leaves the backing image unchanged.
 
 ## Sending a file
 

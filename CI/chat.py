@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import subprocess as sp
@@ -18,6 +19,7 @@ import uuid
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tart_ci as ci  # noqa: E402
+import hub  # noqa: E402
 import workspace as work  # noqa: E402
 
 SCRIPT = Path(__file__).resolve()
@@ -97,7 +99,10 @@ def preview(project, options):
     ci.check("step" not in options or mode == "isolated", "Only Isolated accepts step.")
     steps = config["steps"]
     def environment(step):
-        return dict(name=step["name"], image=step.get("image"), platform=step.get("platform", "arm64"))
+        view = dict(name=step["name"], image=step.get("image"), platform=step.get("platform", "arm64"))
+        if step.get("secrets"):
+            view["secretKeys"] = sorted(step["secrets"])
+        return view
     result = dict(mode=mode, project=project["path"], environments=[environment(s) for s in steps],
                   timeout=config.get("timeout", 1800), checks=[])
     if mode == "hybrid":
@@ -147,7 +152,7 @@ def workspace_result(directory, project, client, wait=0):
     return result
 
 
-def run(project, options, directory, ready):
+def run(project, options, directory, ready, profile=None):
     """Establish ownership before acknowledging the detached worker to the chat."""
     with (directory / "lease").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -156,6 +161,7 @@ def run(project, options, directory, ready):
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, stop)
         job = work.Workspace(project, directory, options)
+        ci.check(job.profile == profile, "Profile changed. Preview again before starting.")
         job.record["origin"] = "chat"
         job.save()
         ready()
@@ -171,7 +177,7 @@ def worker(uid):
     def acknowledge():
         print("ready", flush=True)
         sys.stdout.close()
-    run(project, payload["options"], directory, acknowledge)
+    run(project, payload["options"], directory, acknowledge, payload.get("profile"))
 
 
 def launch(directory, payload):
@@ -197,6 +203,7 @@ class Chat:
         ci.check(client in work.CLIENTS, "Unknown client.")
         self.client = client
         self.plans = {}
+        self.routes = {}
 
     def call(self, name, args):
         ci.check(name in BY_NAME, "Unknown workspace tool.")
@@ -208,11 +215,14 @@ class Chat:
         if name == "workspace_plan":
             options = {k: args[k] for k in ("mode", "step", "check") if k in args}
             result = preview(project, options)
+            grant = hub.scope(["agent:"+self.client],project["id"])
+            if grant:
+                result["profile"] = dict(name=grant["name"],tools=grant["tools"])
             uid = uuid.uuid4().hex
             if len(self.plans) >= 64:
                 self.plans.pop(next(iter(self.plans)))
             new = project.get("registration") == "automatic"
-            self.plans[uid] = (project["id"], fingerprint(project), options, time.monotonic(), new)
+            self.plans[uid] = (project["id"], fingerprint(project), options, time.monotonic(), new, grant)
             result["registration"] = "on_start" if new else "saved"
             return dict(result, client=self.client, request_id=uid)
         uid = ci.identifier(args["request_id"] if name == "workspace_start" else args["run_id"])
@@ -228,6 +238,7 @@ class Chat:
                 plan = self.plans.get(uid)
                 ci.check(plan and plan[0] == project["id"] and plan[1] == fingerprint(project)
                          and time.monotonic() - plan[3] < 900, "Preview this project again before starting.")
+                ci.check(plan[5] == hub.scope(["agent:"+self.client],project["id"]), "Profile changed. Preview again.")
                 new = project.get("registration") == "automatic"
                 if new:
                     ci.check(plan[4], "Project was removed. Preview again before starting.")
@@ -237,7 +248,7 @@ class Chat:
                     register_new(project)
                 directory.mkdir(parents=True)
                 ci.write(directory / "request.json", dict(digest=digest))
-                launch(directory, dict(project=project["id"], fingerprint=plan[1],
+                launch(directory, dict(project=project["id"], fingerprint=plan[1], profile=plan[5],
                                        options=dict(plan[2], client=self.client, prompt=prompt)))
             return workspace_result(directory, project, self.client)
         result = workspace_result(directory, project, self.client, args.get("wait", 0))
@@ -259,9 +270,25 @@ class Chat:
                 result["serverInfo"]["name"] = "tart-workspaces"
             return result
         if method == "tools/list":
-            return {"tools": TOOLS}
+            tools = list(TOOLS)
+            self.routes.clear()
+            target="agent:"+self.client
+            catalog = hub.read()
+            for p in catalog["profiles"]:
+                if target not in p["targets"]:
+                    continue
+                grant = hub.scope([target], p["project"], catalog)
+                for t in hub.resolve(grant, catalog):
+                    label = re.sub("[^A-Za-z0-9_-]", "_", t["name"])[:31]
+                    key = "p_" + p["id"][:8] + "_" + label + "_" + hub.digest([p["id"], t["name"]])[:10]
+                    self.routes[key]=(grant,t["name"])
+                    tools.append(dict(t,name=key,description=p["name"]+" · "+t["name"]+" · "+t["description"]))
+            return {"tools":tools}
         ci.check(method == "tools/call", "Unsupported method.")
         try:
+            if params["name"] in self.routes:
+                grant,name=self.routes[params["name"]]
+                return hub.respond(grant,method,dict(params,name=name))
             result = self.call(params["name"], params.get("arguments", {}))
             return dict(content=[dict(type="text", text=json.dumps(result, ensure_ascii=False))])
         except Exception as exc:

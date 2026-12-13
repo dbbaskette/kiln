@@ -1,0 +1,48 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.20000,0.10500,0.36000,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Face-and-sprinkles.svg",
+          "name": "Face-and-sprinkles"
+        }
+      ],
+      "name": "Face-and-sprinkles"
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Frosting.svg",
+          "name": "Frosting"
+        }
+      ],
+      "name": "Frosting"
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Pastry.svg",
+          "name": "Pastry"
+        }
+      ],
+      "name": "Pastry"
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Kiln.svg",
+          "name": "Kiln"
+        }
+      ],
+      "name": "Kiln"
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

@@ -1,0 +1,281 @@
+import AppKit
+import SwiftUI
+
+struct CIProject: Decodable, Identifiable {
+    let id, name, path, text: String
+    var settings: [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+    }
+    var steps: [[String: Any]] { settings["steps"] as? [[String: Any]] ?? [] }
+    var scan: String { settings["security"] as? String ?? "off" }
+    func supports(_ mode: String) -> Bool {
+        if mode == "scan" { return true }
+        if mode == "full" { return !steps.isEmpty }
+        return steps.contains { ($0["when"] as? String ?? "quick") == mode }
+    }
+}
+
+struct CIStep: Decodable {
+    let name, platform, status: String
+    var started, finished: Double?
+    var cache, image, vm, base: String?
+    var findings, memory, exit: Int?
+    var changes: [String: Int]?
+    var blocked: Int?
+}
+
+struct CIRun: Decodable, Identifiable {
+    let id, project, name, mode, status, directory: String
+    let started: Double
+    var finished: Double?
+    var cleaned: Bool?
+    var commit, fingerprint, detail: String?
+    var execution, client, patch: String?
+    var path: String?
+    var packageCount, estimate: Int?
+    var verification: Verification?
+    var services: [String:String]?
+    var endpoint, route, application, verifyID, verifyStatus: String?
+    var replay: Bool?
+    var bisect, reproducing: String?
+    var diagnosable: Bool {
+        status == "Failed" && bisect == nil && reproducing == nil && ["quick","full","release"].contains(mode)
+    }
+    var steps: [CIStep]
+    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment"].contains(mode) }
+    var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
+    var title: String {
+        if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
+        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment"][mode] ?? mode
+    }
+    var duration: String {
+        guard let finished = finished ?? (active ? Date().timeIntervalSince1970 : nil) else { return "—" }
+        let t = max(0, Int(finished - started))
+        return t >= 60 ? "\(t / 60)m \(t % 60)s" : "\(t)s"
+    }
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || ([name, title, status, commit ?? "", detail ?? ""] + steps.flatMap { [$0.platform, $0.name] })
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+struct CIRunner: Decodable {
+    struct Repo: Decodable {
+        let name: String
+        let workflows, platforms: [String]
+    }
+    var installed = false, loaded = false, live = false
+    var active = 0, capacity = 1
+    var error = ""
+    var updated: Double?
+    var projects = [Repo]()
+    var status: String {
+        if !installed { return "Not installed" }
+        if !loaded { return "Off" }
+        if !live { return "No heartbeat" }
+        if !error.isEmpty { return "Needs attention" }
+        return active == 0 ? "Listening" : "\(active) active"
+    }
+}
+
+struct CISnapshot: Decodable {
+    var more: Bool?
+    var projects = [CIProject]()
+    var runs = [CIRun]()
+    var agent = CIRunner()
+}
+
+enum CITool {
+    static func invoke(_ args: [String], input: String? = nil) async throws -> Data {
+        try await Task.detached(priority: .utility) {
+            guard let script = Bundle.main.url(forResource: "tart_ci", withExtension: "py", subdirectory: "CI")
+            else { throw ContainerIssue("Build the application bundle to include Local CI.") }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.arguments = ["-I", script.path] + args
+            let pipe = Pipe(), stdin = Pipe()
+            process.standardInput = input == nil ? FileHandle.nullDevice as Any : stdin as Any
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            if let input {
+                try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+                try stdin.fileHandleForWriting.close()
+            }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            if process.terminationStatus != 0 {
+                if ["run", "workspace", "scan-cache", "verify", "merge-check"].contains(args.first ?? ""), (try? JSONDecoder().decode(CIRunResult.self, from: data)) != nil {
+                    return data
+                }
+                throw ContainerIssue(String(decoding: data.suffix(1200), as: UTF8.self))
+            }
+            return data
+        }.value
+    }
+    struct CIRunResult: Decodable { let status: String }
+    struct Output: Decodable { let log: String }
+}
+
+@MainActor
+final class CIDesk: ObservableObject {
+    @Published var snapshot = CISnapshot()
+    @Published var studioID: String?
+    @Published var reportID: String?
+    @Published var selection: String?
+    @Published var selectedRun: String?
+    @Published var log = ""
+    @Published var logID: String?
+    @Published var error: String?
+    @Published var editing: CIProject?
+    @Published var editingError: String?
+    @Published var saving = false
+    @Published var managing = false
+    @Published var labTab = "Observe"
+    @Published var labFailure = ""
+    var area: StudioArea { StudioTool.find(selection)?.area ?? .projects }
+    func investigate(_ run: CIRun) {
+        guard run.diagnosable else { return }
+        visit("Detective", project: run.project)
+        labFailure = run.id
+    }
+    @Published var filter = "All"
+    @Published var securityProject: String?
+    @Published var securityRun: String?
+    @Published var scanning = false
+    var previewSecurity: SecurityReport?
+    var preview = false
+    var previewPackages: PackageInventory?
+    private var refreshing = false
+    @Published var historyLimit = 100
+    @Published var unsaved: String?
+    func releaseHistory() {
+        guard !preview else { return }
+        log = ""
+        logID = nil
+        historyLimit = 100
+        snapshot.runs = []
+        lastSnapshot = nil
+    }
+    private var lastSnapshot: Int?
+    func refreshActivity() async {
+        guard !refreshing, !preview else {return}
+        refreshing = true
+        defer {refreshing = false}
+        struct Activity: Decodable {let runs:[CIRun]}
+        do {
+            let data = try await CITool.invoke(["status","activity"])
+            let digest = data.hashValue
+            guard digest != lastSnapshot else {return}
+            snapshot.runs = try JSONDecoder().decode(Activity.self,from:data).runs
+            lastSnapshot = digest
+        } catch { self.error = error.localizedDescription }
+    }
+    var project: CIProject? { snapshot.projects.first { $0.id == selection } }
+    var agentSelected: Bool { selection == "github" }
+
+    func runs(_ search: String = "") -> [CIRun] {
+        snapshot.runs.filter { run in
+            let scope = agentSelected ? run.mode == "GitHub" : selection == nil || run.project == selection
+            let state = filter == "All" || (filter == "Active" && run.active) ||
+                (filter == "Issues" && ["Failed", "Runner error", "Interrupted", "Cleanup failed"].contains(run.status))
+            return scope && state && run.matches(search)
+        }
+    }
+
+    func select(_ id: String?) {
+        if let id, snapshot.projects.contains(where: { $0.id == id }) { studioID = id }
+        if let item = StudioTool.find(id), item.subpage {
+            labTab = item.id
+            selection = "lab"
+        } else {
+            if id == "lab" { labTab = "Observe" }
+            selection = id == "runs" ? nil : id
+        }
+        labFailure = ""
+        if selection != nil, project == nil && !agentSelected {
+            log = ""
+            logID = nil
+        }
+        selectedRun = nil
+        filter = "All"
+    }
+
+    func refresh() async {
+        guard !refreshing, !preview else { return }
+        refreshing = true
+        defer { refreshing = false }
+        do {
+            let data = try await CITool.invoke(["status", String(historyLimit)])
+            guard !Task.isCancelled else { return }
+            let digest = data.hashValue
+            guard digest != lastSnapshot else { return }
+            snapshot = try JSONDecoder().decode(CISnapshot.self, from: data)
+            lastSnapshot = digest
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func loadLog(_ id: String, active: Bool) async {
+        guard !preview else { return }
+        logID = id
+        log = ""
+        repeat {
+            do {
+                let data = try await CITool.invoke(["inspect", id])
+                guard !Task.isCancelled, logID == id else { return }
+                log = try JSONDecoder().decode(CITool.Output.self, from: data).log
+            } catch {
+                if !Task.isCancelled && logID == id { log = error.localizedDescription }
+            }
+            if !active { break }
+            try? await Task.sleep(nanoseconds: 1_300_000_000)
+        } while !Task.isCancelled
+    }
+
+    func add() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a trusted Git repository"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Review checks"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                let data = try await CITool.invoke(["detect", url.path])
+                editingError = nil
+                editing = try JSONDecoder().decode(CIProject.self, from: data)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func save(_ path: String, text: String) {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                let data = try await CITool.invoke(["add", path, "stdin"], input: text)
+                let saved = try JSONDecoder().decode(CIProject.self, from: data)
+                editing = nil
+                await refresh()
+                select(saved.id)
+            } catch { editingError = error.localizedDescription }
+        }
+    }
+
+    func command(_ args: [String]) {
+        if args.first == "run" {
+            selectedRun = nil
+            filter = "All"
+        }
+        if args.first == "agent" { managing = true }
+        Task {
+            defer { if args.first == "agent" { managing = false } }
+            do {
+                _ = try await CITool.invoke(args)
+                if args.first == "forget" { select(nil) }
+                await refresh()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}

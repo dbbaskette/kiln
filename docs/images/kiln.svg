@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="244" viewBox="0 0 1200 244" role="img" aria-labelledby="title desc">
+  <title id="title">Kiln · Powered by Tart</title>
+  <desc id="desc">The smiling Tart mascot in a glowing kiln beside the Golden Gate Bridge at sunset.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#443178"/><stop offset=".42" stop-color="#e05c88"/><stop offset=".75" stop-color="#ffad76"/>
+    </linearGradient>
+    <linearGradient id="dusk">
+      <stop stop-color="#1a153e"/><stop offset=".38" stop-color="#322057"/><stop offset=".72" stop-color="#371e54" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bay" x2="0" y2="1">
+      <stop stop-color="#fa928a"/><stop offset="1" stop-color="#625196"/>
+    </linearGradient>
+    <clipPath id="edges"><rect width="1200" height="244" rx="26"/></clipPath>
+    <g id="tower" fill="#742549">
+      <path d="M-10 197L-8 51H-3L-4 197ZM4 197L3 51H8L10 197Z"/>
+      <path d="M-6 62H6M-6 86H6M-6 110H6M-6 134H6M-6 183H6" stroke="#742549" stroke-width="5"/>
+      <path d="M-8 51L-10 195M3 51L4 195" stroke="#ff946d" stroke-width="2"/>
+      <rect x="-14" y="193" width="28" height="6"/>
+    </g>
+  </defs>
+  <g clip-path="url(#edges)">
+    <rect width="1200" height="244" fill="url(#sky)"/>
+    <circle cx="916" cy="133" r="104" fill="#ffbf8f" opacity=".12"/>
+    <circle cx="916" cy="133" r="81" fill="#ffd579" opacity=".25"/>
+    <circle cx="916" cy="133" r="64" fill="#ffdf94"/>
+    <path d="M511 134L647 95L793 174L875 183L990 168L1088 115L1136 128L1200 76V217H511Z" fill="#aa5075"/>
+    <path d="M881 183L1053 160L1142 129L1200 139V188Z" fill="#7b426c"/>
+    <rect x="510" y="181" width="690" height="63" fill="url(#bay)"/>
+    <path d="M845 186H981M890 191H951M860 196H931M898 202H964M886 211H930M900 218H925M861 225H905M972 187H1000" stroke="#ffbf92" stroke-width="3" stroke-linecap="round"/>
+    <g stroke="#9a3656" fill="none">
+      <path d="M794 70V162 M809 87V162 M824 102V162 M839 114V162 M854 124V162 M869 132V162 M884 138V162 M899 141V162 M914 143V162 M929 141V162 M944 138V162 M959 132V162 M974 124V162 M989 114V162 M1004 102V162 M1019 87V162 M1034 70V162 M775 79V162M760 94V162M745 106V162M730 115V162M715 124V162M1054 86V162M1069 100V162M1084 112V162M1099 122V162M1114 130V162M1129 137V162M1144 143V162" stroke-width="1.8"/>
+      <path d="M585 151Q713 145 792 65Q914 221 1036 65Q1110 153 1210 152" stroke-width="4"/>
+    </g>
+    <path d="M574 161H1200V169H574Z" fill="#732244"/>
+    <path d="M574 160H1200" stroke="#fc9b6e" stroke-width="2"/>
+    <use href="#tower" x="792"/><use href="#tower" x="1036"/>
+    <path d="M1200 147L1156 156L1139 169L1111 184L1042 212L996 244H1200Z" fill="#392752"/>
+    <path d="M1200 188L1113 210L1052 244H1200Z" fill="#211d42"/>
+    <path d="M445 130L579 116L707 170L756 188L828 211L846 225L908 244H445Z" fill="#583268"/>
+    <path d="M259 178L505 146L662 182L703 201L784 223L829 244H259Z" fill="#312450"/>
+    <rect width="1200" height="244" fill="url(#dusk)"/>
+    <g fill="#fff5de">
+      <circle cx="758" cy="42" r="1.8"/><circle cx="1108" cy="58" r="2.2"/><circle cx="1148" cy="28" r="1.6"/><circle cx="872" cy="21" r="1.6"/>
+      <path d="M699 63l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM1083 20l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+    </g>
+    <g transform="translate(12 9) scale(.226)">
+      <path fill="#aa2858" d="M129 823V509a383 383 0 0 1 766 0V823q0 65 -65 65H194q-65 0 -65 -65Z"/>
+  <path fill="#ff9853" d="M129 790V495a383 383 0 0 1 766 0V790q0 65 -65 65H194q-65 0 -65 -65Z"/>
+  <path fill="#fc6044" d="M129 798V518a383 383 0 0 1 766 0V798q0 65 -65 65H194q-65 0 -65 -65Z"/>
+  <path fill="#ffb538" d="M171 786V511a341 341 0 0 1 682 0V786q0 40 -40 40H211q-40 0 -40 -40Z"/>
+  <path fill="#ffec91" d="M188 787V512a324 324 0 0 1 648 0V787q0 30 -30 30H218q-30 0 -30 -30Z"/>
+  <path fill="#542141" d="M214 779V512a298 298 0 0 1 596 0V779q0 18 -18 18H232q-18 0 -18 -18Z"/>
+  <path fill="#321631" d="M214 782V537a298 298 0 0 1 596 0V782q0 18 -18 18H232q-18 0 -18 -18Z"/>
+  <path fill="#b9344e" d="M214 700Q280 775 330 734L701 709Q759 776 810 650V793H214Z"/>
+  <path fill="#ff873f" d="M214 755Q392 819 534 749T810 746V800H214Z"/>
+  <rect x="181" y="790" width="662" height="31" rx="15" fill="#fff49e"/>
+  <path transform="translate(725 435) scale(0.84)" fill="#ffda67" d="M0 -55Q5 -6 42 0Q5 6 0 55Q-5 6 -42 0Q-5 -6 0 -55Z"/>
+  <path transform="translate(283 562) scale(0.7)" fill="#ffac44" d="M0 -55Q5 -6 42 0Q5 6 0 55Q-5 6 -42 0Q-5 -6 0 -55Z"/>
+  <path transform="translate(782 638) scale(0.46)" fill="#fff599" d="M0 -55Q5 -6 42 0Q5 6 0 55Q-5 6 -42 0Q-5 -6 0 -55Z"/>
+  <path transform="translate(171 219) scale(0.96)" fill="#ffeba3" d="M0 -55Q5 -6 42 0Q5 6 0 55Q-5 6 -42 0Q-5 -6 0 -55Z"/>
+  <path transform="translate(835 175) scale(0.63)" fill="#ffd47f" d="M0 -55Q5 -6 42 0Q5 6 0 55Q-5 6 -42 0Q-5 -6 0 -55Z"/>
+    <g transform="translate(512 546) scale(.66) translate(-512 -512)"><g transform="rotate(-10 512 512)"><rect x="255" y="156" width="514" height="712" rx="92" fill="#d58b40"/><rect x="264" y="164" width="496" height="685" rx="86" fill="#f3c67d"/><g fill="#b97b38"><circle cx="298" cy="276" r="6"/><circle cx="728" cy="278" r="6"/><circle cx="298" cy="405" r="6"/><circle cx="728" cy="408" r="6"/><circle cx="298" cy="535" r="6"/><circle cx="728" cy="538" r="6"/><circle cx="298" cy="670" r="6"/><circle cx="728" cy="668" r="6"/><circle cx="385" cy="809" r="6"/><circle cx="510" cy="809" r="6"/><circle cx="642" cy="809" r="6"/></g></g></g>
+    <g transform="translate(512 546) scale(.66) translate(-512 -512)"><g transform="rotate(-10 512 512)"><path d="M356 228 Q384 201 422 222 Q459 199 490 220 Q526 198 563 222 Q601 200 640 221 Q701 205 702 268 L704 728 Q701 771 661 765 Q625 792 588 771 Q551 793 510 772 Q467 794 430 771 Q389 789 356 767 Q316 776 320 724 L320 279 Q311 232 356 228Z" fill="#ff85bb"/><path d="M355 239 Q385 222 423 240 Q460 216 490 237 Q525 215 564 240 Q601 218 640 239 Q681 225 685 271" fill="none" stroke="#ffd5e7" stroke-width="12" stroke-linecap="round"/></g></g>
+    <g transform="translate(512 546) scale(.66) translate(-512 -512)"><g transform="rotate(-10 512 512)"><g stroke-width="14" stroke-linecap="round"><path d="M379 295l22 12 M594 329l-16 23 M424 706l-14 21" stroke="#fff5dc"/><path d="M480 290l-17 19 M652 403l-22 -7 M359 664l22 -10" stroke="#7062d9"/><path d="M540 382l23 9 M393 401l-8 23 M584 713l23 -10" stroke="#49bea3"/><path d="M658 290l-10 20 M478 751l20 -11 M654 679l-15 -10" stroke="#b72f6a"/></g><ellipse cx="424" cy="517" rx="21" ry="30" fill="#49283e"/><ellipse cx="601" cy="517" rx="21" ry="30" fill="#49283e"/><circle cx="429" cy="507" r="7" fill="white"/><circle cx="606" cy="507" r="7" fill="white"/><path d="M469 577 Q512 627 557 577" fill="none" stroke="#49283e" stroke-width="16" stroke-linecap="round"/><ellipse cx="387" cy="565" rx="26" ry="13" fill="#f05c98"/><ellipse cx="638" cy="565" rx="26" ry="13" fill="#f05c98"/></g><path fill="#ffe698" d="M769 137l11 34 34 11-34 11-11 34-11-34-34-11 34-11zM218 690l8 25 25 8-25 8-8 25-8-25-25-8 25-8z"/></g>
+    </g>
+    <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+      <text x="241" y="116" font-size="100" font-weight="bold" letter-spacing="-3" fill="#fff8ef">Kiln</text>
+      <rect x="452" y="71" width="185" height="37" rx="18.5" fill="#ffdda8"/>
+      <text x="544.5" y="96" text-anchor="middle" font-size="19" font-weight="bold" fill="#59233e">Powered by Tart</text>
+      <text x="246" y="162" font-size="27" font-weight="bold" fill="#fff5ee">Your local development lab for macOS</text>
+      <text x="247" y="199" font-size="22" font-weight="500" fill="#ffc6e0">Agents  ·  Virtual machines  ·  Containers  ·  Local CI</text>
+    </g>
+  </g>
+</svg>

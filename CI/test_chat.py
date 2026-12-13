@@ -110,7 +110,7 @@ class ChatTests(unittest.TestCase):
         fixture.chmod(0o700)
         # Test a private copy with a fixed executable path, independent of host Homebrew.
         root = Path(__file__).resolve().parent
-        for name in ("chat.py", "workspace.py", "tart_ci.py", "packages.py", "security.py", "verify.py", "studio.py", "network.py"):
+        for name in ("chat.py", "workspace.py", "tart_ci.py", "packages.py", "security.py", "verify.py", "studio.py", "network.py", "lab.py", "hub.py"):
             source = (root / name).read_text()
             if name == "workspace.py":
                 source = source.replace('path = shutil.which(client, path=client_env()["PATH"])', 'path = ' + repr(str(fixture)))
@@ -130,20 +130,20 @@ class ChatTests(unittest.TestCase):
         template_root = Path(__file__).resolve().parents[1] / "skills"
         bundle.mkdir()
         (bundle / "verify.md").write_bytes((template_root / "verify.md").read_bytes())
-        (bundle / "scan.md").write_bytes((template_root / "tart-scan/SKILL.md").read_bytes())
+        (bundle / "scan.md").write_bytes((template_root / "kiln-scan/SKILL.md").read_bytes())
         (bundle / "command.md").write_bytes((template_root / "command.md").read_bytes())
-        (bundle / "SKILL.md").write_bytes((template_root / "tart-studio/SKILL.md").read_bytes())
+        (bundle / "SKILL.md").write_bytes((template_root / "kiln/SKILL.md").read_bytes())
         with patch.object(connect, "HERE", bundle):
             for client in ("claude", "codex"):
                 entries = connect.files(client)
                 self.assertEqual(len(entries), 7)
-                scan = entries[ci.HOME / ("." + client) / "skills/tart-scan/SKILL.md"].decode()
+                scan = entries[ci.HOME / ("." + client) / "skills/kiln-scan/SKILL.md"].decode()
                 self.assertIn('run "$root" scan', scan)
                 self.assertNotIn('workspace_start', scan)
                 self.assertEqual("disable-model-invocation" in scan, client == "claude")
                 connect.install(entries)
                 connect.install(entries)
-                skill = ci.HOME / ("." + client) / "skills/tart-hybrid/SKILL.md"
+                skill = ci.HOME / ("." + client) / "skills/kiln-hybrid/SKILL.md"
                 self.assertEqual("$ARGUMENTS" in skill.read_text(), client == "claude")
                 self.assertIn("workspace_start", skill.read_text())
                 skill.write_text("custom")
@@ -159,10 +159,10 @@ class ChatTests(unittest.TestCase):
             old.parent.mkdir(parents=True)
             old.write_bytes(b"old fixture")
             for path, content in entries.items():
-                if path.parent.name != "tart-studio":
+                if path.parent.name != "kiln":
                     path.parent.mkdir(parents=True)
-                    path.write_bytes(content.replace(b"Tart Studio", b"Tart Library")
-                                     .replace(b"tart-studio", b"tart-library"))
+                    path.write_bytes(content.replace(b"Kiln", b"Tart Library")
+                                     .replace(b"kiln", b"tart-library"))
             previous = {path.parent.name: {connect.hashlib.sha256(path.read_bytes()).hexdigest()}
                         for path in entries if path.is_file()}
             with patch.object(connect, "PREVIOUS", previous), \
@@ -190,6 +190,40 @@ class ChatTests(unittest.TestCase):
             result = sp.CompletedProcess([], 0, f"Scope: {scope}\nCommand: /usr/bin/python3\nArgs: {args}\nEnvironment:\n")
             with patch.object(connect, "cli", return_value=result):
                 self.assertEqual(connect.registration("claude"), expected)
+
+    def test_kiln_migrates_only_managed_studio_shortcuts(self):
+        for client in ("codex", "claude"):
+            root = ci.HOME / ("." + client)
+            old = root / "skills/tart-review/SKILL.md"
+            custom = root / "skills/tart-local/SKILL.md"
+            for path in (old, custom):
+                path.parent.mkdir(parents=True)
+                path.write_text(path.parent.name)
+            known = {"tart-review": {connect.hashlib.sha256(old.read_bytes()).hexdigest()}}
+            args = connect.command(client, connect.STUDIO_SERVER)[1:]
+            output = json.dumps(dict(transport=dict(command="/usr/bin/python3", args=args)))
+            if client == "claude":
+                output = ("Scope: User config (available in all your projects)\nCommand: /usr/bin/python3\n"
+                          "Args: " + " ".join(args) + "\nEnvironment:\n")
+            with patch.object(connect, "cli", return_value=sp.CompletedProcess([], 0, output)):
+                self.assertEqual(connect.registration(client), "studio")
+            with patch.object(connect, "PREVIOUS", known), \
+                    patch.object(connect, "registration", side_effect=["studio", "connected"]), \
+                    patch.object(connect, "change_server"):
+                self.assertTrue(connect.setup(client, True)["skills"])
+            self.assertEqual(custom.read_text(), "tart-local")
+            self.assertFalse(old.exists())
+            self.assertEqual(next((root/"tart-backups").glob("*/tart-review.md")).read_text(), "tart-review")
+            for path, content in connect.files(client).items():
+                self.assertIn("name: " + path.parent.name + "\n", content.decode())
+                self.assertEqual(path.read_bytes(), content)
+
+    def test_failed_registration_restores_studio_server(self):
+        with patch.object(connect, "registration", side_effect=["studio", "missing"]), \
+                patch.object(connect, "change_server", side_effect=[None, ci.Issue("failed"), None]) as change:
+            with self.assertRaises(ci.Issue):
+                connect.setup("claude", True)
+            change.assert_called_with("claude", "add", connect.STUDIO_SERVER)
 
     def test_failed_registration_restores_legacy_server(self):
         with patch.object(connect, "registration", side_effect=["legacy", "missing"]), \

@@ -1,4 +1,4 @@
-"""Project operations. Only Studio-owned guests have leases, lifecycle actions and recovery."""
+"""Project operations. Only Kiln-owned guests have leases, lifecycle actions and recovery."""
 
 import fcntl
 import hashlib
@@ -18,6 +18,7 @@ from xml.etree import ElementTree
 
 import tart_ci as ci
 from network import Gateway
+import lab
 import workspace as work
 
 RESOURCES = dict(memory=0, reserve=2048, idle=30, battery=False, replay=True, retention=7)
@@ -160,17 +161,21 @@ def active_environments():
 
 
 def env_config(project):
-    path = Path(project["path"]) / ".tart-studio.yml"
+    path = Path(project["path"]) / ".kiln.yml"
+    if not path.exists() and not path.is_symlink():
+        path = path.with_name(".tart-studio.yml")
     if path.is_file():
         ci.check(not path.is_symlink() and path.stat().st_size < 65536, "Use a regular environment file.")
         raw = ci.parse(path.read_text())
         spec = raw.get("environment", raw)
         ci.keys(spec, "name services application lifecycle")
         app = spec["application"]
-        ci.keys(app, "runtime command port memory migrations")
+        ci.keys(app, "runtime command port memory migrations secrets")
         port = ci.number(app["port"], 1, 65535)
         run = (ci.string(app["migrations"]) + "\n" if app.get("migrations") else "") + ci.string(app["command"])
         step = dict(name="Application", image=app["runtime"], memory=app.get("memory", 1024), run=run)
+        if "secrets" in app:
+            step["secrets"] = app["secrets"]
         items = spec.get("services", {})
         if isinstance(items, list):
             services = {}
@@ -183,7 +188,7 @@ def env_config(project):
         idle = str(spec.get("lifecycle", {}).get("idleTimeout", str(resources()["idle"]) + "m"))
         ci.check(re.fullmatch(r"\d+m", idle), "Set idleTimeout in minutes, such as 30m.")
         return ci.validate(dict(steps=[step], services=services)), port, ci.number(int(idle[:-1]), 1, 1440)
-    raise ci.Issue("Add .tart-studio.yml at the Git root. See the environment template.")
+    raise ci.Issue("Add .kiln.yml at the Git root. See the environment template.")
 
 
 class Environment(ci.Pipeline):
@@ -208,8 +213,14 @@ class Environment(ci.Pipeline):
             self.record.update(status="Running")
             self.save()
             self.deadline = time.monotonic() + 600
+            self.lab = lab.config(self.record["project"])
+            self.timeline = lab.Timeline(self)
             self.pending = {}
             self.relays = []
+            if self.lab["mocks"] or self.lab["telemetry"]:
+                self.fixtures = lab.fixture_server(self)
+                self.record["mock"] = f"http://127.0.0.1:{self.fixtures.server_port}"
+                self.pending["STUDIO_MOCK_URL"] = ""
             self.bridge = self.source / ("bridge-" + uuid.uuid4().hex)
             for name, service in self.config["services"].items():
                 self.pending.update(self.ready(name, service))
@@ -217,15 +228,10 @@ class Environment(ci.Pipeline):
                 self.save()
             step = self.config["steps"][0]
             script = ci.script({}, step, exports=self.bridge.name if self.pending else None)
-            uid = self.launch(
-                ci.recipe(
-                    step["image"],
-                    memory=step.get("memory", 1024),
-                    command=["/bin/sh", "-ec", script],
-                    mounts=[ci.mount(self.source, "/source")],
-                    ports=[],
-                )
-            )
+            spec = ci.recipe(step["image"], memory=step.get("memory", 1024),
+                             command=["/bin/sh", "-ec", script], mounts=[ci.mount(self.source, "/source")])
+            self.bind_secrets(spec, step)
+            uid = self.launch(spec)
             self.record.update(application=uid)
             folder = ci.STORE / "machines" / uid
             while True:
@@ -272,6 +278,12 @@ class Environment(ci.Pipeline):
         finally:
             if hasattr(self, "gateway"):
                 self.gateway.close()
+            if hasattr(self, "fixtures"):
+                self.fixtures.shutdown()
+                self.fixtures.server_close()
+                self.record.pop("mock",None)
+            if hasattr(self,"timeline"):
+                self.timeline.flush()
             (self.dir / "server.key").unlink(missing_ok=True)
             for relay in getattr(self, "relays", []):
                 relay.close()
@@ -620,4 +632,4 @@ def dispatch(action, args):
         data = ci.load(folder / "plan.json")
         ci.check(data and data["project"] == pid, "Choose a saved snapshot.")
         return launch(Replay, project, ci.validate(data["config"]), data["mode"], original=folder)
-    raise ci.Issue("Unknown Studio action.")
+    raise ci.Issue("Unknown Kiln action.")
