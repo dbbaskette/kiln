@@ -16,7 +16,7 @@ enum ExecutionMode: String, CaseIterable, Identifiable {
     }
     var summary: String {
         switch self {
-        case .hybrid: return "Edit locally, then run saved checks in guests."
+        case .hybrid: return "Edit locally, then run checks in disposable guests."
         case .isolated: return "Edit and test in a guest. Review a patch."
         case .local: return "Use local CLI tools. No automatic checks."
         }
@@ -67,7 +67,7 @@ struct AgentWorkspace: View {
             Button("Connect") { Task { await refresh(client, install: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Install four personal skills and register the tart-workspaces MCP server for this user. It can launch tasks for registered projects. Client permissions still apply. No task starts during setup.")
+            Text("Install four personal skills and register the tart-workspaces MCP server for this user. Your first task adds the current Git project automatically. Client permissions still apply. No task starts during setup.")
         }
     }
 
@@ -96,7 +96,7 @@ struct AgentWorkspace: View {
                     Text("Codex").tag("codex")
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 220).disabled(busy)
             }
-            Text("Open a chat in your project folder. Paste a command and add your task on the same line.")
+            Text("Paste a command and your task in chat. Studio adds new Git projects automatically.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(ExecutionMode.allCases) { mode in
                 command(mode)
@@ -168,7 +168,7 @@ struct AgentWorkspace: View {
                 Button("Add project…") { desk.add() }
             }
             if project == nil {
-                Text("Register a trusted Git folder here or ask your assistant to review and save its CI plan.").foregroundStyle(.secondary)
+                Text("Send a command in a trusted Git checkout. Your first task adds the project and saves its checks automatically.").foregroundStyle(.secondary)
             } else if runs.isEmpty {
                 Text(query.isEmpty ? "Your first chat task will appear here." : "No matching tasks.").foregroundStyle(.secondary)
             }

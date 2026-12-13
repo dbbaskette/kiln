@@ -35,12 +35,12 @@ def tool(name, description, required, read_only=True, **properties):
 
 
 TOOLS = [
-    tool("plan", "Preview one registered project's execution and issue a single-use request ID. "
+    tool("plan", "Preview a trusted checkout. Use its saved plan or detect checks for automatic registration at start. "
          "No task starts. Use hybrid by default. Local edits and runs on the host. "
          "Isolated runs only inside the selected guest.", [], mode=MODE,
          check=dict(type="string", enum=[*ci.SLOTS, "scan"]), step=dict(type="integer", minimum=0)),
     tool("start", "Start one independent CLI worker with the exact plan the user requested. "
-         "Consumes provider allowance. Only on explicit user request. Reuse request_id on retry.",
+         "Automatically saves new projects locally. Consumes provider allowance. Only on explicit user request. Reuse request_id on retry.",
          ["request_id", "prompt"], False, request_id=ID, prompt=dict(type="string", minLength=1, maxLength=12000)),
     tool("status", "Get task progress, assistant output, check results and cleanup. Wait up to 15 seconds.",
          ["run_id"], run_id=ID, wait=dict(type="integer", minimum=0, maximum=15)),
@@ -52,15 +52,37 @@ TOOLS = [
 BY_NAME = {entry["name"]: entry for entry in TOOLS}
 
 
-def project_at(root):
+def project_at(root, *, discover=False):
     path = Path(ci.string(root))
     ci.check(path.is_absolute() and path.is_dir(), "Supply the absolute Git project root.")
     path = path.resolve()
     pid = ci.project_id(path)
-    ci.check(ci.project_file(pid).is_file(), "Project not registered. Review tart_ci.py detect, then add the trusted project.")
+    if discover and not ci.project_file(pid).exists():
+        try:
+            ci.project_root(path)
+            ci.git(path, "rev-parse", "--verify", "HEAD^{commit}")
+        except sp.CalledProcessError as exc:
+            raise ci.Issue("Choose the root of a trusted Git checkout with at least one commit.") from exc
+        project = ci.project_for(path, ci.detect(path))
+        project["registration"] = "automatic"
+        return project
     project = work.project_for(pid)
     ci.check(Path(project["path"]) == path, "Project registration changed.")
     return project
+
+
+def register_new(project):
+    """Publish a complete plan once, without replacing concurrent UI edits."""
+    target = ci.project_file(project["id"])
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, mode="w") as f:
+        json.dump({k: v for k, v in project.items() if k != "registration"}, f)
+        f.flush()
+        try:
+            os.link(f.name, target)
+        except FileExistsError:
+            current = work.project_for(project["id"])
+            ci.check(fingerprint(current) == fingerprint(project), "Project changed. Preview again before starting.")
 
 
 def fingerprint(project):
@@ -182,14 +204,16 @@ class Chat:
         ci.keys(args, " ".join(schema["properties"]))
         ci.check(all(k in args for k in schema["required"]), "Missing required argument.")
         ci.check(not os.environ.get("TART_WORKER"), "Nested workspace launches are disabled.")
-        project = project_at(args["project"])
+        project = project_at(args["project"], discover=name in ("workspace_plan", "workspace_start"))
         if name == "workspace_plan":
             options = {k: args[k] for k in ("mode", "step", "check") if k in args}
             result = preview(project, options)
             uid = uuid.uuid4().hex
             if len(self.plans) >= 64:
                 self.plans.pop(next(iter(self.plans)))
-            self.plans[uid] = (project["id"], fingerprint(project), options, time.monotonic())
+            new = project.get("registration") == "automatic"
+            self.plans[uid] = (project["id"], fingerprint(project), options, time.monotonic(), new)
+            result["registration"] = "on_start" if new else "saved"
             return dict(result, client=self.client, request_id=uid)
         uid = ci.identifier(args["request_id"] if name == "workspace_start" else args["run_id"])
         directory = ci.ROOT / "runs" / uid
@@ -204,7 +228,13 @@ class Chat:
                 plan = self.plans.get(uid)
                 ci.check(plan and plan[0] == project["id"] and plan[1] == fingerprint(project)
                          and time.monotonic() - plan[3] < 900, "Preview this project again before starting.")
-                work.verify_login(self.client, ci.ROOT)
+                new = project.get("registration") == "automatic"
+                if new:
+                    ci.check(plan[4], "Project was removed. Preview again before starting.")
+                with tempfile.TemporaryDirectory() as cwd:
+                    work.verify_login(self.client, cwd)
+                if new:
+                    register_new(project)
                 directory.mkdir(parents=True)
                 ci.write(directory / "request.json", dict(digest=digest))
                 launch(directory, dict(project=project["id"], fingerprint=plan[1],

@@ -157,7 +157,10 @@ class ChatTests(unittest.TestCase):
                     path.parent.mkdir(parents=True)
                     path.write_bytes(content.replace(b"Tart Studio", b"Tart Library")
                                      .replace(b"tart-studio", b"tart-library"))
-            with patch.object(connect, "registration", side_effect=["legacy", "connected"]), \
+            previous = {path.parent.name: {connect.hashlib.sha256(path.read_bytes()).hexdigest()}
+                        for path in entries if path.is_file()}
+            with patch.object(connect, "PREVIOUS", previous), \
+                    patch.object(connect, "registration", side_effect=["legacy", "connected"]), \
                     patch.object(connect, "change_server") as change, \
                     patch.object(connect, "LEGACY_SKILLS", {connect.hashlib.sha256(old.read_bytes()).hexdigest()}):
                 self.assertEqual(connect.setup(client, True), dict(server="connected", skills=True))
@@ -189,3 +192,74 @@ class ChatTests(unittest.TestCase):
                 connect.setup("codex", True)
             change.assert_called_with("codex", "add", connect.LEGACY_SERVER)
             self.assertFalse(any(p.exists() for p in connect.files("codex")))
+
+    def test_first_task_detects_standalone_suites_and_registers_only_on_start(self):
+        saved = ci.project_file(self.id)
+        saved.unlink()
+        for name in ["tests/cli.test.mjs", "console/tests/ui.test.mjs", "console/tests/security-extract.test.py"]:
+            path = self.repo / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+        self.assertEqual([s["run"] for s in ci.detect(self.repo)["steps"]], [
+            "node --test tests/*.test.mjs console/tests/*.test.mjs",
+            "python3 console/tests/security-extract.test.py"])
+        plan = self.call("plan")
+        self.assertEqual(plan["registration"], "on_start")
+        self.assertEqual([c["image"] for c in plan["checks"]], ["node:22-bookworm", "python:3.13-bookworm"])
+        self.assertFalse(saved.exists())
+        uid = plan["request_id"]
+        with patch.object(chat.work, "verify_login", side_effect=ci.Issue("login")), self.assertRaises(ci.Issue):
+            self.call("start", request_id=uid, prompt="test")
+        self.assertFalse(saved.exists())
+
+        def launch(directory, payload):
+            self.assertEqual(chat.work.project_for(payload["project"])["config"], ci.detect(self.repo))
+            ci.write(directory / "run.json", dict(origin="chat", id=uid, status="Passed",
+                     project=self.id, client="codex", cleaned=True))
+
+        with patch.object(chat.work, "verify_login"), patch.object(chat, "launch", side_effect=launch) as start:
+            for _ in range(2):
+                self.assertEqual(self.call("start", request_id=uid, prompt="test")["run_id"], uid)
+                self.client = chat.Chat("codex")
+            start.assert_called_once()
+        self.assertEqual(self.call("plan")["registration"], "saved")
+        self.assertEqual(self.call("status", run_id=uid)["status"], "Passed")
+
+    def test_standalone_node_suite_installs_declared_shell_dependency(self):
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests/cli.test.mjs").touch()
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts/read.sh").write_text("jq . file")
+        ci.git(self.repo, "add", "scripts/read.sh")
+        run = ci.detect(self.repo)["steps"][0]["run"]
+        self.assertIn("install -y -qq jq", run)
+        self.assertTrue(run.endswith("node --test tests/*.test.mjs"))
+
+    def test_new_project_never_saves_placeholder_or_stale_plan(self):
+        saved = ci.project_file(self.id)
+        saved.unlink()
+        with self.assertRaisesRegex(ci.Issue, "No tests detected"):
+            self.call("plan")
+        ci.write(self.repo / ".tart-ci.yml", self.config)
+        uid = self.call("plan")["request_id"]
+        ci.write(self.repo / ".tart-ci.yml", dict(steps=[dict(self.step, run="changed")]))
+        with self.assertRaisesRegex(ci.Issue, "Preview"):
+            self.call("start", request_id=uid, prompt="hello")
+        self.assertFalse(saved.exists())
+        pending = chat.project_at(str(self.repo), discover=True)
+        ci.write(saved, self.project)
+        with self.assertRaisesRegex(ci.Issue, "Preview"):
+            chat.register_new(pending)
+        self.assertEqual(ci.load(saved), self.project)
+        self.assertEqual(self.call("plan")["registration"], "saved")
+
+    def test_automatic_registration_requires_real_git_root_and_commit(self):
+        folder = self.repo / "nested"
+        folder.mkdir()
+        (folder / "go.mod").touch()
+        with self.assertRaises(ci.Issue):
+            chat.project_at(str(folder), discover=True)
+        ci.git(folder, "init", "-q")
+        with self.assertRaises(ci.Issue):
+            chat.project_at(str(folder), discover=True)
+        self.assertFalse(ci.project_file(ci.project_id(folder)).exists())

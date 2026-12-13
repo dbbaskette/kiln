@@ -174,6 +174,37 @@ def validate(config):
     return config
 
 
+def standalone_tests(repo, steps):
+    """Detect dependency-free test layouts without reading commands from prose."""
+    # Match only files the guest will actually receive. Quote directory names
+    # when building shell patterns, and never evaluate file names as code.
+    tracked = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                  "--", "tests", "*/tests/*")
+    node_patterns, python_files = set(), []
+    for raw in tracked.split(b"\0"):
+        name = os.fsdecode(raw)
+        if not re.fullmatch(r"(?:[a-zA-Z0-9_][a-zA-Z0-9_. -]*/)?tests/[^/]+", name):
+            continue
+        file = repo / name
+        if not file.is_file() or file.is_symlink() or file.parent.resolve() != file.parent:
+            continue
+        if file.suffix in (".mjs", ".cjs", ".js") and file.name.endswith(".test" + file.suffix):
+            node_patterns.add(shlex.quote(str(file.parent.relative_to(repo))) + "/*.test" + file.suffix)
+        elif file.name.endswith(".test.py"):
+            python_files.append(shlex.quote(name))
+    if node_patterns:
+        # Node CLI tests may exercise shell scripts that depend on jq.
+        uses_jq = sp.run([*GIT, "-C", repo, "grep", "--no-textconv", "-q", "-w", "jq", "--",
+                          "scripts/*.sh", "tests/*.sh"], stderr=sp.DEVNULL, timeout=10).returncode == 0
+        setup = "apt-get update -qq && apt-get install -y -qq jq\n" if uses_jq else ""
+        patterns = sorted(node_patterns, key=lambda x: (x.count("/"), x))
+        steps.append(dict(name="Node tests", image="node:22-bookworm", platform="arm64",
+                          run=setup + "node --test " + " ".join(patterns)))
+    if python_files:
+        steps.append(dict(name="Python test scripts", image="python:3.13-bookworm", platform="arm64",
+                          run="\n".join("python3 " + name for name in sorted(python_files))))
+
+
 def detect(repo):
     config = repo / ".tart-ci.yml"
     if config.is_file():
@@ -208,7 +239,9 @@ def detect(repo):
         steps.append(dict(name="Mac verification", platform="macos", when="full",
                           **({"guest": guest} if guest else {"run": "swift test"})))
     if not steps:
-        raise Issue("No tests detected. Add .tart-ci.yml or customize the starter.")
+        standalone_tests(repo, steps)
+    if not steps:
+        raise Issue("No tests detected. Ask for a test command in chat or add .tart-ci.yml.")
     return validate(dict(steps=steps, cache=True, base=BASE))
 
 
@@ -836,12 +869,18 @@ def project_file(pid):
     return ROOT / "projects" / (identifier(pid) + ".json")
 
 
-def project_for(repo, config):
+def project_root(repo):
     repo = Path(repo).resolve()
     check(repo.is_dir() and repo != HOME and repo != Path("/") and
           Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel")).rstrip("\n")).resolve() == repo,
           "Select the root folder of a trusted Git repository.")
-    check(ROOT != repo and not ROOT.is_relative_to(repo), "Pick a project outside the CI storage tree.")
+    check(ROOT != repo and not ROOT.is_relative_to(repo) and not repo.is_relative_to(ROOT),
+          "Pick a project outside the CI storage tree.")
+    return repo
+
+
+def project_for(repo, config):
+    repo = project_root(repo)
     return dict(id=project_id(repo), path=str(repo), name=repo.name, config=validate(config), text=json.dumps(config, indent=2, ensure_ascii=False))
 
 

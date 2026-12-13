@@ -6,7 +6,10 @@ Start with a command in the chat you already have open. The command loads a skil
 
 1. Install [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/overview) on your Mac. Sign in using `codex login` or `claude auth login`. The worker checks for subscription sign-in and leaves credentials with the official client. Provider policies, plan limits and extra usage settings apply. Prompts, code and tool results can reach the provider.
 2. With Tart Studio installed in Applications, open **Local CI → Agent workspaces**. Select a client and choose **Connect**. You can also run the matching command below in Terminal. Each installs the three mode shortcuts and the general tart-studio skill, then registers a user-level stdio MCP server through the official CLI. No listening network port or idle VM is needed.
-3. Start a fresh chat in a trusted Git checkout with at least one commit. If the project is new, the shortcut guides the assistant to inspect its pipeline and ask before saving. You can also register through **Local CI → Add Project**. Review the [pipeline](local-ci.md) before running it. The chat server only starts tasks on registered projects.
+3. Start a fresh chat in a trusted Git checkout with at least one commit. Invoke a shortcut with your task. The first launch adds the checkout to **Local CI** automatically. The app can stay closed.
+
+Studio uses an existing saved plan first. For a new project it reads `.tart-ci.yml` or detects tests, including standalone Node and Python tests in `tests/` and one level of subprojects. The standalone Node check installs `jq` in the guest when tracked shell scripts under `scripts/` or `tests/` use it. A preview with `registration: on_start` leaves the project list alone. Starting the task saves the plan locally. A changed plan needs a new preview. If detection fails, the shortcut can use documented test commands or ask for the missing command in chat. Use **Pipeline** to change the saved checks later. Automatic registration never enables GitHub Actions.
+
 
 ```sh
 ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
@@ -28,7 +31,7 @@ Open **Studio → Agent workspaces** and select **Connect** for each previously 
 
 Append your task on the same line. For example, `/tart-hybrid Fix the import bug and add a regression test`. Use a self-contained request because the new worker receives the task, not the whole parent conversation. The originating assistant retains its own tools and permissions. Use `/tart-studio` or `$tart-studio` for ordinary CI questions without launching another coding agent.
 
-The assistant previews mode and checks through `workspace_plan`, then submits the task once. Ask it to wait, check status, cancel, or inspect a patch by run ID. An active run can continue after disconnect. A new chat in the same client can use the same project and run ID. A plan expires in 15 minutes or when the connection closes. A new plan produces a new ID. Check the previous run before resubmitting. The client can prompt for permission to use MCP. The protocol exposes no tools to apply patches, administer host resources, register projects or change GitHub settings.
+The assistant previews mode and checks through `workspace_plan`, then submits the task once. Ask it to wait, check status, cancel, or inspect a patch by run ID. An active run can continue after disconnect. A new chat in the same client can use the same project and run ID. A plan expires in 15 minutes or when the connection closes. A new plan produces a new ID. Check the previous run before resubmitting. The client can prompt for permission to use MCP. The protocol exposes no tools to apply patches, administer host resources, change GitHub settings or overwrite saved pipelines.
 
 If commands are missing, restart your client and check `claude mcp get tart-workspaces` or `codex mcp get tart-workspaces`. Use **Recheck** to refresh the status. To disconnect use `claude mcp remove tart-workspaces -s user` or `codex mcp remove tart-workspaces`. This leaves personal skills and existing runs intact.
 
