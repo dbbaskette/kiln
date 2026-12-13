@@ -11,6 +11,8 @@ struct ContainerPort: Codable, Equatable, Identifiable {
     var id = UUID()
     var host: Int
     var guest: Int
+    var access: PortAccess?
+    var link: PortLink?
 }
 
 struct ContainerFolder: Codable, Equatable, Identifiable {
@@ -106,13 +108,7 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
               !environment.contains(where: { $0.contains("\0") }) else { return "Check the command and environment for invalid characters." }
         guard (1...16).contains(cpus), (256...32768).contains(memory) else { return "Choose 1–16 CPUs and 256–32768 MB." }
         guard network || ports.isEmpty else { return "Enable networking or remove the port mappings." }
-        var seen = Set<Int>()
-        for port in ports {
-            guard (1...65535).contains(port.host), (1...65535).contains(port.guest),
-                  port.host != 5001, seen.insert(port.host).inserted else {
-                return "Use unique host ports from 1 to 65535. Port 5001 is reserved for the registry."
-            }
-        }
+        if let problem = ContainerPort.problem(ports) { return problem }
         var destinations = Set<String>()
         for folder in mounts {
             var dir: ObjCBool = false
@@ -163,6 +159,7 @@ struct ContainerStatus: Codable, Equatable {
     var started: Date?
     var used: UInt64?
     var exit: Int32?
+    var bindings: [PortBinding]?
 }
 
 struct ContainerPaths {

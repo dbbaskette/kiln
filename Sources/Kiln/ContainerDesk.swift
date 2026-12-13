@@ -69,6 +69,7 @@ enum ContainerRuntime {
         let paths = ContainerPaths.standard
         if let issue = spec.problem { throw ContainerIssue(issue) }
         guard try paths.read(spec.id) == spec else { throw ContainerIssue("Settings changed. Refresh the library before starting.") }
+        try PortBinding.checkAvailable(PortBinding.plan(spec.ports))
         let task = try process(["run", spec.id.uuidString])
         guard !ContainerLock.held(paths.lockFile(spec.id)) else { throw ContainerIssue("Already running.") }
         let diagnostic = paths.folder(spec.id).appendingPathComponent("runtime.log")

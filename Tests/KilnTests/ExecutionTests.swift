@@ -87,6 +87,7 @@ final class ExecutionTests: XCTestCase {
         try Data(count: 2048 * 32).write(to: iso)
         for firmware in EmulatedPC.Firmware.allCases {
             var pc = EmulatedPC(name: "PC, test", firmware: firmware, cpu: 1, memory: 512, diskGB: 2, iso: iso.path, network: firmware == .uefi)
+            if pc.network { pc.forwards = [.init(host:Int.random(in:40500...45000), guest:80)] }
             let folder = storage.directory(pc.id)
             try storage.create(pc)
             XCTAssertThrowsError(try storage.create(pc))
@@ -104,6 +105,11 @@ final class ExecutionTests: XCTestCase {
             guard process.isRunning, storage.processID(pc) == process.processIdentifier else {
                 XCTFail("QEMU failed to start or match its pid for \(firmware) \(log)")
                 return
+            }
+            if let forward = pc.forwards?.first {
+                let actual = try XCTUnwrap(VMRuntimeOptions.processArguments(process.processIdentifier))
+                XCTAssertEqual(PortBinding.qemuBindings(actual),try PortBinding.plan([forward]))
+                XCTAssertThrowsError(try PortBinding.checkAvailable(PortBinding.plan([forward])))
             }
             var inventory = InventorySnapshot()
             storage.appendInventory(to: &inventory)

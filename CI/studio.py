@@ -17,7 +17,7 @@ import uuid
 from xml.etree import ElementTree
 
 import tart_ci as ci
-from network import Gateway
+from network import Gateway, shared_addresses
 import lab
 import workspace as work
 
@@ -251,6 +251,8 @@ class Environment(ci.Pipeline):
             self.record.update(
                 endpoint=self.gateway.endpoint,
                 route=self.gateway.route,
+                sharedEndpoints=self.gateway.shared,
+                guestPort=self.port,
                 detail="Environment ready",
                 steps=[dict(name=step["name"], platform="arm64", status="Running")],
             )
@@ -294,6 +296,7 @@ class Environment(ci.Pipeline):
                     self.log("Cleanup failed • " + str(exc) + "\n")
             shutil.rmtree(self.source, ignore_errors=True)
             self.record.update(cleaned=not self.record["owned"] and not self.source.exists(), finished=time.time())
+            self.record.pop("sharedEndpoints", None)
             self.record.pop("endpoint", None)
             self.record.pop("route", None)
             if not self.record["cleaned"]:
@@ -577,7 +580,8 @@ def dispatch(action, args):
     repo = Path(project["path"])
     if action == "environment":
         config, port, idle = env_config(project)
-        return launch(Environment, project, config, "quick", port=port, idle=idle, tls=args.get("tls") is True)
+        return launch(Environment, project, config, "quick", port=port, idle=idle, tls=args.get("tls") is True,
+                      share_addresses=shared_addresses(args.get("shareAddresses", [])))
     if action in ("warm", "trial"):
         steps = []
         for filename, image, warm, trial in [

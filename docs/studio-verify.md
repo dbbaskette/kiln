@@ -79,7 +79,7 @@ environment:
 
 **Develop → Environments → Launch environment** runs the saved working files in a guest. Optional `application.migrations` runs before the app command. Configure the app for `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` or `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD`. Bind to all interfaces inside the guest. Restart to pick up host edits.
 
-Kiln publishes a free Mac loopback port. Use the numeric URL if your browser cannot resolve the project’s `.localhost` alias. HTTPS uses a temporary self-signed certificate and leaves system trust unchanged. The connection list keeps the initial method and time of the last 20 connections. App logs can contain more. Traffic and database use extend the idle timer. **Stop and clean up** removes the owned guests. The timer can also stop a stack after the window closes.
+Kiln publishes a Mac loopback port by default. Choose [network access](network-ports.md) before launch to share only the app gateway for that session. Use the numeric URL if your browser cannot resolve the project’s `.localhost` alias. HTTPS uses a temporary self-signed certificate and leaves system trust unchanged. The connection list keeps the initial method and time of the last 20 connections. App logs can contain more. Traffic and database use extend the idle timer. **Stop and clean up** removes the owned guests. The timer can also stop a stack after the window closes.
 
 **Data services** works with a running `postgres` service and Homebrew libpq. Inspect tables, load example SQL, execute your own statements or save a dump. A dump contains private development data. Restore a saved dump to a fresh project database. Kiln checks its digest and runs the import in a transaction.
 

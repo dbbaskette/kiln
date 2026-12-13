@@ -19,15 +19,6 @@ private func unix(_ path: String) throws -> sockaddr_un {
     return result
 }
 
-private func ipv4(_ ip: String, _ port: Int) -> sockaddr_in {
-    var result = sockaddr_in()
-    result.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    result.sin_family = sa_family_t(AF_INET)
-    result.sin_addr.s_addr = inet_addr(ip)
-    result.sin_port = UInt16(port).bigEndian
-    return result
-}
-
 private func acceptLoop(_ listener: Int32, handler: @escaping (Int32) -> Void) throws {
     guard listen(listener, 32) == 0 else { close(listener); throw ContainerIssue("Cannot listen on socket.") }
     DispatchQueue.global(qos: .userInitiated).async {
@@ -53,45 +44,6 @@ private func pump(from input: Int32, to output: Int32) {
             offset += written
         }
     }
-}
-
-final class TCPRelay {
-    private let fd: Int32
-    init(host: Int, ip: String?, port: Int) throws {
-        guard let ip else { throw ContainerIssue("Networking is disabled.") }
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        self.fd = fd
-        var reuse: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        var local = ipv4("127.0.0.1", host)
-        guard fd >= 0, address(&local, { bind(fd, $0, $1) }) == 0 else {
-            if fd >= 0 { close(fd) }
-            throw ContainerIssue("Cannot listen on localhost port \(host). Try another port.")
-        }
-        let limit = DispatchSemaphore(value: 64)
-        try acceptLoop(fd) { client in
-            guard limit.wait(timeout: .now()) == .success else { close(client); return }
-            DispatchQueue.global().async {
-                defer { close(client); limit.signal() }
-                let destination = socket(AF_INET, SOCK_STREAM, 0)
-                guard destination >= 0 else { return }
-                defer { close(destination) }
-                var remote = ipv4(ip, port)
-                guard address(&remote, { connect(destination, $0, $1) }) == 0 else { return }
-                let done = DispatchGroup()
-                done.enter()
-                DispatchQueue.global().async {
-                    pump(from: client, to: destination)
-                    shutdown(destination, SHUT_WR)
-                    done.leave()
-                }
-                pump(from: destination, to: client)
-                shutdown(client, SHUT_WR)
-                done.wait()
-            }
-        }
-    }
-    func closeListener() { shutdown(fd, SHUT_RDWR); close(fd) }
 }
 
 // One private, owner-only Unix socket per running guest. Input frames carry

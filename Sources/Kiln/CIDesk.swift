@@ -36,6 +36,8 @@ struct CIRun: Decodable, Identifiable {
     var verification: Verification?
     var services: [String:String]?
     var endpoint, route, application, verifyID, verifyStatus: String?
+    var sharedEndpoints: [String]?
+    var guestPort: Int?
     var replay: Bool?
     var bisect, reproducing: String?
     var diagnosable: Bool {

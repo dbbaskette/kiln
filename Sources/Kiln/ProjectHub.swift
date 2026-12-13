@@ -44,6 +44,7 @@ struct ProjectHub: View {
     @State private var duplicates = false
     @State private var issues = false
     @State private var tls = false
+    @State private var access = PortAccess.mac
     @State private var trial: String?
     @AppStorage("studioJobAlerts") private var alerts = false
     private struct Request: Decodable {
@@ -114,6 +115,7 @@ struct ProjectHub: View {
                 }.padding(2).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onChange(of: pid) { _ in access = .mac }
         .task(id: page + pid + String(revision)) {
             guard !desk.preview else {
                 data.total = 32768
@@ -159,7 +161,8 @@ struct ProjectHub: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "Run the services and application from \(project?.path ?? "")/.kiln.yml in networked guests using a snapshot of this checkout."
+                "Run this project’s services and application in networked guests from a snapshot of this checkout."
+                + (access == .mac ? "" : " Other devices can access the app via \(access.label) until the environment stops.")
             )
         }
         .alert("Run SQL on the development database?", isPresented: $confirmSQL) {
@@ -315,8 +318,10 @@ struct ProjectHub: View {
         Task {
             defer { launching = false }
             do {
-                let input = String(
-                    decoding: try JSONSerialization.data(withJSONObject: ["project": pid, "tls": tls]), as: UTF8.self)
+                let addresses = try access.addresses(on: MacInterface.current()).dropFirst()
+                let payload: [String: Any] = ["project": pid, "tls": tls, "shareAddresses": Array(addresses)]
+                let input = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+                access = .mac
                 _ = try await CITool.invoke(["studio", "environment"], input: input)
                 await desk.refresh()
             } catch { desk.error = error.localizedDescription }
@@ -341,6 +346,11 @@ struct ProjectHub: View {
                         NSWorkspace.shared.open(url)
                     }
                     Button("Reset timer") { perform("extend", ["run": run.id]) }
+                }
+                ForEach(run.sharedEndpoints ?? [], id: \.self) { address in
+                    if let endpoint = ServiceEndpoint(web: address), endpoint.binding.shared {
+                        EndpointActions(endpoint: endpoint)
+                    }
                 }
                 if let route = run.route { Text(route).font(.callout.monospaced()).textSelection(.enabled) }
                 DisclosureGroup("Recent connections · \(requests.count)") {
@@ -381,8 +391,9 @@ struct ProjectHub: View {
         } else {
             Text("Launch a disposable development stack").font(.title3.bold())
             Text(
-                "Kiln starts services, runs your migration and application commands, and assigns a free loopback port. All writes stay in disposable guests."
+                "Kiln starts services and runs your application in disposable guests. Only the app gateway can be shared. Databases and mocks stay private."
             ).foregroundStyle(.secondary)
+            AccessPicker(access: $access)
             Toggle("HTTPS · Temporary self-signed certificate", isOn: $tls)
             if tls {
                 Text("Your browser may warn about this certificate. Kiln leaves your trust settings alone.")

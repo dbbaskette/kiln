@@ -6,7 +6,7 @@ On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app 
 
 1. Select **Containers → New… → Use preset → Web server**. An empty library also shows the starter directly.
 2. Under **Ports & folders**, leave `8080 → 80` or choose a free Mac port. Drop a site folder containing `index.html` and set its Linux path to `/usr/share/nginx/html`. Leave **Read only** on.
-3. Choose **Create & Start**. The first launch pulls `nginx:alpine`. When Nginx is ready, click **Open in Browser**. Save a change on your Mac, then reload the page.
+3. Choose **Create & Start**. The first launch pulls `nginx:alpine`. When Nginx is ready, click the web address. Save a change on your Mac, then reload the page.
 4. Filter **Logs** for `GET`. Turn off **Follow** to inspect older output. The live view reads the most recent 64 KiB. **Show in Finder** reveals the current log, its rotated predecessor and runtime diagnostics.
 5. Select **Terminal** to open an interactive `/bin/sh` in Terminal.app. Try `uname -r` or `ls /usr/share/nginx/html`. Exit the shell with `exit`. The server keeps running.
 
@@ -38,7 +38,7 @@ Pulling an updated tag affects new containers. Existing disks retain their own i
 
 ## Ports, sharing and lifetime
 
-- TCP forwards bind to `127.0.0.1` on the Mac. The guest service should listen on its network interface. Turn networking off to run offline. A missing image still needs a host-side download.
+- Each TCP forward defaults to **This Mac only** at `127.0.0.1`. Choose **Local network** or a specific Mac interface for a port to [share it with another device](network-ports.md). The guest service should listen on its network interface. Shared ports remain active while the container runs, including after you quit Kiln. Turn networking off to run offline. A missing image still needs a host-side download.
 - Each running workload has its own lightweight Linux VM. Memory settings apply to the workload, plus 128 MiB of guest overhead. The writable EXT4 disk is sparse with a 4 GiB capacity. Use a dedicated Mac folder for larger project files.
 - Shared directories use VirtioFS. Grant write access only to a folder the image should be able to change. Keep database state on EXT4. For example, Redis may fail with an ownership error if you mount a Mac folder over `/data`.
 - Closing the library leaves running workloads available. Reopen **Containers** to stop them. They do not automatically start after a reboot. The managed registry has a separate quit preference.
@@ -73,5 +73,7 @@ TART_TEST_CONTAINERS=1 TART_CONTAINER_HOME="$test_root" \
   TART_CONTAINER_HELPER="$PWD/dist/Kiln.app/Contents/MacOS/TartContainers" \
   swift test --filter ContainerTests
 ```
+
+To test LAN access on a trusted network, add `KILN_TEST_LAN=1` to the environment above and select `--filter ContainerTests.testLiveNetworkAccess`. This briefly publishes two ports serving a fixed response from a Python container. A second container checks those ports and verifies that a third, private port stays local. macOS may ask to allow incoming connections for TartContainers.
 
 The tests stop their workloads and leave the disposable image store and registry at `$test_root` for inspection. Remove that test directory when finished.

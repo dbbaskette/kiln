@@ -159,6 +159,87 @@ final class ContainerTests: XCTestCase {
         if let problem = ContainerRuntime.problem { throw ContainerIssue(problem) }
     }
 
+    func testLiveNetworkAccess() throws {
+        guard ProcessInfo.processInfo.environment["KILN_TEST_LAN"] == "1" else {
+            throw XCTSkip("Requires explicit permission to publish a disposable fixture on the LAN")
+        }
+        try requireIntegration()
+        let paths = ContainerPaths.standard
+        let iface = try XCTUnwrap(MacInterface.current().first(where: \.lan))
+        let base = Int.random(in: 24000...30000)
+        var server = ContainerSpec(name: "network-probe", image: "python:3.13-bookworm")
+        server.command = ["python", "-u", "-c", """
+            from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'kiln-probe')
+            ThreadingHTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
+            """]
+        server.ports = [
+            .init(host: base, guest: 8080),
+            .init(host: base + 1, guest: 8080, access: .lan),
+            .init(host: base + 2, guest: 8080, access: .interface(iface.name)),
+        ]
+        func run(_ spec: ContainerSpec, check: (Process) throws -> Void) throws {
+            try paths.save(spec)
+            defer { _ = try? ContainerRuntime.images(["remove", spec.id.uuidString]) }
+            let process = try ContainerRuntime.start(spec)
+            defer {
+                if process.isRunning { try? ContainerRuntime.stop(spec.id) }
+                for _ in 0..<200 where process.isRunning { Thread.sleep(forTimeInterval: 0.1) }
+                XCTAssertFalse(process.isRunning)
+            }
+            try check(process)
+        }
+        func probe(_ ip: String, _ port: Int) throws -> Bool {
+            let curl = Process()
+            curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+            curl.arguments = ["--noproxy", "*", "--max-time", "2", "-fs", "http://\(ip):\(port)/"]
+            let pipe = Pipe()
+            curl.standardOutput = pipe
+            try curl.run()
+            let body = pipe.fileHandleForReading.readDataToEndOfFile()
+            curl.waitUntilExit()
+            return curl.terminationStatus == 0 && body == Data("kiln-probe".utf8)
+        }
+        try run(server) { process in
+            for _ in 0..<300 where process.isRunning {
+                if paths.status(server.id).phase == .running, try probe("127.0.0.1", base) { break }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            let bound = try XCTUnwrap(paths.status(server.id).bindings, paths.tail(server.id))
+            XCTAssertEqual(bound, try PortBinding.plan(server.ports))
+            for offset in 0...2 {
+                XCTAssertTrue(try probe("127.0.0.1", base + offset), paths.tail(server.id))
+                XCTAssertEqual(try probe(iface.address, base + offset), offset != 0)
+            }
+            XCTAssertThrowsError(try PortBinding.checkAvailable(PortBinding.plan(server.ports)))
+            var client = ContainerSpec(name: "network-client", image: server.image)
+            client.command = ["python", "-u", "-c", """
+                import http.client, socket
+                host = '\(iface.address)'
+                for port in [\(base + 1), \(base + 2)]:
+                    conn = http.client.HTTPConnection(host, port, timeout=4)
+                    conn.request("GET", "/")
+                    assert conn.getresponse().read() == b'kiln-probe'
+                    conn.close()
+                try:
+                    socket.create_connection((host, \(base)), timeout=3).close()
+                    raise AssertionError('private port accepted guest connection')
+                except OSError:
+                    print("network-probe-passed")
+                """]
+            try run(client) { clientProcess in
+                for _ in 0..<300 where clientProcess.isRunning { Thread.sleep(forTimeInterval: 0.1) }
+                XCTAssertTrue(paths.tail(client.id).contains("network-probe-passed"), paths.tail(client.id))
+            }
+        }
+        try PortBinding.checkAvailable(PortBinding.plan(server.ports))
+    }
+
+
     func testLiveWebAndStorage() throws {
         try requireIntegration()
         let paths = ContainerPaths.standard

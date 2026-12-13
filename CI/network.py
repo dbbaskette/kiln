@@ -1,4 +1,6 @@
-"""One loopback gateway per app. Forward traffic only to the designated guest."""
+"""One gateway per app. Additional IPv4 listeners require explicit launch-time consent."""
+
+import ipaddress
 
 from collections import deque
 from http.server import BaseHTTPRequestHandler
@@ -44,7 +46,11 @@ class Route(BaseHTTPRequestHandler):
             for line in lines[1:]
             if line.lower().startswith(b"host:")
         ]
-        if len(hosts) != 1 or hosts[0].split(":")[0] not in self.server.names:
+        address = self.connection.getsockname()[0]
+        names = self.server.names if address == "127.0.0.1" else [address]
+        if len(hosts) != 1 or not any(
+            hosts[0] in (name, f"{name}:{self.server.server_port}") for name in names
+        ):
             return
         trace = uuid.uuid4().hex
         parent = uuid.uuid4().hex[:16]
@@ -84,6 +90,23 @@ class Route(BaseHTTPRequestHandler):
                     self.server.touch()
 
 
+def shared_addresses(values):
+    """Never accept wildcards, DNS names, loopback aliases or config-sourced bind settings."""
+    ci.check(isinstance(values, list) and len(values) <= 32, "Invalid gateway interfaces.")
+    result = []
+    for value in values:
+        try:
+            addr = ipaddress.IPv4Address(value)
+        except (ValueError, TypeError) as exc:
+            raise ci.Issue("Choose a Mac IPv4 address.") from exc
+        ci.check(isinstance(value, str) and str(addr) == value and not (
+            addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_reserved
+            or value.startswith("0.") or value in result
+        ), "Choose distinct, non-loopback Mac IPv4 addresses.")
+        result.append(value)
+    return result
+
+
 class Gateway(lab.BoundedServer):
     def __init__(self, job, ip, port, tls):
         self.job = job
@@ -95,6 +118,7 @@ class Gateway(lab.BoundedServer):
         settings = getattr(job, "lab", {})
         name = settings.get("alias") or name
         self.names = [name + ".localhost", "localhost", "127.0.0.1"]
+        addresses = shared_addresses(getattr(job, "share_addresses", []))
         self.activity = job.dir / "activity"
         self.activity.touch()
         self.events = deque(maxlen=20)
@@ -109,7 +133,8 @@ class Gateway(lab.BoundedServer):
                 + self.names[0]
                 + "\n[ext]\nsubjectAltName=DNS:"
                 + self.names[0]
-                + ",DNS:localhost,IP:127.0.0.1\n"
+                + ",DNS:localhost,IP:127.0.0.1"
+                + "".join(",IP:" + address for address in addresses) + "\n"
             )
             sp.run(
                 [
@@ -135,18 +160,28 @@ class Gateway(lab.BoundedServer):
             self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             self.context.load_cert_chain(cert, key)
             key.unlink()
+        self.listeners = []
         try:
             super().__init__(("127.0.0.1", settings.get("port", 0)), Route)
+            self.listeners.append(self)
+            for address in addresses:
+                listener = lab.BoundedServer((address, self.server_port), Route)
+                # All interfaces share this gateway's connection limit, TLS, activity and traces.
+                listener.process_request = self.process_request
+                self.listeners.append(listener)
         except OSError as error:
+            for listener in self.listeners:
+                listener.server_close()
             raise ci.Issue(
-                "Gateway port unavailable. Choose another port or use Auto."
+                "Gateway port or address unavailable. Check the network or choose another port in Gateway."
             ) from error
         self.route = (
             "https" if tls else "http"
         ) + f"://{self.names[0]}:{self.server_port}"
         self.endpoint = self.route.replace(self.names[0], "127.0.0.1")
-        self.thread = threading.Thread(target=self.serve_forever, daemon=True)
-        self.thread.start()
+        self.shared = [self.route.replace(self.names[0], address) for address in addresses]
+        for listener in self.listeners:
+            threading.Thread(target=listener.serve_forever, args=(0.1,), daemon=True).start()
 
     def finish_request(self, request, client_address):
         if self.context:
@@ -171,5 +206,6 @@ class Gateway(lab.BoundedServer):
 
     def close(self):
         self.stopped.set()
-        self.shutdown()
-        self.server_close()
+        for listener in self.listeners:
+            listener.shutdown()
+            listener.server_close()

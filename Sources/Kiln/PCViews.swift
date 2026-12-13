@@ -45,6 +45,7 @@ struct PCSystemPicker: View {
 struct PCSettingsForm: View {
     @Binding var pc: EmulatedPC
     let creating: Bool
+    var running = false
     @State private var targeted = false
 
     var body: some View {
@@ -98,6 +99,10 @@ struct PCSettingsForm: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Toggle("Share this Mac’s internet connection (NAT)", isOn: $pc.network)
+            if !creating {
+                ForwardEditor(ports: Binding(get: { pc.forwards ?? [] }, set: { pc.forwards = $0.isEmpty ? nil : $0 }),
+                              enabled: pc.network, running: running)
+            }
         }
     }
 }
@@ -147,7 +152,7 @@ struct PCDetailView<Actions: View>: View {
                     PCSettingsForm(pc: Binding(get: { draft ?? pc }, set: { value in
                         if draft == nil { original = pc }
                         draft = value
-                    }), creating: false)
+                    }), creating: false, running: vm.Running)
                         .disabled(vm.Running || starting)
                     if let message = current.problem ?? store.pcStorage.setupMessage {
                         Label(message, systemImage: "exclamationmark.triangle").textSelection(.enabled)

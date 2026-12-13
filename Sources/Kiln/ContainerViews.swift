@@ -405,17 +405,16 @@ struct ContainerWorkspace: View {
             }
             if !spec.ports.isEmpty || !spec.mounts.isEmpty {
                 VStack(spacing: 10) {
-                    ForEach(spec.ports) { port in
-                        let endpoint = "127.0.0.1:\(port.host)"
-                        HStack {
-                            Label(endpoint, systemImage: "network").textSelection(.enabled)
-                            Text("→  \(port.guest)/tcp").foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Copy") { copy(endpoint) }
-                            if ContainerRecipe.identify(spec.image) != .redis {
-                                Button("Open in Browser") {
-                                    if let url = URL(string: "http://" + endpoint) { NSWorkspace.shared.open(url) }
-                                }.disabled(!running)
+                    if running {
+                        ForEach(item.published) { endpoint in
+                            EndpointActions(endpoint: endpoint, showGuest: true)
+                        }
+                    } else {
+                        ForEach(spec.ports) { port in
+                            HStack {
+                                Label(port.scope.label, systemImage: port.scope == .mac ? "lock" : "network")
+                                Spacer()
+                                Text("\(String(port.host)) → \(String(port.guest))/tcp").monospacedDigit()
                             }
                         }
                     }

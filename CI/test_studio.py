@@ -1,5 +1,7 @@
 import http.client
 import http.server
+import os
+import sys
 from pathlib import Path
 import ssl
 import threading
@@ -83,6 +85,14 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(ci.Issue):
             studio.env_config(self.project)
 
+    def test_gateway_rejects_unsafe_addresses(self):
+        self.assertEqual(studio.shared_addresses(["192.168.1.9"]), ["192.168.1.9"])
+        for value in ["0.0.0.0", "127.0.0.1", "224.0.0.1", "localhost", "10.0.0.1\\nDNS:bad", 42, "::1"]:
+            with self.assertRaises(ci.Issue):
+                studio.shared_addresses([value])
+        with self.assertRaises(ci.Issue):
+            studio.shared_addresses(["10.0.0.2"] * 2)
+
     def test_https_gateway(self):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -98,7 +108,10 @@ class StudioTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         job = ci.Pipeline(self.repo, self.config, "quick", self.directory, self.id)
+        job.lab = {"shareAddresses": ["192.0.2.1"]}
         gateway = studio.Gateway(job, *server.server_address, True)
+        self.assertEqual(gateway.shared, [])
+        self.assertEqual(gateway.server_address[0], "127.0.0.1")
         self.addCleanup(gateway.close)
         context = ssl.create_default_context(cafile=str(job.dir / "localhost.crt"))
         conn = http.client.HTTPSConnection("127.0.0.1", gateway.server_port, context=context, timeout=4)
@@ -107,3 +120,42 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(conn.getresponse().read(), b"guest")
         self.assertFalse((job.dir / "server.key").exists())
         self.assertNotIn("private", (job.dir / "requests.json").read_text())
+
+    @unittest.skipUnless(sys.platform == "linux" or os.getenv("KILN_TEST_ADDRESS"),
+                         "Requires a secondary loopback address or explicit LAN fixture")
+    def test_shared_gateway(self):
+        address = os.environ.get("KILN_TEST_ADDRESS")
+        if not address:
+            # Linux routes 127/8 to loopback. Keep CI ports private.
+            address = "127.0.0.2"
+            override = patch("network.shared_addresses", return_value=[address])
+            override.start()
+            self.addCleanup(override.stop)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        job = ci.Pipeline(self.repo, self.config, "quick", self.directory, self.id)
+        job.share_addresses = [address]
+        gateway = studio.Gateway(job, *server.server_address, True)
+        self.addCleanup(gateway.close)
+        self.assertEqual(gateway.shared, [f"https://{address}:{gateway.server_port}"])
+        context = ssl.create_default_context(cafile=str(job.dir / "localhost.crt"))
+        for host in (address, "localhost", "example.org", address + ":bad"):
+            conn = http.client.HTTPSConnection(address, gateway.server_port, context=context, timeout=4)
+            self.addCleanup(conn.close)
+            conn.request("GET", "/", headers={"Host": host})
+            if host == address:
+                self.assertEqual(conn.getresponse().status, 204)
+            else:
+                with self.assertRaises(http.client.RemoteDisconnected):
+                    conn.getresponse()

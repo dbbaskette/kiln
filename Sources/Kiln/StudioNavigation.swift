@@ -109,6 +109,9 @@ struct StudioTool: Identifiable {
             .manage, "Resources", "Resources", "memorychip", "Memory, cleanup and alerts",
             "ram limits capacity idle storage notifications"),
         .init(
+            .manage, "network", "Network & Ports", "network", "Shared services and local ports",
+            "LAN IP TCP QR interface forwarded networking"),
+        .init(
             .manage, "secrets", "Kiln Secrets", "key.fill", "Keychain and grants",
             "tokens passwords environment credentials"),
         .init(

@@ -165,24 +165,11 @@ struct ContainerEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Toggle("Networking", isOn: $spec.network).toggleStyle(.switch)
-                Spacer()
-                Button("Add port") {
-                    var host = 8080
-                    while spec.ports.contains(where: { $0.host == host }) { host += 1 }
-                    spec.ports.append(.init(host: host, guest: 80))
-                }.disabled(!spec.network)
             }
-            Text("Forward TCP traffic from this Mac to your container.").foregroundStyle(.secondary)
-            ForEach($spec.ports) { $port in
-                HStack {
-                    Text("127.0.0.1").monospaced()
-                    TextField("Mac", value: $port.host, format: .number.grouping(.never)).frame(width: 78)
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                    TextField("Linux", value: $port.guest, format: .number.grouping(.never)).frame(width: 78)
-                    Text("TCP").foregroundStyle(.secondary)
-                    Spacer()
-                    Button { let id = port.id; spec.ports.removeAll { $0.id == id } } label: { Image(systemName: "minus.circle") }.help("Remove port")
-                }
+            ForwardEditor(ports: $spec.ports, enabled: spec.network)
+            if spec.ports.contains(where: { $0.scope != .mac }) {
+                Text("macOS may ask to allow incoming connections for TartContainers. Sharing continues after Kiln quits until you stop this container.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.padding(16).modifier(LibraryGlassSurface())
         VStack(alignment: .leading, spacing: 12) {
