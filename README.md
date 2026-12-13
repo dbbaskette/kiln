@@ -3,8 +3,10 @@
 </h1>
 
 <p align="center">
-  <strong>Run macOS and Linux desktops, launch containers and test your code on Apple silicon.</strong>
+  <strong><a href="https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796">▶ Watch Kiln in 60 seconds</a></strong> &nbsp; · &nbsp; VMs, containers, local CI and agent workspaces
 </p>
+
+https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
@@ -16,7 +18,7 @@
   <a href="#reference">Reference</a>
 </p>
 
-**Kiln** brings [Tart](https://tart.run/) virtual machines and Linux containers into one native Mac app. Clone a clean desktop, run a service or share a port with another device on your network.
+**Kiln** brings [Tart](https://tart.run/) virtual machines and Linux containers into one native app for Apple silicon. Clone a clean desktop, run a service or share a port with another device on your network.
 
 Use either library on its own. For development, [run local CI](#local-ci) in fresh VMs and containers or [give Codex or Claude Code a workspace](#agent-workspaces). You can get started without Docker Desktop or an AI account.
 
