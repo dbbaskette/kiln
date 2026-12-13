@@ -1,4 +1,4 @@
-"""Inventory for Studio-owned public downloads and a guest-scoped Maven Central mirror."""
+"""Inventory for Kiln-owned public downloads and a guest-scoped Maven Central mirror."""
 import base64
 from collections import defaultdict
 import hashlib

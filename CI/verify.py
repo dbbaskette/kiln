@@ -492,7 +492,8 @@ class Verify(ci.Pipeline):
         if config.get("security", "off") == "off":
             config["security"] = "report"
         super().__init__(Path(project["path"]), config, "full", directory, project["id"])
-        self.record.update(mode="verify", steps=[], detail="Verification", execution=None)
+        self.record.update(mode="verify", steps=[], detail="Verification", execution=None,
+                           agentReview=self.author!="human" or bool(self.patch_source))
         self.save()
 
     def watch(self):
@@ -559,7 +560,9 @@ class Verify(ci.Pipeline):
                 if self.options["benchmark"]:
                     first = next((s for s in self.plan if not s.get("scan") and not s.get("guest")), None)
                     ci.check(first, "Benchmark needs a normal pipeline step.")
-                    self.plan.append(dict(first, name="Benchmark", run=self.options["benchmark"]))
+                    benchmark=dict(first, name="Benchmark", run=self.options["benchmark"])
+                    benchmark.pop("secrets",None)
+                    self.plan.append(benchmark)
                 if self.options["visual"] and self.options["browser"]:
                     self.plan.append(browser_step(self.options))
                 if self.options["visual"] and self.options["native"]:
@@ -658,6 +661,7 @@ class Verify(ci.Pipeline):
                 for uid in self.record["owned"].copy():
                     self.close(uid)
                 self.services.clear()
+                self.record["agentReview"]=True
                 correction(self, report, self.source)
                 continue
             ci.check(report["verdict"] in ("checks-only", "pass"), "Review needs attention.")
@@ -688,6 +692,7 @@ def run(project, request, parent=None):
         job = Verify(project, directory, request)
         if parent:
             job.parent = parent
+            job.record["agentReview"]=True
             parent.record["verifyID"] = directory.name
             parent.save()
         old = {}

@@ -1,14 +1,14 @@
 # Connecting to local test VMs
 
-Select a VM with one click, then choose **Open desktop** for a running VM. Tart Studio
+Select a VM with one click, then choose **Open desktop** for a running VM. Kiln
 finds the process holding that VM's configuration lock and asks macOS to activate
-its existing Tart window. Run Tart Studio in the foreground when connecting.
+its existing Tart window. Run Kiln in the foreground when connecting.
 
 **More → Screen Sharing & SSH** provides network connections, with DHCP, ARP,
 or guest-agent IP discovery. The corresponding service must already be enabled
 inside the guest. Headless VMs use these network connections.
 
-Before opening Screen Sharing, Tart Studio asks the guest agent whether
+Before opening Screen Sharing, Kiln asks the guest agent whether
 anything is listening on port 5900. If nothing is, it explains that Screen
 Sharing is off in the guest instead of opening the Screen Sharing app to a
 connection error. Without a guest agent (Linux, or still booting) it opens
@@ -23,10 +23,10 @@ serves the display from the host instead and needs no guest setting.
 
 ## Clipboard
 
-Clipboard sharing is a launch option. Tart Studio detects a running process's
+Clipboard sharing is a launch option. Kiln detects a running process's
 `--no-clipboard` flag and displays an explanation in the VM details. Remove the
 flag from the CI launcher on its next run, or enable **Share clipboard** when
-starting through Tart Studio. This does not restart a running CI VM.
+starting through Kiln. This does not restart a running CI VM.
 Sharing defaults to on for new and older saved configurations. The running VM's
 details show the actual launcher setting, separately from the next-start setting.
 
@@ -40,14 +40,14 @@ preferences contain only a Keychain reference. Existing password text files can
 be imported without copying their contents through the clipboard.
 
 A saved login only stores a username and password in Keychain; it never creates
-an account in the guest. While a macOS VM is running, Tart Studio reads the
+an account in the guest. While a macOS VM is running, Kiln reads the
 guest's local accounts through the guest agent (`dscl . -list /Users UniqueID`,
 UID 501 and up). If the username isn't one of them, Guest login says so, lists
 the real accounts with a button to use each, and won't save or sign in with it.
 The Overview's Guest login section shows the same warning for a login saved
 earlier. When the VM is stopped or the agent can't answer, nothing is checked.
 
-Clones created through Tart Studio inherit their source's saved login. Editing
+Clones created through Kiln inherit their source's saved login. Editing
 a clone's login gives it a separate credential, preserving the base and siblings.
 Existing clones can select **Use saved login from**. Forgetting a login removes
 the reference; the Keychain entry is deleted when no VM references it.
@@ -64,7 +64,7 @@ With clipboard sharing on, a running guest also receives it.
 
 **New virtual machine → Install macOS** has **Create an administrator account**,
 on by default when this Mac runs macOS 27. Enter a full name, a lowercase
-username and a password. Tart Studio saves that login in Keychain, then starts
+username and a password. Kiln saves that login in Keychain, then starts
 the VM with Tart's first-boot provisioning (`--provisioning-opts`). macOS creates
 the account instead of showing Setup Assistant, and the first account macOS
 creates is always an administrator. You can also turn on automatic login and
@@ -84,17 +84,17 @@ controls require the guest agent running as the saved account and verify the
 result after applying it. These settings do not unlock an already-locked session.
 
 **Sign in with saved password on start or connect** unlocks an existing macOS
-session. Tart Studio verifies the locked guest account through the guest agent,
+session. Kiln verifies the locked guest account through the guest agent,
 then sends physical keyboard events only to that VM's Tart process. It does not
-use the clipboard. Enable Tart Studio under macOS Privacy & Security →
+use the clipboard. Enable Kiln under macOS Privacy & Security →
 Accessibility (called **Device Control and Data Access** on macOS 27) using
 **Enable keyboard access**. **Sign in now** is available in
 Guest login, and the Open desktop button performs the same action automatically.
 
 Local builds are ad-hoc signed. Rebuilding can invalidate macOS's saved permission
 even while its switch remains enabled. If access is rejected after a rebuild,
-remove only Tart Studio from that permission list, add the current
-`/Applications/Tart Studio.app` again, enable it, and reopen the app.
+remove only Kiln from that permission list, add the current
+`/Applications/Kiln.app` again, enable it, and reopen the app.
 
 This currently supports printable passwords with a U.S. guest keyboard layout.
 The guest must already have a logged-in account (automatic boot login handles

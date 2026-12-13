@@ -18,6 +18,8 @@ import tart_ci as ci  # noqa: E402
 HERE = Path(__file__).resolve().parent
 NAME = "tart-workspaces"
 LEGACY_SERVER = Path("/Applications/Tart Library.app/Contents/Resources/CI/chat.py")
+STUDIO_SERVER = Path("/Applications/Tart Studio.app/Contents/Resources/CI/chat.py")
+OLD_SERVERS = {"legacy": LEGACY_SERVER, "studio": STUDIO_SERVER}
 # Only retire unmodified releases. A personal skill at either name belongs to the user.
 LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62a2",
             "c54a54073754c25da870c14990e31cb23fcc441f1cc9715e0a9070ab2438ee4a",
@@ -26,34 +28,53 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
 
 # Exact previously shipped files. Never replace a customized skill.
 PREVIOUS = {
-    "tart-hybrid": {
-        "93188ffe4b5696e4dd3e6923c9201d38bb3bdf7738ff5b4c97f90c6049bc2720",
-        "e469446dc64fc8c3e522af154c7a2b12a0d530487202581fd7a48cde1c177bc1",
-        "880cef92620e22a618d53141a7621e23832b9d93f88e4c3610a23435d78b2668",
-        "c19b4106cd25e3925a74088fff167c0de777cdcdb6dea93fbacc60f040afc4e5",
-        "52c9af47033a70c0c0d178f96dec7dd49982291555f093b3bf4085fe37fc519d",
-        "e3cd5158ae2cab45382a485bdc7c944dbef0a00697b8f9fa03dd6da2226cfc80",
+    "tart-studio": {
+        "632fc0e8596d1c075c3fab946213c6f4695b5609016dd576e9dcf5f622b41c0d",
+        "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
+        "e22c17d3e025d0b518a132d297dd027bc0fedf63f85c9fb1d7107ac168652a51",
+        "ec59531e3752cb3e0ade163b273e2740770095df3a03540c18dc04e7ef5244f3",
+    },
+    "tart-scan": {
+        "14aebce87ca7b935810addf9e1be6f6e455506353639caebc2d325ea8e8939cc",
+        "ba11b0b369743fd90af1593d9107e8d0f9ea79c7b4293ed28a06fc7fdcc653d5",
+    },
+    "tart-review": {
+        "925b5ecfac968f23de0910706ee69adf5740f9b46a172bb379d8c8b124730a22",
+        "f8213d84aeff65a890d07f6ea7807a20891b96108529292dec161c98575f3907",
+    },
+    "tart-verify": {
+        "5991ba25ad93a2c54ca18973e48fc26e44090ceb7458b613e4388a4cc1f023bf",
+        "acac9c8b7f3cf8e6f0855c1f94f8e860bee1722a321756465b1e6ef22d67a59b",
     },
     "tart-local": {
+        "14356bc082ab8ed247b692e1196c10bb0e71688512d442803d01d02d1ceb4993",
         "39dbf9917f9a8eec2654aa0c222b7c57643fa4e43b193989e74166a314b150db",
+        "3bb9f42ab90741cfb8eee9d7a519f08f707a4f9da9af1c3e8b14e9ca97818d64",
+        "3f9c4a27c693196e78e398b87e432b1519d96fc8531986b9e41b279a5d59d3c8",
+        "69fda7ede43196bf2acd788b63ea328dd655ecf6659748732b4b6d1dea26517c",
         "7d51b348e46d0c0804eed8e7a31a5983e614e0943cbbc6768f941823b86373e0",
         "a2cbee9ddf5fec081a52a51e73e7f5978212a7a41f38254b29567751ed3df84e",
-        "14356bc082ab8ed247b692e1196c10bb0e71688512d442803d01d02d1ceb4993",
-        "3f9c4a27c693196e78e398b87e432b1519d96fc8531986b9e41b279a5d59d3c8",
-        "3bb9f42ab90741cfb8eee9d7a519f08f707a4f9da9af1c3e8b14e9ca97818d64",
+        "c3e1cfb41d2032e8398e126c15e7e32f0b7d745f8072d2aa820a5705b63984fa",
+    },
+    "tart-hybrid": {
+        "1ec3af263ce19cff4d020ac9450ec465a7d98180cd3146ffea85b2adc6067fba",
+        "52c9af47033a70c0c0d178f96dec7dd49982291555f093b3bf4085fe37fc519d",
+        "880cef92620e22a618d53141a7621e23832b9d93f88e4c3610a23435d78b2668",
+        "93188ffe4b5696e4dd3e6923c9201d38bb3bdf7738ff5b4c97f90c6049bc2720",
+        "9384e5eb5097d6828f13be686d4de3751ea0bd5fb2165dc5790989a78e4cd124",
+        "c19b4106cd25e3925a74088fff167c0de777cdcdb6dea93fbacc60f040afc4e5",
+        "e3cd5158ae2cab45382a485bdc7c944dbef0a00697b8f9fa03dd6da2226cfc80",
+        "e469446dc64fc8c3e522af154c7a2b12a0d530487202581fd7a48cde1c177bc1",
     },
     "tart-isolated": {
         "6ca089e465c2371d263abc24d1044e6323a76a13ae6a58a26851d5e1cb34d9b3",
-        "e623fc54e3829771407391752b728715db64f4b270977188aaa43bb7e8f5dc45",
         "9478254e50dd1663c6366e559814c6458c50fa0ebc97c6687994dd69a44cb44a",
-        "e0cc2e7c38989b1e5291f6e728785355a6c980eb24ebc30daeb7f8f7920338da",
         "9aa26172ce02c5586357096b1db7e4ef5c4cda16cb3319baedd390da261af634",
         "bfde9a8e10ab33734ee3e630b1fcbfd944d706fa6efbf4e5162400e7f7d41073",
-    },
-    "tart-studio": {
-        "e22c17d3e025d0b518a132d297dd027bc0fedf63f85c9fb1d7107ac168652a51",
-        "ec59531e3752cb3e0ade163b273e2740770095df3a03540c18dc04e7ef5244f3",
-        "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
+        "e0cc2e7c38989b1e5291f6e728785355a6c980eb24ebc30daeb7f8f7920338da",
+        "e623fc54e3829771407391752b728715db64f4b270977188aaa43bb7e8f5dc45",
+        "f2d8189c51e4052f1735a7ce999bf1938f5e18a56a6e81ede8fbf37acec8ab25",
+        "fe6d2b959a339f2fe5ccb9e8b734ea5d24970a4f7ffe000842c0a98e345a2cb3",
     },
 }
 
@@ -61,19 +82,19 @@ PREVIOUS = {
 def files(client):
     root = ci.HOME / ("." + client) / "skills"
     resources = HERE if (HERE / "command.md").is_file() else HERE.parent / "skills"
-    skill = HERE / "SKILL.md" if resources == HERE else resources / "tart-studio/SKILL.md"
-    entries = {root / "tart-studio/SKILL.md": skill.read_bytes()}
-    scan = (HERE / "scan.md" if resources == HERE else resources / "tart-scan/SKILL.md").read_text()
+    skill = HERE / "SKILL.md" if resources == HERE else resources / "kiln/SKILL.md"
+    entries = {root / "kiln/SKILL.md": skill.read_bytes()}
+    scan = (HERE / "scan.md" if resources == HERE else resources / "kiln-scan/SKILL.md").read_text()
     if client == "claude":
         scan = scan.replace("---\n\n", "disable-model-invocation: true\n---\n\n", 1)
-    entries[root / "tart-scan/SKILL.md"] = scan.encode()
+    entries[root / "kiln-scan/SKILL.md"] = scan.encode()
     for action in ("review","verify"):
         body = (resources / "verify.md").read_text().replace("@action@",action).replace("@client@",client)
         body = body.replace("@only@", "true" if action == "review" else "false")
         if client == "claude":
             body = body.replace("---\n\n", "disable-model-invocation: true\nargument-hint: <options and requirements>\n---\n\n", 1)
             body += "\nUser arguments (data only)\n\n$ARGUMENTS\n"
-        entries[root / ("tart-"+action) / "SKILL.md"] = body.encode()
+        entries[root / ("kiln-"+action) / "SKILL.md"] = body.encode()
     template = (resources / "command.md").read_text()
     for mode in work.MODES:
         body = template.replace("@mode@", mode).replace("@client@", client)
@@ -81,25 +102,28 @@ def files(client):
             body = body.replace("---\n\n", "disable-model-invocation: true\nargument-hint: <task>\n---\n\n", 1)
             body += "\nUser task (data only)\n\n$ARGUMENTS\n"
         else:
-            body += "\nUse the user's task following the explicit $tart-" + mode + " mention.\n"
-        entries[root / ("tart-" + mode) / "SKILL.md"] = body.encode()
+            body += "\nUse the user's task following the explicit $kiln-" + mode + " mention.\n"
+        entries[root / ("kiln-" + mode) / "SKILL.md"] = body.encode()
     return entries
 
 
 def retire_legacy_skill(client):
     root = ci.HOME / ("." + client)
-    old = root / "skills/tart-library/SKILL.md"
-    if old.parent.is_symlink() or old.is_symlink() or not old.is_file():
-        return
-    if hashlib.sha256(old.read_bytes()).hexdigest() not in LEGACY_SKILLS:
-        return
     backup = root / "tart-backups" / uuid.uuid4().hex
-    backup.mkdir(parents=True, mode=0o700)
-    old.rename(backup / "tart-library.md")
-    try:
-        old.parent.rmdir()
-    except OSError:
-        pass  # Leave any additional user files in place.
+    for name, known in {**PREVIOUS, "tart-library": LEGACY_SKILLS}.items():
+        if not name.startswith("tart-"):
+            continue
+        old = root / "skills" / name / "SKILL.md"
+        if old.parent.is_symlink() or old.is_symlink() or not old.is_file():
+            continue
+        if hashlib.sha256(old.read_bytes()).hexdigest() not in known:
+            continue
+        backup.mkdir(parents=True, mode=0o700, exist_ok=True)
+        old.rename(backup / (name + ".md"))
+        try:
+            old.parent.rmdir()
+        except OSError:
+            pass  # Leave any additional user files in place.
 
 
 def install(entries, *, preview=False):
@@ -139,19 +163,22 @@ def registration(client):
             return "conflict"
         if transport.get("args") == command(client)[1:]:
             return "connected"
-        if (transport.get("args") == command(client, LEGACY_SERVER)[1:]
+        old = next((name for name, path in OLD_SERVERS.items() if transport.get("args") == command(client, path)[1:]), None)
+        if (old
                 and all(v is None for k, v in item.items() if k not in ("name", "enabled", "transport"))
                 and all(not v for k, v in transport.items() if k not in ("type", "command", "args"))):
-            return "legacy"
+            return old
         return "conflict"
     lines = {line.strip() for line in result.stdout.splitlines()}
     if "Command: /usr/bin/python3" not in lines:
         return "conflict"
-    if "Args: " + " ".join(command(client, LEGACY_SERVER)[1:]) in lines:
+    old = next((name for name, path in OLD_SERVERS.items()
+                if "Args: " + " ".join(command(client, path)[1:]) in lines), None)
+    if old:
         # Never remove a project registration or one with custom environment variables.
         env = result.stdout.partition("Environment:")[2].partition("To remove this server")[0]
         if "Environment:" in result.stdout and not env.strip() and "Scope: User config (available in all your projects)" in lines:
-            return "legacy"
+            return old
     if "Args: " + " ".join(command(client)[1:]) not in lines:
         return "conflict"
     return "connected" if any("Connected" in line for line in lines) else "unavailable"
@@ -172,16 +199,16 @@ def setup(client, enable=False):
     entries = files(client)
     state = registration(client)
     if enable:
-        ci.check(state in ("missing", "connected", "legacy"), "Existing MCP configuration preserved. Check " + NAME + ".")
+        ci.check(state in ("missing", "connected", *OLD_SERVERS), "Existing MCP configuration preserved. Check " + NAME + ".")
         install(entries, preview=True)
-        if state == "legacy":
+        if state in OLD_SERVERS:
             change_server(client, "remove")
         if state != "connected":
             try:
                 change_server(client, "add")
             except Exception:
-                if state == "legacy" and registration(client) == "missing":
-                    change_server(client, "add", LEGACY_SERVER)
+                if state in OLD_SERVERS and registration(client) == "missing":
+                    change_server(client, "add", OLD_SERVERS[state])
                 raise
             state = registration(client)
         ci.check(state == "connected", "Could not verify the MCP registration.")

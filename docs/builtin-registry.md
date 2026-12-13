@@ -25,9 +25,9 @@ The 4 MB, single-transfer push with cache population completed. The registry ret
 
 ## Fallback recommendation: built-in server
 
-Keep stock Tart's OCI-backed stacked clone path. In the GUI, **Create stacked clone** on a local VM should be one action: Tart Studio snapshots the stopped VM, turns that snapshot into a local OCI image, and invokes Tart's existing stacked clone command. The user sees the clone and its immutable base reference. They do not have to manage a registry or run push manually.
+Keep stock Tart's OCI-backed stacked clone path. In the GUI, **Create stacked clone** on a local VM should be one action: Kiln snapshots the stopped VM, turns that snapshot into a local OCI image, and invokes Tart's existing stacked clone command. The user sees the clone and its immutable base reference. They do not have to manage a registry or run push manually.
 
-If the current registry cannot be made reliable, build a native OCI Distribution server into Tart Studio so Docker and Apple container are unnecessary. For local publication, write encoded OCI blobs straight into the server's on-disk store instead of sending them through an HTTP upload. Keep HTTP push support for Tart and other clients. This achieves **no upload**, but OCI encoding, disk storage, and Tart's subsequent loopback pull/cache work still occur.
+If the current registry cannot be made reliable, build a native OCI Distribution server into Kiln so Docker and Apple container are unnecessary. For local publication, write encoded OCI blobs straight into the server's on-disk store instead of sending them through an HTTP upload. Keep HTTP push support for Tart and other clients. This achieves **no upload**, but OCI encoding, disk storage, and Tart's subsequent loopback pull/cache work still occur.
 
 A true stacked clone that directly references a local disk without OCI would require a change to Tart. It is a possible later optimization, not part of the first registry implementation.
 
@@ -68,7 +68,7 @@ Direct publication is a local filesystem operation, not an HTTP PUT to localhost
 
 ### 3. Native OCI server and store
 
-Run an OCI Distribution HTTP server on 127.0.0.1:5001 while Tart Studio is running. Store data under ~/Library/Application Support/Tart Library/Registry/, separate from Tart VMs and the existing ~/TartRegistry/data. Use content-addressed blob files and a transactional SQLite index for repositories, tags, manifest digests, blob references, upload sessions, and publication jobs.
+Run an OCI Distribution HTTP server on 127.0.0.1:5001 while Kiln is running. Store data under ~/Library/Application Support/Tart Library/Registry/, separate from Tart VMs and the existing ~/TartRegistry/data. Use content-addressed blob files and a transactional SQLite index for repositories, tags, manifest digests, blob references, upload sessions, and publication jobs.
 
 A tag is an atomic pointer to a manifest digest. Keep manifest bytes verbatim. A publication job has a stable ID and an input fingerprint covering source snapshot, repository, tag, and encoder version. Retrying the same job resumes or returns its result; reusing its ID with different inputs fails. Persist intent before writing blobs. After interruption, reconcile uncertain results before retrying. Failed jobs cannot replace an existing tag.
 

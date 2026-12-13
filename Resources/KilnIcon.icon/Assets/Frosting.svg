@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(512 546) scale(.66) translate(-512 -512)"><g transform="rotate(-10 512 512)"><path d="M356 228 Q384 201 422 222 Q459 199 490 220 Q526 198 563 222 Q601 200 640 221 Q701 205 702 268 L704 728 Q701 771 661 765 Q625 792 588 771 Q551 793 510 772 Q467 794 430 771 Q389 789 356 767 Q316 776 320 724 L320 279 Q311 232 356 228Z" fill="#ff85bb"/><path d="M355 239 Q385 222 423 240 Q460 216 490 237 Q525 215 564 240 Q601 218 640 239 Q681 225 685 271" fill="none" stroke="#ffd5e7" stroke-width="12" stroke-linecap="round"/></g></g>
+</svg>

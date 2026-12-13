@@ -69,14 +69,17 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(r["cleaned"])
 
     def test_environment_file(self):
-        file = self.repo / ".tart-studio.yml"
+        file = self.repo / ".kiln.yml"
         file.write_text(
             "environment:\n  services: ['postgres:17']\n  application:\n    runtime: node:22\n    port: 3000\n    command: npm start\n  lifecycle:\n    idleTimeout: 6m\n"
         )
         config, port, timeout = studio.env_config(self.project)
         self.assertEqual((port, timeout), (3000, 6))
         self.assertEqual(config["services"]["postgres"]["port"], 5432)
-        file.write_text(file.read_text().replace("3000", "70000"))
+        legacy = file.with_name(".tart-studio.yml")
+        file.rename(legacy)
+        self.assertEqual(studio.env_config(self.project)[1], 3000)
+        file.write_text(legacy.read_text().replace("3000", "70000"))
         with self.assertRaises(ci.Issue):
             studio.env_config(self.project)
 

@@ -1,6 +1,6 @@
-# Local CI in Tart Studio
+# Local CI in Kiln
 
-Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **Local CI → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
+Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **Projects → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
 
 ![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
 
@@ -22,11 +22,11 @@ Choose **All runs** to search local jobs, previous Mac test suite runs, and GitH
 
 ### Verify and reproduce
 
-[Studio Verify](studio-verify.md) adds a full run with a Trivy report, optional independent review and visual or performance checks. Ordinary Quick, Full and Release runs retain eligible failed source snapshots locally for seven days by default. Review **Resources** to disable retention before testing sensitive projects. Explicit checkpoints persist separately. **Reproduce** tests the saved inputs. A new ordinary run captures current files. Long-running development environments have a separate lease and count against the Linux memory budget.
+[Kiln Verify](studio-verify.md) adds a full run with a Trivy report, optional independent review and visual or performance checks. Ordinary Quick, Full and Release runs retain eligible failed source snapshots locally for seven days by default. Review **Resources** to disable retention before testing sensitive projects. Explicit checkpoints persist separately. **Reproduce** tests the saved inputs. A new ordinary run captures current files. Long-running development environments have a separate lease and count against the Linux memory budget.
 
 ## Define a pipeline
 
-Tart Studio recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
+Kiln recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
 
 ```yaml
 base: tanzu-brand-golden-gate-base
@@ -64,7 +64,7 @@ artifacts:
 Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 applications via Rosetta. A Mac step accepts either a shell command in `run` or a path in `guest`. A guest script uses the shared suite's read-only source and writable results mounts and writes PASS to `result.txt` on success. Mac resources come from the base. Each step gets a fresh guest and a fresh copy of source, so install dependencies in each step. For a build and test that need the same directory, use a single multiline shell command. Standard shell exit status applies. Use explicit checks for pipelines and background processes.
 
 - Linux checks require the bundled engine on Apple silicon, macOS 26+, an image with `/bin/sh`, and common shell utilities. Each has a disposable 4 GiB sparse disk. Use `$CI_RESULTS` for reports and large outputs. The sidebar hides CI-owned containers to prevent accidental edits.
-- Mac checks require Tart, Node, a stopped test base with Tart Guest Agent, and the shared runner at `~/Projects/macos-test-suite/scripts/tart-test-vm.sh` or `TART_CI_SUITE`. The project’s own Swift build needs a base with full Xcode. Installing Tart Studio does not provision Xcode or modify bases.
+- Mac checks require Tart, Node, a stopped test base with Tart Guest Agent, and the shared runner at `~/Projects/macos-test-suite/scripts/tart-test-vm.sh` or `TART_CI_SUITE`. The project’s own Swift build needs a base with full Xcode. Installing Kiln does not provision Xcode or modify bases.
 - Jobs have network access. Use trusted repositories and images, synthetic data, and bases without personal sign-ins. Services start on first use, persist through the run and stop during cleanup. Put `services: false` on steps that do not need them. A TCP listener must respond before the step starts. Check application-level readiness in your test if necessary.
 - Use `WEB_HOST` and `WEB_PORT` for a service named web, or the corresponding uppercase name for any other service. Each client gets a temporary port bound to its VM network bridge. The relay accepts traffic from that guest IP. No LAN port is published. This does not isolate a guest from the rest of your network.
 - The postgres preset supplies `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a generated `PGPASSWORD`. Redis uses `REDIS_HOST`, `REDIS_PORT` and a generated `REDIS_PASSWORD` with the default command. Service `env` accepts a string map and `command` accepts an argument array. Never save production credentials in pipeline files.
@@ -73,11 +73,11 @@ Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 app
 
 ## Package Library
 
-Open **Local CI → Package Library** to inspect public downloads across projects. Expand rows to see the cached versions, dates and sizes or copy an npm specifier or Maven coordinate. The storage bar includes index data and registry metadata. Use **Refresh** after a command-line run.
+Open **Manage → Package Library** to inspect public downloads across projects. Expand rows to see the cached versions, dates and sizes or copy an npm specifier or Maven coordinate. The storage bar includes index data and registry metadata. Use **Refresh** after a command-line run.
 
 The Hybrid npm helper has a separate shared cache for public registry metadata and tarballs under `CI/cache/public-npm/node22`. Only the lockfile helper mounts it. A temporary relay on the guest’s private bridge forwards HTTPS to `registry.npmjs.org:443` and closes after each operation. The guest verifies the registry certificate. Version lookups query npm online and clean installs reuse cached downloads. No installed modules are shared. Setting `cache: false` bypasses it. Regular npm test steps keep their own project caches.
 
-For Maven, leave caching enabled and use Studio’s suggested image.
+For Maven, leave caching enabled and use Kiln’s suggested image.
 
 ```yaml
 cache: true
@@ -87,21 +87,25 @@ steps:
     run: mvn -B verify
 ```
 
-Studio generates temporary Maven settings for official Maven 3.9 image tags. Only Central is mirrored. The guest reads over HTTP on its private VM bridge. Studio accepts requests only from the current guest, retrieves files over HTTPS from Maven Central and keeps one copy per release path under `CI/cache/public-maven/central`. The guest never mounts that directory. Checksums, POMs and JARs count as separate files in the step’s hit and download totals. Snapshots and repository metadata are fetched fresh. Locally installed artifacts stay in the disposable guest. The mirror shuts down on exit.
+Kiln generates temporary Maven settings for official Maven 3.9 image tags. Only Central is mirrored. The guest reads over HTTP on its private VM bridge. Kiln accepts requests only from the current guest, retrieves files over HTTPS from Maven Central and keeps one copy per release path under `CI/cache/public-maven/central`. The guest never mounts that directory. Checksums, POMs and JARs count as separate files in the step’s hit and download totals. Snapshots and repository metadata are fetched fresh. Locally installed artifacts stay in the disposable guest. The mirror shuts down on exit.
 
 Other images, steps specifying custom Maven settings or `MAVEN_ARGS`, and projects with `.mvn/maven.config` retain project-scoped caches. Set `cache: false` or turn off dependency caching in **Pipeline** to bypass both public stores. macOS guests and GitHub runner VMs use their own tools.
 
-**Scan Cache** builds a temporary CycloneDX inventory from all indexed npm tarballs and Maven releases, even when filtered. Trivy checks known high and critical vulnerabilities in those versions. Studio verifies that every expected name and version appears in the scanner output. Empty inventories and incomplete reports do not replace the baseline. The scanner sees the inventory and its own database. It never mounts or executes the archives. This check excludes project-private caches, registry metadata, the Mac’s own package directories, secrets and malware.
+**Scan Cache** builds a temporary CycloneDX inventory from all indexed npm tarballs and Maven releases, even when filtered. Trivy checks known high and critical vulnerabilities in those versions. Kiln verifies that every expected name and version appears in the scanner output. Empty inventories and incomplete reports do not replace the baseline. The scanner sees the inventory and its own database. It never mounts or executes the archives. This check excludes project-private caches, registry metadata, the Mac’s own package directories, secrets and malware.
 
 **Findings** matches the exact package and installed version from the latest cache scan and each project’s latest saved Trivy scan. Run a new scan to include version details in older reports. Run **Scan Cache** again after downloads change. A resolved finding may mean a version left the cache.
 
 Use **Manage** to clear npm or Maven downloads for all projects when jobs are idle. This leaves project caches, the Trivy database and your Mac’s own package directories alone. The CLI supports `"$ci" packages`, `"$ci" clear-packages npm` and `"$ci" clear-packages Maven`. The clear commands delete the selected shared downloads immediately.
 
+## Keychain credentials
+
+Open **Manage → Kiln Secrets** to create a credential, then attach its reference to a Linux step. Local CI, development environments and managed agent checks have separate grants. Protected steps skip package caches. [See the YAML examples and access checklist](studio-secrets.md#use-in-a-project).
+
 ## Trivy
 
-In Codex run `$tart-scan`, in Claude Code run `/tart-scan`, or use `"$ci" run "$PWD" scan` at the Git root. The CLI returns totals by severity and the first 50 findings, with the full summary in `results/01/findings.json`. The scan works without registration or a test command.
+In Codex run `$kiln-scan`, in Claude Code run `/kiln-scan`, or use `"$ci" run "$PWD" scan` at the Git root. The CLI returns totals by severity and the first 50 findings, with the full summary in `results/01/findings.json`. The scan works without registration or a test command.
 
-Open **Local CI → Security**. Pick a project and choose **Scan now**, use **Scan folder** on a trusted Git checkout without registration, or choose **Package Library** for the shared cache. From a project, **Scan** opens the same view. **Review findings** opens a specific report from run history.
+Open **Quality → Security**. Pick a project and choose **Scan now**, use **Scan folder** on a trusted Git checkout without registration, or choose **Package Library** for the shared cache. From a project, **Scan** opens the same view. **Review findings** opens a specific report from run history.
 
 The **Policy** button opens Pipeline. These settings apply to Full CI and Release Test. Quick Test skips scanning. Standalone project scans still evaluate a saved blocking policy.
 
@@ -122,10 +126,10 @@ The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/triv
 
 ## Coding assistants and Terminal
 
-Open [**Local CI → Agent workspaces**](agent-workspaces.md) to connect Codex or Claude Code. Start tasks in chat with `$tart-hybrid` or `/tart-hybrid`. Use the [general skill](../skills/tart-studio/SKILL.md) to inspect pipelines, run checks and summarize failures in your existing chat. Existing custom skills are preserved.
+Open [**Agents → Agent workspaces**](agent-workspaces.md) to connect Codex or Claude Code. Start tasks in chat with `$kiln-hybrid` or `/kiln-hybrid`. Use the [general skill](../skills/kiln/SKILL.md) to inspect pipelines, run checks and summarize failures in your existing chat. Existing custom skills are preserved.
 
 ```sh
-ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
 "$ci" detect "$PWD"
 "$ci" add "$PWD"
 "$ci" plan "$PWD" full

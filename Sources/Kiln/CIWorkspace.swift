@@ -1,0 +1,384 @@
+import AppKit
+import SwiftUI
+
+struct CIActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 15).padding(.vertical, 7)
+            .background(LibraryTheme.action.gradient, in: Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.45)
+    }
+}
+
+private func statusColor(_ status: String) -> Color {
+    switch status {
+    case "Passed": return LibraryTheme.mint
+    case "Running", "Allocated": return .blue
+    case "Cleanup failed", "Failed", "Runner error": return .red
+    case "Interrupted", "Cleaning", "Queued": return .orange
+    default: return .secondary
+    }
+}
+
+struct RunMark: View {
+    let status: String
+    var body: some View {
+        Image(systemName: symbol).symbolRenderingMode(.hierarchical)
+            .foregroundStyle(statusColor(status)).accessibilityLabel(status)
+    }
+    var symbol: String {
+        switch status {
+        case "Passed": return "checkmark.circle.fill"
+        case "Running", "Allocated": return "play.circle.fill"
+        case "Failed", "Runner error", "Cleanup failed": return "xmark.circle.fill"
+        case "Recycled", "Cleaning": return "arrow.triangle.2.circlepath.circle.fill"
+        case "Skipped": return "minus.circle"
+        case "Waiting": return "circle.dotted"
+        default: return "clock.fill"
+        }
+    }
+}
+
+struct CIWorkspace: View {
+    @ObservedObject var desk: CIDesk
+    let query: String
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var control = ""
+    @State private var confirm = false
+    @State private var reviewing: CIRun?
+    @State private var remove = false
+    @State private var clearCache = false
+    private var agent: CIRunner { desk.snapshot.agent }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if desk.selection == "lab" { DeveloperLab(desk:desk) } else if desk.selection == "mcp" {
+                ToolProfiles(desk:desk,query:query)
+            } else if desk.selection == "secrets" {
+                StudioSecrets(desk:desk,query:query)
+            } else if desk.selection == "verify" {
+                StudioVerify(desk:desk,query:query)
+            } else if ["Dashboard","Environments","Checkpoints","Data services","Performance","Dependencies","Artifacts","Resources"].contains(desk.selection ?? "") {
+                ProjectHub(desk:desk,query:query)
+            } else if desk.selection == "security" {
+                SecurityCenter(desk: desk, query: query)
+            } else if desk.selection == "packages" {
+                PackageLibrary(desk: desk, query: query)
+            } else if desk.selection == "skills" {
+                AgentWorkspace(desk: desk, query: query)
+            } else {
+                header
+                if let message = desk.error {
+                    HStack {
+                        Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red).lineLimit(3)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("Dismiss") { desk.error = nil }
+                    }
+                }
+                if desk.agentSelected { runner }
+                if let project = desk.project { actions(project) }
+                let runs = desk.runs(query)
+                if desk.snapshot.more == true {
+                    HStack {
+                        Text("Showing recent runs and each project’s latest result").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Load older runs") {
+                            desk.historyLimit *= 2
+                            Task { await desk.refresh() }
+                        }.controlSize(.small)
+                    }
+                }
+                if runs.isEmpty && query.isEmpty && desk.filter == "All" {
+                    empty
+                } else {
+                    history(runs)
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(LibraryBackdrop())
+        .onDisappear { desk.releaseHistory() }
+        .task(id: scenePhase) {
+            guard !desk.preview else { return }
+            while !Task.isCancelled {
+                await desk.refresh()
+                let active = desk.snapshot.runs.contains { $0.active }
+                let delay: UInt64 = scenePhase == .active ? (active ? 1_500_000_000 : 6_000_000_000) : 20_000_000_000
+                try? await Task.sleep(nanoseconds: delay)
+            }
+        }
+        .sheet(item: $reviewing) { PatchReview(desk: desk, run: $0) }
+        .sheet(item: $desk.editing) { project in PipelineEditor(desk: desk, project: project) }
+        .alert("Clear this project’s dependency cache?", isPresented: $clearCache) {
+            Button("Clear cache", role: .destructive) {
+                if let project = desk.project { desk.command(["clear-cache", project.id]) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("The next Linux checks download dependencies again. Images, scans and artifacts stay on disk.") }
+        .alert("Remove this project from Local CI?", isPresented: $remove) {
+            Button("Remove", role: .destructive) {
+                if let project = desk.project { desk.command(["forget", project.id]) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Your repository, run history and GitHub settings are kept.") }
+        .alert("\(control.capitalized) GitHub runner service?", isPresented: $confirm) {
+            Button(control.capitalized) { desk.command(["agent", control]) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(control == "start" ?
+                 "Enable monitoring at login. The controller can use your existing GitHub CLI login to register disposable runners for the listed repositories, even after Kiln quits." :
+                    control == "stop" ? "Disable monitoring at login and shut down the controller. A job arriving during shutdown can be interrupted." :
+                    "Install the bundled controller as a disabled user LaunchAgent using your reviewed local allowlist. Monitoring stays off.")
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(desk.agentSelected ? "GitHub runner" : desk.project?.name ?? "Local CI · All runs")
+                    .font(.system(size: 26, weight: .bold, design: .rounded)).lineLimit(1)
+                Text(subtitle).lineLimit(2).font(.callout).foregroundStyle(.white.opacity(0.88))
+            }
+            Spacer()
+            if let project = desk.project {
+                Button { desk.select("skills") } label: {
+                    Label("Agent workspaces", systemImage: "sparkles")
+                }
+                Button { desk.editingError = nil; desk.editing = project } label: {
+                    Label("Pipeline", systemImage: "slider.horizontal.3")
+                }
+            } else if !desk.agentSelected {
+                Button("Add project…") { desk.add() }
+            }
+        }.buttonStyle(.bordered).environment(\.colorScheme, .dark)
+            .foregroundStyle(.white).padding(.horizontal, 22).frame(height: 99)
+            .background {
+                ZStack(alignment: .trailing) {
+                    Color(red: 0.105, green: 0.087, blue: 0.228)
+                    GuestLandscape(artwork: desk.agentSelected ? .orbit : .harbor).frame(width: 380)
+                        .mask(LinearGradient(colors: [.clear, .white.opacity(0.5), .white], startPoint: .leading, endPoint: .trailing))
+                }.clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+    }
+
+    private var subtitle: String {
+        if desk.agentSelected { return "GitHub queues the job. Your Mac runs it in a one-job VM." }
+        if let project = desk.project {
+            let n = project.steps.count
+            return "\(n) configured check\(n == 1 ? "" : "s")  •  Trivy \(project.scan)  •  Includes uncommitted files"
+        }
+        let active = desk.snapshot.runs.filter { $0.active }.count
+        return active > 0 ? "\(active) local runs in progress  •  GitHub runner \(agent.status.lowercased())" :
+            "Test your working copy here. No commit or push required."
+    }
+
+    private func actions(_ project: CIProject) -> some View {
+        HStack(spacing: 9) {
+            Button { desk.command(["run", project.id, "quick"]) } label: {
+                Label("Quick Test", systemImage: "bolt.fill")
+            }.buttonStyle(CIActionStyle()).disabled(!project.supports("quick"))
+                .help("Run the fast steps against a disposable copy of your changes.")
+            Button { desk.command(["run", project.id, "full"]) } label: {
+                Label("Full CI", systemImage: "play.fill")
+            }.help("Run quick and full steps, including any configured Mac checks.")
+            Button("Release Test") { desk.command(["run", project.id, "release"]) }
+                .disabled(!project.supports("release")).help("Add a release step in Pipeline to enable packaging tests.")
+            Button { desk.startScan(project.id) } label: {
+                Label("Scan", systemImage: "shield.lefthalf.filled")
+            }.disabled(desk.scanning).help("Run Trivy and review changes in Security.")
+            Spacer()
+            Menu {
+                Button("Kiln Verify") { desk.visit("verify",project:project.id) }
+                Button("Dashboard") { desk.visit("Dashboard",project:project.id) }
+                Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
+                Button("Import current settings from disk…") {
+                    Task {
+                        do {
+                            let data = try await CITool.invoke(["detect", project.path])
+                            desk.editingError = nil
+                            desk.editing = try JSONDecoder().decode(CIProject.self, from: data)
+                        } catch { desk.error = error.localizedDescription }
+                    }
+                }
+                Button("Clear dependency cache…") { clearCache = true }
+                Button("Copy pipeline JSON") { copy(project.text) }
+                Divider()
+                Button("Remove from Local CI…", role: .destructive) { remove = true }
+            } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+        }.controlSize(.regular)
+    }
+
+    private func history(_ runs: [CIRun]) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Run history").font(.headline)
+                Text("\(runs.count)").foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                Picker("Filter", selection: $desk.filter) {
+                    ForEach(["All", "Active", "Issues"], id: \.self) { Text($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 195)
+            }
+            if let selected = runs.first(where: { $0.id == desk.selectedRun }) ?? runs.first {
+                HSplitView {
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(runs) { run in
+                                Button { desk.selectedRun = run.id } label: {
+                                    HStack(alignment: .top, spacing: 9) {
+                                        RunMark(status: run.status).font(.title3)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack {
+                                                Text(desk.project == nil ? run.name : run.title).fontWeight(.semibold)
+                                                Spacer()
+                                                Text(run.duration).monospacedDigit().foregroundStyle(.secondary)
+                                            }
+                                            Text((desk.project == nil ? run.title + "  •  " : "") + Date(timeIntervalSince1970: run.started).formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption).foregroundStyle(.secondary)
+                                            Text(run.patch == nil ? run.status : "Review changes").font(.caption.weight(.semibold)).foregroundStyle(statusColor(run.status))
+                                        }
+                                    }.lineLimit(1).padding(10).contentShape(Rectangle())
+                                        .background(selected.id == run.id ? LibraryTheme.berry.opacity(0.10) : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 11))
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(.trailing, 9)
+                    }.frame(minWidth: 200, idealWidth: 262, maxWidth: 340)
+                    runPanel(selected).padding(.leading, 14).frame(minWidth: 345)
+                }
+            } else {
+                Text("No runs match this filter.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func runPanel(_ run: CIRun) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                RunMark(status: run.status).font(.title2)
+                Text(run.title).font(.title3.bold())
+                Text(run.status).foregroundStyle(statusColor(run.status))
+                Spacer()
+                if run.active {
+                    Button("Cancel", role: .destructive) { desk.command(["cancel", run.id]) }
+                } else if run.local && run.cleaned == false {
+                    Button("Retry cleanup") { desk.command(["recover", run.id]) }
+                }
+                Button { NSWorkspace.shared.open(URL(fileURLWithPath: run.directory)) } label: {
+                    Label("Results", systemImage: "folder")
+                }.help("Open logs and artifacts in Finder")
+            }.lineLimit(1)
+            if run.mode == "verify" || run.verifyID != nil {
+                Button("Verification report") { desk.visit("verify",project:run.project,run:run.verifyID ?? run.id) }
+            }
+            if run.diagnosable, desk.snapshot.projects.contains(where: { $0.id == run.project }) {
+                Button { desk.investigate(run) } label: {
+                    Label("Investigate failure", systemImage:"magnifyingglass")
+                }.help("Compare changes, reproduce or bisect in Detective")
+            } else if run.replay == true && run.cleaned == true {
+                Button("Reproduce failure") { desk.studio("replay",["project":run.project,"run":run.id]) }
+            }
+            if run.hasScan {
+                Button { desk.security(project: run.project, run: run.id) } label: {
+                    Label("Review findings", systemImage: "shield.lefthalf.filled")
+                }
+            }
+            if run.patch != nil {
+                Button { reviewing = run } label: {
+                    Label("Review changes…", systemImage: "doc.text.magnifyingglass")
+                }.buttonStyle(LibraryPrimaryButtonStyle())
+            }
+            if let detail = run.detail {
+                Text(detail).foregroundStyle(.secondary).font(.callout).lineLimit(2)
+            }
+            if let commit = run.commit {
+                HStack {
+                    Label(String(commit.prefix(8)), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    if let fingerprint = run.fingerprint { Text("Files \(fingerprint.prefix(10))") }
+                    Spacer()
+                    if run.cleaned == true { Label("Cleaned", systemImage: "checkmark.circle").foregroundStyle(LibraryTheme.mint) }
+                }.font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(run.steps.enumerated()), id: \.offset) { _, step in
+                        HStack {
+                            RunMark(status: step.status)
+                            Text(step.name).lineLimit(1).help(step.name)
+                            if let findings = step.findings { Text("\(findings) findings").foregroundStyle(findings > 0 ? Color.orange : LibraryTheme.mint) }
+                            Spacer()
+                            if let cache = step.cache { Text(cache.contains("shared hits") ? cache : cache + " cache").font(.caption).foregroundStyle(.secondary) }
+                            Label(step.platform, systemImage: step.platform == "host" ? "laptopcomputer" : step.platform == "macos" ? "desktopcomputer" : "shippingbox")
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        }.lineLimit(1).help(step.image ?? step.base ?? step.status)
+                    }
+                }.padding(.vertical, 4)
+            }.frame(height: CGFloat(min(4, run.steps.count) * 26 + 6))
+            HStack {
+                Text("Console").font(.headline)
+                Spacer()
+                Button("Copy log") { copy(desk.log) }.controlSize(.small).disabled(desk.logID != run.id)
+            }
+            ScrollViewReader { proxy in
+                ScrollView([.horizontal, .vertical]) {
+                    Text(desk.logID == run.id ? desk.log : "Loading…")
+                        .font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(13).id("log")
+                }.onChange(of: desk.log) { _ in
+                    if run.active { proxy.scrollTo("log", anchor: .bottomLeading) }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .foregroundStyle(Color(red: 0.86, green: 0.90, blue: 0.99))
+                .background(Color(red: 0.093, green: 0.081, blue: 0.155), in: RoundedRectangle(cornerRadius: 13))
+        }.task(id: run.id + run.status) { await desk.loadLog(run.id, active: run.active) }
+    }
+
+    private var empty: some View {
+        VStack(spacing: 13) {
+            Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 39)).foregroundStyle(LibraryTheme.berry)
+            Text(desk.project == nil ? "No runs yet" : "Ready for a first run").font(.title2.bold())
+            if desk.project == nil && !desk.agentSelected {
+                Button("Choose a Git folder…") { desk.add() }.buttonStyle(CIActionStyle())
+            } else if let project = desk.project {
+                ForEach(Array(project.steps.enumerated()), id: \.offset) { _, step in
+                    Text("\(step["name"] as? String ?? "")  •  \(step["platform"] as? String ?? "arm64")")
+                }
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var runner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(agent.status, systemImage: "antenna.radiowaves.left.and.right").font(.headline)
+                Text("\(agent.active) / \(agent.capacity) jobs").foregroundStyle(.secondary)
+                Spacer()
+                if !agent.loaded {
+                    Button(agent.installed ? "Update service…" : "Install…") { control = "install"; confirm = true }
+                }
+                Button(agent.loaded ? "Stop…" : "Start…") { control = agent.loaded ? "stop" : "start"; confirm = true }
+                    .disabled(!agent.installed || agent.active > 0)
+            }.disabled(desk.managing)
+            Text("Only matching GitHub jobs start a VM. Local tests work with this service off.")
+                .font(.callout).foregroundStyle(.secondary)
+            if !agent.error.isEmpty { Text(agent.error).foregroundStyle(.red).lineLimit(2) }
+            if agent.projects.isEmpty {
+                Text("Create ~/.local/share/local-ci-service/config.json with your reviewed repository allowlist first.").textSelection(.enabled)
+            }
+            ForEach(agent.projects.prefix(4), id: \.name) { repo in
+                HStack {
+                    Text(repo.name).fontWeight(.medium)
+                    Spacer()
+                    Text(repo.workflows.joined(separator: ", ")).foregroundStyle(.secondary)
+                }.font(.callout).lineLimit(1)
+            }
+        }.padding(12).modifier(LibraryGlassSurface())
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}

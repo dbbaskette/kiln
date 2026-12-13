@@ -1,4 +1,4 @@
-project: Tart Studio
+project: Kiln
 cache: true
 steps:
   - name: Local pipeline tests
@@ -7,7 +7,7 @@ steps:
       apt-get update -qq
       apt-get install -y ruby
       cd CI
-      python -m unittest -v test_local test_workspace test_chat test_packages test_security test_verify test_studio
+      python -m unittest -v test_local test_workspace test_chat test_packages test_security test_verify test_studio test_secrets test_lab
   - name: GitHub runner lifecycle fixtures
     image: python:3.13-bookworm
     run: cd CI/Runner && python -m unittest discover -s tests -v
@@ -20,6 +20,6 @@ steps:
     when: release
     run: |
       ./scripts/build-app.sh
-      ditto -c -k --keepParent "dist/Tart Studio.app" dist/TartStudio.zip
+      ditto -c -k --keepParent "dist/Kiln.app" dist/Kiln.zip
 artifacts:
-  - dist/TartStudio.zip
+  - dist/Kiln.zip

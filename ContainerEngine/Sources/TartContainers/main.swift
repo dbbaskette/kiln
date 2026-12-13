@@ -17,6 +17,15 @@ final class OutputLog: Writer, @unchecked Sendable {
     private let lock = NSLock()
     private var handle: FileHandle
     private var size: UInt64
+    private var filter = SecretFilter([])
+    func protect(_ values:[String]) {
+        filter=SecretFilter(values+values.map{Data($0.utf8).base64EncodedString()})
+    }
+    func finish() {
+        lock.lock()
+        defer {lock.unlock()}
+        try? handle.write(contentsOf:filter.push(Data(),final:true))
+    }
     init(_ url: URL) throws {
         self.url = url
         if !FileManager.default.fileExists(atPath: url.path) { try Data().write(to: url, options: .atomic) }
@@ -36,8 +45,9 @@ final class OutputLog: Writer, @unchecked Sendable {
             handle = try FileHandle(forWritingTo: url)
             size = 0
         }
-        try handle.write(contentsOf: data)
-        size += UInt64(data.count)
+        let safe=filter.push(data)
+        try handle.write(contentsOf: safe)
+        size += UInt64(safe.count)
     }
     func close() {}
 }
@@ -48,7 +58,7 @@ func imageLock() throws -> ContainerLock {
     try ContainerLock(paths.root.appendingPathComponent("images.lock"), wait: true)
 }
 
-func runtime(spec: ContainerSpec, log: OutputLog) async throws -> LinuxContainer {
+func runtime(spec: ContainerSpec, log: OutputLog, delivery:SecretDelivery) async throws -> (LinuxContainer,ToolBridge?) {
     let id = spec.id
     let lock = try imageLock()
     defer { lock.unlock() }
@@ -92,7 +102,15 @@ func runtime(spec: ContainerSpec, log: OutputLog) async throws -> LinuxContainer
     let memory = UInt64(spec.memory) * mib
     let name = id.uuidString.lowercased()
     try log.write(Data("Linux \(arch.title) · \(arch == .amd64 ? "Rosetta" : "Native")\n".utf8))
-    return try LinuxContainer(name,
+    var bridge:ToolBridge?
+    if !spec.registry, paths.root.path == ToolCatalog.root.deletingLastPathComponent().appendingPathComponent("Containers").path,
+       !FileManager.default.fileExists(atPath:paths.folder(id).appendingPathComponent("ci-owner").path),
+       FileManager.default.fileExists(atPath: ToolCatalog.root.appendingPathComponent("tools.json").path) {
+        let descriptor = try await image.descriptor(for: arch.platform)
+        bridge = try ToolBridge.open(["container:"+id.uuidString,"image:"+descriptor.digest],resources:assets.deletingLastPathComponent())
+    }
+    let tools = bridge
+    let container = try LinuxContainer(name,
         rootfs: .block(format: "ext4", source: rootfs.path, destination: "/"), vmm: vmm,
         vm: VMResources(cpus: spec.cpus, memoryInBytes: memory + VMResources.guestMemoryOverhead)) { config in
         if let process { config.process = .init(from: process) }
@@ -104,7 +122,7 @@ func runtime(spec: ContainerSpec, log: OutputLog) async throws -> LinuxContainer
             config.interfaces = [interface]
             config.dns = .init(nameservers: [gateway.description])
         }
-        config.bootLog = .file(path: paths.folder(id).appendingPathComponent("boot.log"))
+        if delivery.entries.isEmpty { config.bootLog = .file(path: paths.folder(id).appendingPathComponent("boot.log")) }
         config.cpus = spec.cpus
         config.memoryInBytes = memory
         config.hostname = spec.name
@@ -119,6 +137,14 @@ func runtime(spec: ContainerSpec, log: OutputLog) async throws -> LinuxContainer
             config.process.environmentVariables.removeAll { $0.hasPrefix(key) }
             config.process.environmentVariables.append(entry)
         }
+        delivery.apply(to:&config)
+        if let tools {
+            let target = "/studio-mcp"
+            guard !spec.mounts.contains(where:{$0.guest == target || $0.guest.hasPrefix(target+"/")}) else {
+                throw ContainerIssue("Keep /studio-mcp free for assigned MCP tools.")
+            }
+            config.mounts.append(.share(source:tools.directory.path,destination:target,options:[]))
+        }
         for folder in spec.mounts {
             config.mounts.append(.share(source: folder.host, destination: folder.guest, options: folder.readOnly ? ["ro"] : []))
         }
@@ -127,6 +153,7 @@ func runtime(spec: ContainerSpec, log: OutputLog) async throws -> LinuxContainer
                                          destination: URL(fileURLWithPath: paths.socket), direction: .outOf))
         }
     }
+    return (container,tools)
 }
 
 func report(_ id: UUID, _ status: ContainerStatus) throws {
@@ -138,6 +165,8 @@ func runContainer(_ id: UUID) async throws {
     defer { lease.unlock() }
     try? FileManager.default.removeItem(at: paths.stopFile(id))
     let log = try OutputLog(paths.logfile(id))
+    defer {log.finish()}
+    var protected=false
     do {
         let spec = try paths.read(id)
         if let issue = spec.problem { throw ContainerIssue(issue) }
@@ -148,7 +177,10 @@ func runContainer(_ id: UUID) async throws {
         }
         try report(id, .init(phase: .preparing))
         try log.write(Data("\n— \(Date().formatted()) · \(spec.image) —\n".utf8))
-        let preparation = Task { try await runtime(spec: spec, log: log) }
+        let delivery=try SecretDelivery(spec:spec,paths:paths)
+        protected = !delivery.entries.isEmpty
+        log.protect(delivery.entries.map{$0.1})
+        let preparation = Task { try await runtime(spec: spec, log: log,delivery:delivery) }
         let cancellation = Task {
             while !Task.isCancelled {
                 if FileManager.default.fileExists(atPath: paths.stopFile(id).path) {
@@ -159,7 +191,8 @@ func runContainer(_ id: UUID) async throws {
             }
         }
         defer { cancellation.cancel() }
-        let container = try await preparation.value
+        let (container, tools) = try await preparation.value
+        defer {tools?.close()}
         cancellation.cancel()
         guard !FileManager.default.fileExists(atPath: paths.stopFile(id).path) else { throw CancellationError() }
         try report(id, .init(phase: .starting))
@@ -211,10 +244,10 @@ func runContainer(_ id: UUID) async throws {
             try report(id, .init(phase: .stopped))
             return
         }
-        let reason = String(describing: error)
+        let reason = protected ? "Protected launch failed. Check the image, command and file delivery requirements." : String(describing: error)
         try? log.write(Data("\n\(reason)\n".utf8))
         try? report(id, .init(phase: .failed, message: String(reason.prefix(500))))
-        throw error
+        throw ContainerIssue(reason)
     }
 }
 
@@ -222,12 +255,19 @@ func main() async throws {
     umask(0o077)
     signal(SIGPIPE, SIG_IGN)
     guard let action = args.first else { throw ContainerIssue("Missing action.") }
+    #if STUDIO_SECRET_SMOKE
+    if action == "test-secrets" {return try await testSecretDelivery()}
+    #endif
     if action == "install-rosetta" {
         try await VZLinuxRosettaDirectoryShare.installRosetta()
         return
     }
     try ContainerPaths.makeFolder(paths.root)
     let value = args.dropFirst().first ?? ""
+    if action == "authorize-secret" {
+        guard let id = UUID(uuidString: value) else { throw ContainerIssue("Invalid secret ID.") }
+        return try SecretVault().checkRuntimeAccess(id)
+    }
     if action == "tags" {
         let ref = ContainerSpec.reference(value)
         let parsed = try Reference.parse(ref)

@@ -1,4 +1,45 @@
-# Tart Studio UX audit
+# Kiln UX audit
+
+## Kiln 1.6 workflow review · December 2026
+
+The growth problem showed up most clearly at 960 × 640. In the old layout Local CI held 17 tools before the first repository. Six were visible in a compact window. The sample project selected in the detail pane was below the scroll area. That made running an existing pipeline harder than finding a new feature.
+
+### What changed
+
+| Workflow | Problem found | Implemented change |
+| --- | --- | --- |
+| Switch work | Getting to an agent, secret or scan required knowing where CI kept it | Seven labeled areas, contextual sidebars, a keyboard guide and a [searchable destination list](images/palette.png) |
+| Open a repository | Long tools list hid projects and their status | Projects puts repositories just below Dashboard and Local CI. Search by repository in ⌘K |
+| Work across tools | Agent and project pickers could drift apart | Shared project selection and links to Verify, tool grants, security reports and pipeline settings |
+| Connect an assistant | Setup came after the full list of commands | Sign-in status and connection controls now precede commands. Active tasks and reviewable patches get priority |
+| Debug an app | An environment, its data and its request logs were separate tasks | [Environment shortcuts](images/environments.png) open [Observe](images/lab.png), [Mock](images/mock-dark.png) and [Gateway](images/gateway-dark.png) for that project |
+| Diagnose a failure | The run log gave little context for a retry | Open [Detective](images/detective-dark.png) on that specific failure. Replays and bisection probes stay out of the baseline picker |
+| Manage permissions | Easy to leave an edited form by mistake | Profile and lab navigation warns about unsaved changes. Guest assignment and external tool risks are disclosed before saving |
+| Control resource use | Full run history was loaded repeatedly, including by the menu bar | [Resources](images/resources-dark.png) separates app footprint, Linux job reservations and budget. History paging preserves live jobs, cleanup issues and recent project reports |
+
+### Measurements and checks
+
+The comparison used 1,800 synthetic completed runs with six steps each on macOS 27.0.1. Each row uses the median of three new Python helper processes measured with `/usr/bin/time -l`. The full CLI history remains available as the control.
+
+| Status request | JSON bytes | Peak resident memory |
+| --- | ---: | ---: |
+| Full history | 1,791,602 | 39.9 MiB |
+| Main window, 100 recent runs | 47,329 | 25.3 MiB |
+| Menu bar, 16 recent summaries | 5,508 | 24.8 MiB |
+
+These are helper measurements. They exclude the SwiftUI app, the VM runtime and guest memory. Live Observe refreshes read one environment by ID. The UI releases run details and log text when leaving project tools. Idle and inactive views refresh less frequently. Guest tool adapters use filesystem notifications and start a handler on request.
+
+The review used native sample-data renders in light and dark, including compact windows. The [navigation map](workspace.md#find-your-tools) lists the new keyboard routes. Automated checks cover route validation, project context, memory calculations, profile revocation, external stdio discovery, replay, mock responses, telemetry and Git bisection. Additional live checks covered the VM inventory, file transfer, Intel compatibility probe, QEMU lifecycle, AMD64 Linux, mounts, networking, registry persistence during a round trip and the guest tool adapter. The final suite ran on macOS 27.0.1, a disposable macOS 27.0 clone and Linux ARM64.
+
+### Remaining checks
+
+- Test actual VoiceOver announcements and focus traversal with a keyboard user. Screen renders alone cannot verify those interactions.
+- Exercise a complete task through each signed-in assistant, including profile refresh and external server prompts. Automated tests use local fixtures and avoid paid requests.
+- Check installer boot and the native QEMU display with a graphical test session, and test translation inside a dedicated ARM Linux Tart VM.
+- Measure extended interactive sessions against a large real library. The per-process measurements above do not establish a whole-app memory ceiling. Status still scans saved records on disk.
+
+## Earlier VM library review · September 2026
+
 
 Observed in the running macOS app on 2026-09-24, at its 940 px minimum width. Compared with the official UTM, VMware Fusion, and Parallels documentation linked below. This is a product and interaction audit, not a claim that Tart has every feature of those hypervisors.
 
@@ -21,7 +62,7 @@ Observed in the running macOS app on 2026-09-24, at its 940 px minimum width. Co
 ## Priority 2: make clone and registry behavior legible
 
 1. Show **Standalone copy** and **Stacked clone** as cards or radio rows with the actual storage relationship: a standalone clone has its own disk file (initial blocks may be shared by APFS); a stacked clone depends on an immutable OCI base and writes to an overlay. Display the selected source and destination names together in the final step.
-2. Before the first local stacked clone, show that Tart Studio will publish the source, the approximate source size, the local registry destination, and available host space. Subsequent clones should say **Reuse published base** when the source fingerprint matches. The already published `golden-gate:base` image should be linkable to the existing base after a verified match, avoiding another large publication.
+2. Before the first local stacked clone, show that Kiln will publish the source, the approximate source size, the local registry destination, and available host space. Subsequent clones should say **Reuse published base** when the source fingerprint matches. The already published `golden-gate:base` image should be linkable to the existing base after a verified match, avoiding another large publication.
 3. Show a real operation panel for publish, pull, clone, import, and export: stage, bytes/progress where Tart reports them, elapsed time, cancel when safe, and retry. Keep the operation visible if the sheet closes. Current `TartProcess.run` only displays output after completion, so the static “may take a few minutes” message is weak for a large image.
 4. Registry image details should show the immutable digest, tag, cached status, source VM if known, clones using it, and a Copy reference action. A mutable tag selected for cloning should resolve to a digest and record that digest in clone metadata.
 5. The registry currently stops on app quit. Make that lifecycle explicit in the Registry view. If the intended product is a host for images, offer a managed background mode and explain whether other Tart processes can pull when the window is closed.

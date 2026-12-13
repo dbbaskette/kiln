@@ -4,11 +4,11 @@
 
 [Tart](https://tart.run/quick-start/) is a CLI for Apple Silicon macOS and Linux VMs. Its local VM list is the source of truth. Tart can clone an existing local VM or pull and clone an OCI image, and APFS copy-on-write keeps initial clone cost low. `tart create` creates a macOS VM from an IPSW or a blank Linux VM; Linux installation then uses an ISO passed as a `tart run --disk` attachment.
 
-[UTM's Mac library](https://docs.getutm.app/basics/basics/) presents VMs in a list and offers a new-VM wizard, a selected VM detail view, run controls, and folder selection. Its richer device options and support for other virtualization backends are UTM-specific; Tart Studio only exposes what the installed Tart binary supports.
+[UTM's Mac library](https://docs.getutm.app/basics/basics/) presents VMs in a list and offers a new-VM wizard, a selected VM detail view, run controls, and folder selection. Its richer device options and support for other virtualization backends are UTM-specific; Kiln only exposes what the installed Tart binary supports.
 
 ## Tart behavior that shaped this app
 
-| Capability | Tart command | Tart Studio surface |
+| Capability | Tart command | Kiln surface |
 | --- | --- | --- |
 | Browse local VMs and cached images | `list --format json` | Searchable library, filters, running state |
 | Inspect configuration | `get <vm> --format json` | Overview and settings |

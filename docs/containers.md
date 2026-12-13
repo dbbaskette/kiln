@@ -1,6 +1,6 @@
-# Linux containers in Tart Studio
+# Linux containers in Kiln
 
-On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app ships with its own Linux kernel, init system and runtime. You can keep Docker Desktop or Apple's separate container tool installed. Each uses a separate store. Tart Studio manages the workloads created here.
+On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app ships with its own Linux kernel, init system and runtime. You can keep Docker Desktop or Apple's separate container tool installed. Each uses a separate store. Kiln manages the workloads created here.
 
 ## Preview a website
 
@@ -16,7 +16,7 @@ On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app 
 
 Choose **Containers → New… → Use preset → Linux shell**. Select **AMD64 (Intel)** and click **Create & Start**. Open **Terminal** and run `uname -m` and `cat /etc/apk/arch`. Both should print `x86_64` in this Alpine image.
 
-| Architecture | How Tart Studio chooses the image |
+| Architecture | How Kiln chooses the image |
 | --- | --- |
 | Automatic | For a pull, check the registry and prefer Linux ARM64, falling back to Linux AMD64. For a new container, use downloaded variants first, preferring ARM64 when both are present. |
 | ARM64 | Require the native Linux ARM64 variant. |
@@ -32,7 +32,7 @@ After the first start the badge reflects the disk's architecture. A disk keeps t
 
 Open **Containers → Images**. Enter a repository like `alpine` and click **Browse Tags**. Filter by version, select a tag and click **Pull Image**. You can also paste a complete public OCI reference. Select the architecture before pulling. The same tag can have separate ARM64 and AMD64 rows. **Run…** carries the selected row’s architecture into the editor. A registry can list tags for unsupported platforms. The registry must allow anonymous access.
 
-**Run…** opens a configuration sheet. An empty command uses the image's entry point and default arguments. An override replaces both. For shell syntax, specify the shell explicitly, for example `/bin/sh -c "echo ready && sleep infinity"`. Minimal images may lack a shell. Environment values are saved in plain text in the app's private directory. Keep secrets out of this field.
+**Run…** opens a configuration sheet. An empty command uses the image's entry point and default arguments. An override replaces both. For shell syntax, specify the shell explicitly, for example `/bin/sh -c "echo ready && sleep infinity"`. Minimal images may lack a shell. Environment values are saved in plain text in the app's private directory. Use **Secrets → Attach** to deliver a [Keychain credential](studio-secrets.md) at launch. Duplicate Settings omits secret bindings.
 
 Pulling an updated tag affects new containers. Existing disks retain their own image references even when a public tag is removed from the catalog. Removing the last reference lets the engine reclaim unused layers.
 
@@ -70,7 +70,7 @@ Build the app before the live tests. The Intel probe requires Rosetta on the hos
 ```sh
 test_root="$(mktemp -d /private/tmp/tart-live.XXXXXX)"
 TART_TEST_CONTAINERS=1 TART_CONTAINER_HOME="$test_root" \
-  TART_CONTAINER_HELPER="$PWD/dist/Tart Studio.app/Contents/MacOS/TartContainers" \
+  TART_CONTAINER_HELPER="$PWD/dist/Kiln.app/Contents/MacOS/TartContainers" \
   swift test --filter ContainerTests
 ```
 

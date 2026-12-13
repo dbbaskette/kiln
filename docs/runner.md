@@ -4,9 +4,9 @@ Local CI works without this service. Use it when you want a GitHub workflow to d
 
 ## Existing installation
 
-Open **Local CI → GitHub runner**. Check the repository names and workflows. A heartbeat and launch-agent check distinguish listening, unavailable and stopped states. Jobs appear in the worker history. A recovered or recycled worker does not establish a passing workflow. Check the corresponding GitHub run.
+Open **Projects → GitHub runner**. Check the repository names and workflows. A heartbeat and launch-agent check distinguish listening, unavailable and stopped states. Jobs appear in the worker history. A recovered or recycled worker does not establish a passing workflow. Check the corresponding GitHub run.
 
-The previous standalone service and this app share the same agent label, installed location, ownership records and logs. Opening or updating Tart Studio leaves monitoring unchanged. To adopt the bundled service code, wait for an idle period, stop monitoring and choose **Update service**. Check the resulting allowlist before starting it. Installing does not start monitoring. Stopping disables login startup and requests cleanup of owned workers.
+The previous standalone service and this app share the same agent label, installed location, ownership records and logs. Opening or updating Kiln leaves monitoring unchanged. To adopt the bundled service code, wait for an idle period, stop monitoring and choose **Update service**. Check the resulting allowlist before starting it. Installing does not start monitoring. Stopping disables login startup and requests cleanup of owned workers.
 
 ## New installation
 
