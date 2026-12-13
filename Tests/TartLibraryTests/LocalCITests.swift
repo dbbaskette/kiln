@@ -21,6 +21,31 @@ final class LocalCITests: XCTestCase {
         XCTAssertEqual(project.scan, "block")
     }
 
+    func testWorkspaceDefaultsAndRunDecoding() throws {
+        let request = WorkspaceRequest()
+        XCTAssertEqual(request.mode, .hybrid)
+        XCTAssertEqual(request.check, "full")
+        XCTAssertEqual(ExecutionMode.allCases.map(\.rawValue), ["local", "hybrid", "isolated"])
+        XCTAssertEqual(try JSONDecoder().decode(WorkspaceRequest.self, from: JSONEncoder().encode(request)).mode, .hybrid)
+        let data = Data(#"{"id":"abc","project":"a","name":"demo","mode":"workspace","client":"claude","execution":"isolated","detail":"Test installer","status":"Running","directory":"/tmp/example","started":1,"steps":[]}"#.utf8)
+        let run = try JSONDecoder().decode(CIRun.self, from: data)
+        XCTAssertTrue(run.active)
+        XCTAssertTrue(run.matches("installer"))
+        XCTAssertEqual(run.title, "Claude · Isolated")
+        XCTAssertTrue(AssistantSkill.url("codex").path.hasSuffix(".codex/skills/tart-library/SKILL.md"))
+        XCTAssertTrue(AssistantSkill.url("claude").path.hasSuffix(".claude/skills/tart-library/SKILL.md"))
+    }
+
+    @MainActor
+    func testNewWorkspaceKeepsProjectContext() {
+        let desk = CIDesk()
+        desk.snapshot.projects = [CIProject(id: "demo", name: "Demo", path: "/tmp", text: "{}")]
+        desk.select("demo")
+        desk.select("skills")
+        XCTAssertEqual(desk.agentProject, "demo")
+        XCTAssertNil(desk.project)
+    }
+
     func testRunnerHeartbeatAndCapacity() {
         var agent = CIRunner()
         XCTAssertEqual(agent.status, "Not installed")

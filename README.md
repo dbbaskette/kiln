@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
+  <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
   <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
   <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
   <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
@@ -21,7 +22,7 @@
   <img src="docs/images/gallery-light.png" alt="Tart Library showing running machines, clone families and resource totals" width="100%">
 </picture>
 
-**New in 0.9** · [Local CI](docs/local-ci.md) brings project pipelines, live logs, disposable test environments, optional Trivy scanning and GitHub runner history into the library. Ask Codex or Claude Code to run the same checks, then watch them here.
+**New in 0.10** · Give Codex or Claude Code a clean Mac or Linux workspace. Keep editing on your Mac while a disposable guest checks your changes, or try an isolated fix and review the patch before it touches your checkout.
 
 Run ARM64 and Intel AMD64 Linux containers side by side. Browse OCI tags, open a shell, watch live logs and share a project folder. The app bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple's separate `container` CLI are optional.
 
@@ -39,6 +40,25 @@ open "dist/Tart Library.app"
 
 The first build downloads the Swift dependencies and [verified runtime files](docs/containers.md#build-and-runtime-sources). Later builds reuse the cached kernel and init layer. The VM interface targets macOS 13 and later. Containers and the managed registry require macOS 26 or later.
 
+## Agent workspaces
+
+<img src="docs/images/agent-workspaces.png" width="100%" alt="Tart Library Agent workspaces with Codex, Hybrid editing and Full CI selected">
+
+**Start with Hybrid.** Open **Local CI → Add Project**, select a trusted Git folder and save its checks. Choose **New task** or **Agent workspaces**, pick **Codex** or **Claude Code**, and describe your change. Your official CLI stays on the Mac. Follow the task in run history, open results or cancel from the same window.
+
+| Mode | Where edits happen | What runs |
+| --- | --- | --- |
+| 💻 **Local** | Your checkout | The CLI’s host tools, subject to its permissions |
+| 🌉 **Hybrid** · default | Your checkout through scoped file tools | Your saved checks on a disposable copy after editing. Full CI is preselected. |
+| 🛡️ **Isolated** | A disposable Mac or Linux guest | Shell commands and tests inside that guest. Review the returned patch before applying it. |
+
+**Already in Claude Code or Codex?** Install the matching skill under **Agent workspaces**, then open a new chat from the project root.
+
+- Claude Code · `/tart-library Use Hybrid. Edit locally and run Full CI in Tart Library.`
+- Codex · `$tart-library Use Hybrid. Edit locally and run Full CI in Tart Library.`
+
+Skills guide your existing chat. Launch from Tart Library for a new task with restricted project tools. Sign in on your Mac using `codex login` or `claude auth login`. Provider usage limits apply. Review the [workspace guide](docs/agent-workspaces.md) for tool access, environment requirements and patch handling.
+
 ## Test before you push
 
 <img src="docs/images/local-ci.png" width="100%" alt="Tart Library Local CI showing a four-step pipeline, test logs and verified cleanup">
@@ -52,7 +72,7 @@ Choose **Local CI → Add Project**, select a trusted Git checkout, review the d
 | 📦 **Release Test** | Run explicit packaging checks and collect their output. Publishing stays separate. |
 | 🛡️ **Scan** | Check the working files with Trivy. Choose Off, Report or Block for automatic scanning in Full CI and Release Test. |
 
-**One plan, two ways to run it.** Choose **Coding assistants** to install the bundled Codex or Claude Code skill. Or use the CLI from a registered project folder.
+**One plan, two ways to run it.** Choose **Agent workspaces** to install the bundled Codex or Claude Code skill. Or use the CLI from a registered project folder.
 
 ```sh
 ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"

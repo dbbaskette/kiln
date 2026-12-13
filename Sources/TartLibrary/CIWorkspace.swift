@@ -55,7 +55,7 @@ struct CISidebar: View {
                 }
                 Divider().padding(.vertical, 6)
                 item("GitHub runner", "point.3.connected.trianglepath.dotted", "github")
-                item("Coding assistants", "chevron.left.forwardslash.chevron.right", "skills")
+                item("Agent workspaces", "sparkles", "skills")
             }.padding(.horizontal, 10)
         }
     }
@@ -83,8 +83,7 @@ struct CIWorkspace: View {
     let query: String
     @State private var control = ""
     @State private var confirm = false
-    @State private var assistants = ""
-    @State private var showSetup = false
+    @State private var reviewing: CIRun?
     @State private var remove = false
     @State private var clearCache = false
     private var agent: CIRunner { desk.snapshot.agent }
@@ -92,7 +91,7 @@ struct CIWorkspace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if desk.selection == "skills" {
-                skillSetup
+                AgentWorkspace(desk: desk)
             } else {
                 header
                 if let message = desk.error {
@@ -124,6 +123,7 @@ struct CIWorkspace: View {
                 try? await Task.sleep(nanoseconds: active ? 1_500_000_000 : 5_000_000_000)
             }
         }
+        .sheet(item: $reviewing) { PatchReview(desk: desk, run: $0) }
         .sheet(item: $desk.editing) { project in PipelineEditor(desk: desk, project: project) }
         .alert("Clear this project’s dependency cache?", isPresented: $clearCache) {
             Button("Clear cache", role: .destructive) {
@@ -157,6 +157,9 @@ struct CIWorkspace: View {
             }
             Spacer()
             if let project = desk.project {
+                Button { desk.select("skills") } label: {
+                    Label("New task", systemImage: "sparkles")
+                }
                 Button { desk.editingError = nil; desk.editing = project } label: {
                     Label("Pipeline", systemImage: "slider.horizontal.3")
                 }
@@ -245,7 +248,7 @@ struct CIWorkspace: View {
                                             }
                                             Text((desk.project == nil ? run.title + "  •  " : "") + Date(timeIntervalSince1970: run.started).formatted(date: .abbreviated, time: .shortened))
                                                 .font(.caption).foregroundStyle(.secondary)
-                                            Text(run.status).font(.caption.weight(.semibold)).foregroundStyle(statusColor(run.status))
+                                            Text(run.patch == nil ? run.status : "Review changes").font(.caption.weight(.semibold)).foregroundStyle(statusColor(run.status))
                                         }
                                     }.lineLimit(1).padding(10).contentShape(Rectangle())
                                         .background(selected.id == run.id ? LibraryTheme.berry.opacity(0.10) : .clear,
@@ -278,6 +281,11 @@ struct CIWorkspace: View {
                     Label("Results", systemImage: "folder")
                 }.help("Open logs and artifacts in Finder")
             }.lineLimit(1)
+            if run.patch != nil {
+                Button { reviewing = run } label: {
+                    Label("Review changes…", systemImage: "doc.text.magnifyingglass")
+                }.buttonStyle(LibraryPrimaryButtonStyle())
+            }
             if let detail = run.detail {
                 Text(detail).foregroundStyle(.secondary).font(.callout).lineLimit(2)
             }
@@ -298,7 +306,7 @@ struct CIWorkspace: View {
                             if let findings = step.findings { Text("\(findings) findings").foregroundStyle(findings > 0 ? Color.orange : LibraryTheme.mint) }
                             Spacer()
                             if let cache = step.cache { Text(cache + " cache").font(.caption).foregroundStyle(.secondary) }
-                            Label(step.platform, systemImage: step.platform == "macos" ? "desktopcomputer" : "shippingbox")
+                            Label(step.platform, systemImage: step.platform == "host" ? "laptopcomputer" : step.platform == "macos" ? "desktopcomputer" : "shippingbox")
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         }.lineLimit(1).help(step.image ?? step.base ?? step.status)
                     }
@@ -363,45 +371,6 @@ struct CIWorkspace: View {
                 }.font(.callout).lineLimit(1)
             }
         }.padding(12).modifier(LibraryGlassSurface())
-    }
-
-    private var skillSetup: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Coding assistants").font(.largeTitle.bold())
-            Text("Give your assistant the same local pipeline and run history you see here. Installing the skill leaves the GitHub runner and project files alone.")
-            ForEach(["Codex", "Claude Code"], id: \.self) { name in
-                HStack {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(LibraryTheme.berry)
-                    Text(name).font(.headline)
-                    Spacer()
-                    Button("Install skill…") { assistants = name; showSetup = true }
-                }.padding().modifier(LibraryGlassSurface())
-            }
-            Text("Try asking").font(.headline)
-            Text("Use Tart Library to review this project’s full CI plan. Run the checks and show me the first failure, artifacts and cleanup status.").textSelection(.enabled)
-            if let message = desk.error { Text(message).textSelection(.enabled) }
-            Spacer()
-        }
-        .confirmationDialog("Install the Tart Library skill for \(assistants)?", isPresented: $showSetup) {
-            Button("Install for \(assistants)") {
-                do {
-                    try installSkill(assistants)
-                    desk.error = "Skill installed for \(assistants). Start a new session to use it."
-                } catch { desk.error = error.localizedDescription }
-            }
-        } message: { Text("This adds a personal skill named tart-library. Existing custom instructions are preserved.") }
-    }
-
-    private func installSkill(_ name: String) throws {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let folder = home.appendingPathComponent(name == "Codex" ? ".codex/skills/tart-library" : ".claude/skills/tart-library")
-        guard let skill = Bundle.main.url(forResource: "SKILL", withExtension: "md", subdirectory: "CI") else {
-            throw ContainerIssue("Skill resource missing.")
-        }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let destination = folder.appendingPathComponent("SKILL.md")
-        if (try? Data(contentsOf: destination)) == (try Data(contentsOf: skill)) { return }
-        try FileManager.default.copyItem(at: skill, to: destination)
     }
 
     private func copy(_ text: String) {

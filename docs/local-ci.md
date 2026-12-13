@@ -75,7 +75,7 @@ The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/triv
 
 ## Coding assistants and Terminal
 
-**Local CI → Coding assistants** installs the bundled tart-library skill for Codex or Claude Code. Existing customized skills are preserved. Start a new assistant session. Ask it to inspect your project plan, run local checks and summarize failures and cleanup. See the [skill](../skills/tart-library/SKILL.md).
+Open [**Local CI → Agent workspaces**](agent-workspaces.md) to launch a new task. The Assistant skills section installs the bundled tart-library skill for Codex or Claude Code. Existing customized skills are preserved. Start a new assistant session. Ask it to inspect your project plan, run local checks and summarize failures and cleanup. See the [skill](../skills/tart-library/SKILL.md).
 
 ```sh
 ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
