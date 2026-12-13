@@ -150,7 +150,7 @@ struct PipelineEditor: View {
             }.pickerStyle(.segmented)
             Text("Full CI and Release Test check high and critical findings. Block new sets a baseline on the first scan and stops regressions until resolved or accepted. Block all stops on every unaccepted finding.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Cache Linux dependencies and share public npm and Maven downloads", isOn: $cache)
+            Toggle("Cache dependencies and allow Package Library access", isOn: $cache)
                 .help("View shared downloads in Manage → Package Library. Other dependency caches are scoped to this project.")
             HStack { Text("Stopped macOS base"); TextField("Base name", text: $base) }
             Divider()

@@ -192,7 +192,7 @@ struct SecurityCenter: View {
                     Image(systemName: cache ? "shippingbox" : "shield.lefthalf.filled")
                         .font(.system(size: 44)).foregroundStyle(LibraryTheme.berry)
                     Text("Start your first scan").font(.title2.bold())
-                    Text(cache ? "Check known vulnerabilities in public npm and Maven versions in Package Library." :
+                    Text(cache ? "Check indexed public packages for known vulnerabilities with Trivy." :
                         "Check dependencies, secrets and configuration in the working copy, including uncommitted files.")
                         .foregroundStyle(.secondary).frame(maxWidth: 360)
                     Text("Scan folder works without adding a project.").font(.callout)

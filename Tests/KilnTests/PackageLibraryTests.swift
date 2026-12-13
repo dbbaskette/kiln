@@ -18,4 +18,36 @@ final class PackageLibraryTests: XCTestCase {
         XCTAssertEqual(inventory.groups(query: "cve", scope: "Findings", order: "Name").first?.bytes, 1200)
         XCTAssertTrue(inventory.groups(query: "2.0", scope: "Findings", order: "Recent").isEmpty)
     }
+
+    func testSevenSourcesAndMacStorageAreIndependent() throws {
+        let data = Data(#"""
+        {"storage":{"pip":0},"enabled":true,"stats":{"pip":{"host":2,"hits":0,"downloads":0,"saved":400}},
+        "packages":[{"kind":"pip","name":"wheel","version":"1","bytes":200,"localBytes":200,"added":0,"matches":[]}]}
+        """#.utf8)
+        let inventory = try JSONDecoder().decode(PackageInventory.self, from: data)
+        XCTAssertEqual(inventory.enabled, true)
+        XCTAssertEqual(inventory.stats?["pip"]?.saved, 400)
+        XCTAssertEqual(inventory.storage["pip"], 0)
+        XCTAssertEqual(inventory.groups(query: "wheel==1", scope: "pip", order: "Name").first?.bytes, 200)
+        XCTAssertEqual(inventory.packages.first?.localBytes, 200)
+        XCTAssertEqual(PackageInventory.sources.count, 7)
+    }
+
+    func testSharingIsOptInAndCloneInheritsNetworkChoice() throws {
+        let original = try JSONDecoder().decode(VMRunOptions.self, from: Data("{}".utf8))
+        XCTAssertFalse(original.sharedPackages)
+        var network = original
+        network.sharedPackages = true
+        let base = VMPreferences(runOptions: original.replacingNetwork(with: network))
+        XCTAssertEqual(base.cloneSettings(source: "mac", pinnedImage: nil, includeShares: false).runOptions?.sharedPackages, true)
+        var spec = ContainerSpec(name: "example", image: "python:3")
+        XCTAssertNil(spec.sharedPackages)
+        spec.sharedPackages = true
+        XCTAssertNil(spec.problem)
+        spec.network = false
+        XCTAssertNotNil(spec.problem)
+        spec.network = true
+        spec.mounts = [.init(host: "/tmp", guest: "/kiln-packages/config")]
+        XCTAssertNotNil(spec.problem)
+    }
 }

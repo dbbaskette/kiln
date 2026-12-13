@@ -100,13 +100,13 @@ class Central(ThreadingHTTPServer):
     """Only the current guest can read. No shared writable mount, no daemon between runs."""
     daemon_threads = False
 
-    def __init__(self, host, peer, cache, scratch):
+    def __init__(self, host, peer, cache, scratch, handler=CentralRequest):
         self.peer, self.cache, self.scratch = peer, cache, scratch
         self.stats = dict(hits=0, downloads=0)
         self.guard = threading.Lock()
         self.locks = [threading.Lock() for _ in range(16)]
         self.slots = threading.BoundedSemaphore(12)
-        super().__init__((host, 0), CentralRequest)
+        super().__init__((host, 0), handler)
         self.thread = threading.Thread(target=self.serve_forever, args=(0.1,), daemon=True)
         self.thread.start()
 
@@ -271,4 +271,14 @@ def inventory(root):
                     bytes=0, added=0, matches=sorted(findings[name, version])))
                 row["bytes"] += info.st_size
                 row["added"] = max(row["added"], info.st_mtime)
-    return dict(storage=totals, packages=list(rows.values()))
+    import shared
+    pool = shared.summary(root)
+    for item in pool.pop("rows"):
+        kind, name, version = item["kind"], item["name"], item["version"]
+        totals[kind] = totals.get(kind, 0) + item["bytes"] - item["localBytes"]
+        key = kind, name, version
+        if key in rows:
+            item["bytes"] += rows[key]["bytes"]
+        item["matches"] = sorted(findings[name, version])
+        rows[key] = item
+    return dict(storage=totals, packages=list(rows.values()), **pool)

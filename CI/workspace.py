@@ -489,13 +489,18 @@ class Workspace(ci.Pipeline):
         env = ["npm_config_registry=https://registry.npmjs.org/", "npm_config_ignore_scripts=true",
                "npm_config_fetch_retries=2", "npm_config_fetch_timeout=15000",
                "npm_config_fetch_retry_mintimeout=1000", "npm_config_maxsockets=6"]
-        if action == "lock" and self.config.get("cache", True):
+        use_pool = action == "lock" and self.config.get("cache", True) and ci.pool().prefs(ci.ROOT)
+        if action == "lock" and self.config.get("cache", True) and not use_pool:
             cache = ci.ROOT / "cache/public-npm/node22"
             cache.mkdir(parents=True, exist_ok=True)
             # Keep npm logs and configuration on the disposable disk.
             mounts.append(ci.mount(cache, "/cache/_cacache", False))
             env.append("npm_config_cache=/cache")
         command = ci.script({}, {"run": NPM_SETUP + (NPM_CHECK if action == "check" else NPM_LOCK)})
+        if use_pool:
+            # Preserve canonical registry URLs in the returned lock, never the guest capability.
+            command = ci.script({}, {"run": "while [ ! -f /source/setup.sh ]; do sleep 1; done\n"
+                                 ". /source/setup.sh\nunset npm_config_omit_lockfile_registry_resolved\n" + NPM_LOCK})
         spec = ci.recipe("node:22-bookworm", cpus=2, memory=1024, mounts=mounts, environment=env,
                          command=["/bin/sh", "-ec", command])
         relay = None
@@ -503,11 +508,22 @@ class Workspace(ci.Pipeline):
         def connect_registry(peer):
             nonlocal relay
             if peer and relay is None:
+                if use_pool:
+                    relay = ci.pool().start(ci.ROOT, peer, source, ["npm"])
+                    self.mask.append(relay.token)
+                    return
                 relay = ci.Relay(peer, ("registry.npmjs.org", 443))
                 ci.write(source / "registry", dict(host=relay.host, port=relay.port))
 
         try:
             self.run_container(spec, output, {}, auxiliary=connect_registry)
+            if use_pool:
+                lock = output/"package-lock.json"
+                ci.check(not lock.is_symlink() and lock.is_file() and relay, "Missing generated lock.")
+                cleaned = lock.read_text().replace(relay.base+"/npm/", "https://registry.npmjs.org/")
+                ci.check(relay.token not in cleaned, "Unexpected local URL in generated lock.")
+                lock.unlink()
+                lock.write_text(cleaned)
         finally:
             if relay:
                 relay.close()

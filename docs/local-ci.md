@@ -73,29 +73,46 @@ Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 app
 
 ## Package Library
 
-Open **Manage → Package Library** to inspect public downloads across projects. Expand rows to see the cached versions, dates and sizes or copy an npm specifier or Maven coordinate. The storage bar includes index data and registry metadata. Use **Refresh** after a command-line run.
+Open **Manage → Package Library**. **Use Mac caches for Local CI** is off by default. Turn it on once per Mac to share public downloads with eligible Linux containers, disposable macOS clones and Hybrid’s npm lockfile helper. Leave dependency caching enabled in **Pipeline**. The setting applies to future steps. It leaves existing guests, GitHub runners and your Mac’s package-manager settings alone.
 
-The Hybrid npm helper has a separate shared cache for public registry metadata and tarballs under `CI/cache/public-npm/node22`. Only the lockfile helper mounts it. A temporary relay on the guest’s private bridge forwards HTTPS to `registry.npmjs.org:443` and closes after each operation. The guest verifies the registry certificate. Version lookups query npm online and clean installs reuse cached downloads. No installed modules are shared. Setting `cache: false` bypasses it. Regular npm test steps keep their own project caches.
+### Connect your own guest
 
-For Maven, leave caching enabled and use Kiln’s suggested image.
+Enable **Share public packages from this Mac** before launch. Tart clones inherit this network preference. Each launch gets its own connection. For a VM, use Shared networking with suspension off and start it from Kiln. For a container, enable networking and leave Kiln Secrets detached. Select **Connect a guest** for copyable commands.
 
-```yaml
-cache: true
-steps:
-  - name: Maven tests
-    image: maven:3.9-eclipse-temurin-21
-    run: mvn -B verify
-```
+| Guest | Run in a fresh shell inside the guest |
+| --- | --- |
+| macOS VM | `. '/Volumes/My Shared Files/KilnPackages/setup.sh'` |
+| Linux VM | Mount Tart’s shared directories if needed, then source `KilnPackages/setup.sh` under the mount |
+| Linux container | `. /kiln-packages/setup.sh` |
 
-Kiln generates temporary Maven settings for official Maven 3.9 image tags. Only Central is mirrored. The guest reads over HTTP on its private VM bridge. Kiln accepts requests only from the current guest, retrieves files over HTTPS from Maven Central and keeps one copy per release path under `CI/cache/public-maven/central`. The guest never mounts that directory. Checksums, POMs and JARs count as separate files in the step’s hit and download totals. Snapshots and repository metadata are fetched fresh. Locally installed artifacts stay in the disposable guest. The mirror shuts down on exit.
+Run your usual install or build command in that shell. Closing the shell resets its environment. Start a new session after a guest restart. Only the setup directory is mounted read-only. A temporary HTTP endpoint on the Mac’s private bridge checks the guest IP and a random session token. It closes when the step or guest ends. Keep session URLs out of logs and source control.
 
-Other images, steps specifying custom Maven settings or `MAVEN_ARGS`, and projects with `.mvn/maven.config` retain project-scoped caches. Set `cache: false` or turn off dependency caching in **Pipeline** to bypass both public stores. macOS guests and GitHub runner VMs use their own tools.
+### What gets reused
 
-**Scan Cache** builds a temporary CycloneDX inventory from all indexed npm tarballs and Maven releases, even when filtered. Trivy checks known high and critical vulnerabilities in those versions. Kiln verifies that every expected name and version appears in the scanner output. Empty inventories and incomplete reports do not replace the baseline. The scanner sees the inventory and its own database. It never mounts or executes the archives. This check excludes project-private caches, registry metadata, the Mac’s own package directories, secrets and malware.
+Kiln looks up requested artifacts on demand, so the library shows packages guests have used. It does not crawl your home folder. Registry metadata and verification can require the internet even on a cache hit. Public payloads use HTTPS upstream. The guest cannot write to the Mac’s cache through this endpoint.
 
-**Findings** matches the exact package and installed version from the latest cache scan and each project’s latest saved Trivy scan. Run a new scan to include version details in older reports. Run **Scan Cache** again after downloads change. A resolved finding may mean a version left the cache.
+| Manager | Public source and supported Mac locations |
+| --- | --- |
+| npm | npm registry tarballs in `~/.npm/_cacache`. Hybrid returns canonical registry links. Ordinary guest installs omit registry URLs from new lockfiles. |
+| Maven | Central releases in `~/.m2/repository`. Use Maven 3.9+ for temporary settings. Snapshots and mutable metadata stay online. |
+| Gradle | Central repositories via a temporary init script. Also checks [Gradle’s artifact store](https://docs.gradle.org/current/userguide/dependency_caching.html) in `~/.gradle/caches/modules-2/files-2.1`. Maven and Gradle share each Central URL. |
+| pip | PyPI wheels and source distributions from the HTTP v2 cache under `~/Library/Caches/pip` or `~/.cache/pip`. Locally built wheels stay private. |
+| SwiftPM | Public HTTPS GitHub dependencies. A matching bare repository in `~/Library/Caches/org.swift.swiftpm/repositories` can seed an independent [read-only Git mirror](https://git-scm.com/docs/git-http-backend). Public refs refresh after 30 minutes on the next request. Binary targets and SSH URLs use the normal client. |
+| Cargo | [crates.io sparse index](https://doc.rust-lang.org/cargo/reference/registry-index.html) and verified crate archives from `~/.cargo/registry/cache/index.crates.io-*`. |
+| Go | Public [Go module proxy](https://go.dev/ref/mod#module-proxy) downloads from `~/go/pkg/mod/cache/download`. Kiln checks module sums when reusing local files. The Go client keeps checksum verification enabled. |
 
-Use **Manage** to clear npm or Maven downloads for all projects when jobs are idle. This leaves project caches, the Trivy database and your Mac’s own package directories alone. The CLI supports `"$ci" packages`, `"$ci" clear-packages npm` and `"$ci" clear-packages Maven`. The clear commands delete the selected shared downloads immediately.
+Kiln checks local bytes against upstream digests and falls back to a public download when a candidate fails verification. Transfers are limited to 512 MiB per artifact. Kiln keeps missing files in `CI/package-pool` under its Application Support directory. It can also read existing Kiln npm and Maven downloads. Compiled outputs, installed modules, extracted files, guest-side working caches and private dependencies stay separate. A Swift mirror can use additional disk so the guest sees only public Git history.
+
+### Scope and controls
+
+- **CI** detects package commands in steps and small macOS guest scripts. Indirect commands inside other scripts may need an explicit step. Protected steps, scanner steps and projects with `cache: false` skip sharing. Kiln respects common overrides including project `.npmrc`, Cargo config, SwiftPM mirrors and Maven settings flags.
+- **Public dependencies only.** Package names can be sent to public registries. Leave sharing off for private registries, authenticated workflows and custom mirrors. npm’s automatic audit upload is disabled in a shared shell. Use **Scan Cache** or run an explicit audit outside the shared shell. A temporary setup can override guest settings for the life of the shell.
+- **Sharing off** keeps the original project caches, Maven 3.9 Central mirror and Hybrid npm lockfile cache. Disable dependency caching in **Pipeline** to bypass those stores too.
+- **Bytes reused** counts repeat transfers. **Kiln storage** excludes native Mac files. A **Mac** badge marks packages last served from your Mac, and **Mixed** marks packages with more than one source. Refresh after command-line runs. Search by name, version or advisory ID.
+- **Scan Cache** builds a CycloneDX inventory of indexed packages across filters. Trivy checks for high and critical vulnerabilities. An incomplete inventory report cannot replace the baseline. **Findings** matches exact names and versions in saved reports. A Git mirror records a HEAD revision, which may differ from the version a project selected. Scan the project’s lockfiles too. No findings does not establish safety.
+- **Manage** clears Kiln-owned downloads and usage history for the selected source when idle. It leaves Mac caches, project caches and Trivy data in place. A Central file shared by Maven and Gradle is counted under the first source that indexed it.
+
+The local CLI supports `"$ci" packages`, `"$ci" package-sharing enable`, `"$ci" package-sharing disable` and `"$ci" clear-packages pip`. Substitute any manager name from the table. Clearing takes effect immediately.
 
 ## Keychain credentials
 

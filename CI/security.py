@@ -168,10 +168,14 @@ def inventory_bom(packages):
         name, version = p["name"], p["version"]
         if p["kind"] == "npm":
             coordinate = "npm/" + quote(name, safe="/")
-        else:
+        elif p["kind"] in ("Gradle", "Maven"):
             coordinate = "maven/" + quote(name.replace(":", "/"), safe="/")
+        else:
+            system = {"pip": "pypi", "Cargo": "cargo", "Go": "golang", "SwiftPM": "swift"}[p["kind"]]
+            coordinate = system + "/" + quote(("github.com/" if system == "swift" else "")+name, safe="/")
         ref = "pkg:" + coordinate + "@" + quote(version, safe="")
         components.append(dict(type="library", name=name, version=version, purl=ref, **{"bom-ref": ref}))
+    components = list({p["purl"]: p for p in components}.values())
     return dict(bomFormat="CycloneDX", specVersion="1.5", version=1, components=components)
 
 

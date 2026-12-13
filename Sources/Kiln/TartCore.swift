@@ -113,6 +113,7 @@ struct VMRunOptions: Codable, Equatable {
     var nested = false
     var rosettaTag: String = ""
     var suspendable = false
+    var sharedPackages = false
     var captureSystemKeys = false
     var noTrackpad = false
     var noPointer = false
@@ -125,7 +126,7 @@ struct VMRunOptions: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case network, bridgedInterface, exposedPorts, forwards, disks, noClipboard, noAudio, noUSB, vsockPorts, vnc, nested,
-             rosettaTag, suspendable, captureSystemKeys, noTrackpad, noPointer, noKeyboard,
+             rosettaTag, suspendable, sharedPackages, captureSystemKeys, noTrackpad, noPointer, noKeyboard,
              experimentalVNC, serialConsole, softnetAllow, softnetBlock, rootDiskOptions
     }
 
@@ -145,6 +146,7 @@ struct VMRunOptions: Codable, Equatable {
         vnc = try values.decodeIfPresent(Bool.self, forKey: .vnc) ?? false
         nested = try values.decodeIfPresent(Bool.self, forKey: .nested) ?? false
         rosettaTag = try values.decodeIfPresent(String.self, forKey: .rosettaTag) ?? ""
+        sharedPackages = try values.decodeIfPresent(Bool.self, forKey: .sharedPackages) ?? false
         suspendable = try values.decodeIfPresent(Bool.self, forKey: .suspendable) ?? false
         captureSystemKeys = try values.decodeIfPresent(Bool.self, forKey: .captureSystemKeys) ?? false
         noTrackpad = try values.decodeIfPresent(Bool.self, forKey: .noTrackpad) ?? false

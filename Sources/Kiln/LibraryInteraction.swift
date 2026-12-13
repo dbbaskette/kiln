@@ -109,6 +109,7 @@ extension VMRunOptions {
     func replacingNetwork(with networkOptions: VMRunOptions) -> VMRunOptions {
         var result = self
         result.network = networkOptions.network
+        result.sharedPackages = networkOptions.sharedPackages
         result.bridgedInterface = networkOptions.bridgedInterface
         result.forwards = networkOptions.forwards
         result.exposedPorts = networkOptions.exposedPorts

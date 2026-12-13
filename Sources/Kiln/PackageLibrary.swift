@@ -6,12 +6,24 @@ struct PackageInventory: Decodable {
         let bytes: Int64
         let added: TimeInterval
         let matches: [String]
-        var coordinate: String { name + (kind == "npm" ? "@" : ":") + version }
+        var localBytes: Int64?
+        var coordinate: String {
+            let separator = kind == "pip" ? "==" : (["Maven", "Gradle"].contains(kind) ? ":" : "@")
+            return name + separator + version
+        }
         var id: String { kind + "/" + coordinate }
     }
 
     let storage: [String: Int64]
     let packages: [Release]
+
+    static let sources = ["npm", "Maven", "pip", "Gradle", "SwiftPM", "Cargo", "Go"]
+    struct Traffic: Decodable {
+        let host, hits, downloads: Int
+        let saved: Int64
+    }
+    var enabled: Bool?
+    var stats: [String: Traffic]?
 
     struct Group: Identifiable {
         let name, kind: String
@@ -91,6 +103,7 @@ struct PackageLibrary: View {
     @State private var busy = false
     @State private var error: String?
     @State private var clearing: String?
+    @State private var showingSetup = false
     @State private var showingGuide = false
     @State private var copied: String?
     private var inventory: PackageInventory? { desk.preview ? desk.previewPackages : loaded }
@@ -117,9 +130,9 @@ struct PackageLibrary: View {
                 }.buttonStyle(CIActionStyle()).disabled(desk.scanning || inventory?.packages.isEmpty != false)
                     .help("Check all cached package versions for known vulnerabilities with Trivy")
                 Menu {
-                    ForEach(["npm", "Maven"], id: \.self) { kind in
+                    ForEach(PackageInventory.sources, id: \.self) { kind in
                         Button("Clear \(kind) downloads…", role: .destructive) { clearing = kind }
-                            .disabled(desk.preview || (inventory?.storage[kind] ?? 0) == 0)
+                            .disabled(desk.preview || ((inventory?.storage[kind] ?? 0) == 0 && inventory?.stats?[kind] == nil))
                     }
                 } label: { Label("Manage", systemImage: "slider.horizontal.3") }
                     .fixedSize().disabled(busy || (active && !desk.preview))
@@ -141,16 +154,17 @@ struct PackageLibrary: View {
             Button("Clear downloads", role: .destructive) { Task { await refresh(clear: kind) } }
             Button("Cancel", role: .cancel) {}
         } message: { kind in
-            Text("Remove \(size(inventory?.storage[kind] ?? 0)) of \(kind) data for all projects. Future runs may download it again. Project files and private caches stay in place.")
+            Text("Remove \(size(inventory?.storage[kind] ?? 0)) of \(kind) data for all projects. Future runs may download it again. This resets its history. Your Mac’s package caches stay untouched.")
         }
     }
 
-    private func refresh(clear: String? = nil) async {
+    private func refresh(clear: String? = nil, sharing: Bool? = nil) async {
         guard !desk.preview, !busy else { return }
         busy = true
         error = nil
         defer { busy = false }
         do {
+            if let sharing { _ = try await CITool.invoke(["package-sharing", sharing ? "enable" : "disable"]) }
             if let clear { _ = try await CITool.invoke(["clear-packages", clear]) }
             let data = try await CITool.invoke(["packages"])
             loaded = try JSONDecoder().decode(PackageInventory.self, from: data)
@@ -159,66 +173,147 @@ struct PackageLibrary: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Shared across projects").font(.headline)
-            Text("Hybrid’s npm lockfile tool keeps public tarballs. Local CI’s Maven 3.9 image reuses Maven Central releases. Enable dependency caching in Pipeline to collect downloads.")
-            Text("The storage total includes metadata. Private project caches stay separate. Versions are listed by download date.")
-            Text("Scan Cache checks the shared inventory for known vulnerabilities. Findings match exact versions from the latest cache and project reports. An empty list does not mean a package was scanned or is safe.")
-        }.fixedSize(horizontal: false, vertical: true).frame(width: 310).padding(18)
+            Text("One library, seven sources").font(.headline)
+            Text("Kiln checks your Mac for public packages on demand. Verified matches stay in place. Kiln stores missing downloads separately and refreshes registry metadata online.")
+            Text("Bytes reused counts repeat transfers, including Mac hits. Kiln storage excludes your Mac’s own files. Clearing a source resets its history.")
+            Text("Scan Cache checks indexed releases with Trivy. An empty Findings list doesn’t guarantee coverage or safety.")
+        }.fixedSize(horizontal: false, vertical: true).frame(width: 320).padding(18)
     }
 
-    private func summary(_ data: PackageInventory) -> some View {
-        let npm = data.storage["npm"] ?? 0
-        let maven = data.storage["Maven"] ?? 0
-        let total = npm + maven
-        return HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(size(total)).font(.system(size: 32, weight: .bold, design: .rounded))
-                    Text("shared downloads").foregroundStyle(.white.opacity(0.8))
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Connect a guest", systemImage: "desktopcomputer").font(.title3.bold())
+            Text("Enable “Share public packages from this Mac” in the VM or container settings before starting it. Use Shared networking for Tart. Run the command in a fresh guest shell.")
+            command("macOS VM or clone", ". '/Volumes/My Shared Files/KilnPackages/setup.sh'")
+            command("Linux container", ". /kiln-packages/setup.sh")
+            Text("Linux VM").font(.headline)
+            Text("Mount the Tart share, then source setup.sh inside KilnPackages. Close the shell to return to your usual settings.")
+            Divider()
+            Text("Use public dependencies only. Kiln never shares your home directory or registry credentials. Local CI sets up supported steps automatically when enabled.")
+                .foregroundStyle(.secondary)
+        }.fixedSize(horizontal: false, vertical: true).frame(width: 365).padding(20)
+    }
+
+    private func command(_ title: String, _ line: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button(copied == line ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(line, forType: .string)
+                    copied = line
+                }.controlSize(.small)
+            }
+            Text(line).font(.caption.monospaced()).textSelection(.enabled)
+        }
+    }
+
+    private func tint(_ kind: String) -> Color {
+        switch kind {
+        case "npm": return .red
+        case "Maven": return .purple
+        case "pip": return .blue
+        case "Gradle": return .teal
+        case "SwiftPM": return .orange
+        case "Cargo": return .brown
+        case "Go": return .cyan
+        default: return LibraryTheme.berry
+        }
+    }
+
+    private func metric(_ value: String, _ label: String, color: Color = .white) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.65)
+            Text(label).font(.callout).foregroundStyle(.white.opacity(0.82))
+        }
+    }
+
+    @ViewBuilder private func summary(_ data: PackageInventory) -> some View {
+        let traffic = (data.stats ?? [:]).values
+        let mac = traffic.reduce(0) { $0 + $1.host }
+        let pool = traffic.reduce(0) { $0 + $1.hits }
+        let downloads = traffic.reduce(0) { $0 + $1.downloads }
+        let transfers = mac + pool + downloads
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack {
+                    metric(size(traffic.reduce(0) { $0 + $1.saved }), "Bytes reused", color: aqua)
+                    Spacer()
+                    metric(size(data.storage.values.reduce(0, +)), "Kiln storage")
+                    Spacer()
+                    metric(transfers == 0 ? "—" : "\(100 * (mac + pool) / max(1, transfers))%", "Hit rate")
                 }
                 GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(total > 0 ? aqua : Color.white.opacity(0.15))
-                        if npm > 0 {
-                            Rectangle().fill(coral).frame(width: proxy.size.width * CGFloat(npm) / CGFloat(total))
+                    HStack(spacing: 0) {
+                        ForEach([mac, pool, downloads].indices, id: \.self) { i in
+                            [aqua, Color(red: 0.73, green: 0.65, blue: 1), coral][i]
+                                .frame(width: proxy.size.width * CGFloat([mac, pool, downloads][i]) / CGFloat(max(1, transfers)))
                         }
-                    }.clipShape(Capsule())
-                }.frame(height: 9).accessibilityHidden(true)
-                HStack(spacing: 6) {
-                    Circle().fill(coral).frame(width: 9)
-                    Text("npm").bold()
-                    Text(size(npm)).monospacedDigit()
-                    Spacer().frame(width: 12)
-                    Circle().fill(aqua).frame(width: 9)
-                    Text("Maven").bold()
-                    Text(size(maven)).monospacedDigit()
-                }.fixedSize()
+                    }.frame(maxWidth: .infinity).background(.white.opacity(0.13)).clipShape(Capsule())
+                }.frame(height: 7).accessibilityHidden(true)
+                HStack(spacing: 5) {
+                    Circle().fill(aqua).frame(width: 8)
+                    Text("\(mac) from Mac")
+                    Spacer()
+                    Circle().fill(Color(red: 0.73, green: 0.65, blue: 1)).frame(width: 8)
+                    Text("\(pool) from Kiln")
+                    Spacer()
+                    Circle().fill(coral).frame(width: 8)
+                    Text("\(downloads) downloads")
+                }.font(.callout.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
             }
             ParcelStack()
-        }.padding(.horizontal, 24).padding(.vertical, 12).foregroundStyle(.white)
-            .background(LinearGradient(colors: [Color(red: 0.11, green: 0.1, blue: 0.22),
-                Color(red: 0.31, green: 0.25, blue: 0.54)], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }.padding(.horizontal, 22).padding(.vertical, 14).foregroundStyle(.white)
+            .background(LinearGradient(colors: [Color(red: 0.09, green: 0.10, blue: 0.21),
+                Color(red: 0.28, green: 0.20, blue: 0.49), Color(red: 0.48, green: 0.28, blue: 0.67)],
+                startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
+        HStack(spacing: 12) {
+            Toggle("Use Mac caches for Local CI", isOn: Binding(
+                get: { data.enabled == true },
+                set: { value in Task { await refresh(sharing: value) } }
+            )).toggleStyle(.switch).font(.headline).disabled(busy)
+                .help("Automatically route supported public dependencies for eligible CI steps and Hybrid npm lockfiles")
+            Spacer()
+            Button { showingSetup.toggle() } label: {
+                Label("Connect a guest", systemImage: "desktopcomputer")
+            }.popover(isPresented: $showingSetup) { setup }
+        }
     }
 
     @ViewBuilder private func browser(_ data: PackageInventory) -> some View {
         let rows = data.groups(query: query, scope: scope, order: order)
-        HStack {
-            Picker("Source", selection: $scope) {
-                ForEach(["All", "npm", "Maven", "Findings"], id: \.self) { Text($0) }
-            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
-            Spacer()
-            Picker("Sort", selection: $order) {
-                ForEach(["Largest", "Recent", "Name"], id: \.self) { Text($0) }
-            }.fixedSize()
-        }
+        HStack(spacing: 4) {
+            ForEach(["All"] + PackageInventory.sources + ["Findings"], id: \.self) { kind in
+                Button { scope = kind } label: {
+                    HStack(spacing: 4) {
+                        if kind == "Findings" {
+                            Image(systemName: "shield").font(.caption)
+                        } else if kind != "All" {
+                            Circle().fill(tint(kind)).frame(width: 7, height: 7)
+                        }
+                        Text(kind).font(.callout.weight(.semibold))
+                    }.padding(.horizontal, 7).padding(.vertical, 6).contentShape(Capsule())
+                        .background(scope == kind ? tint(kind).opacity(0.18) : .clear, in: Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(scope == kind ? .isSelected : [])
+                .help(kind + (data.stats?[kind].map { " · " + size($0.saved) + " reused" } ?? ""))
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Picker("Sort", selection: $order) {
+                    ForEach(["Largest", "Recent", "Name"], id: \.self) { Text($0) }
+                }
+            } label: { Image(systemName: "arrow.up.arrow.down") }
+            .menuStyle(.borderlessButton).fixedSize().help("Sort by " + order)
+        }.lineLimit(1).minimumScaleFactor(0.75)
         if rows.isEmpty {
             VStack(spacing: 10) {
                 Image(systemName: scope == "Findings" ? "shield" : "shippingbox").font(.largeTitle)
                     .foregroundStyle(LibraryTheme.berry)
                 Text(data.packages.isEmpty ? "Ready for your first download" :
                     (scope == "Findings" ? "No matching scan findings" : "No matching packages")).font(.headline)
-                Text(data.packages.isEmpty ? "Run a Maven 3.9 pipeline or update a lockfile with Kiln Hybrid." :
+                Text(data.packages.isEmpty ? "Connect a guest or enable Mac caches and run a pipeline." :
                     (scope == "Findings" ? "Use Scan Cache to check all cached versions for high and critical vulnerabilities." :
                     "Try a different search or source.")).foregroundStyle(.secondary)
             }.multilineTextAlignment(.center).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -232,14 +327,16 @@ struct PackageLibrary: View {
                 }.padding(.horizontal, 14)
             }.modifier(LibraryGlassSurface())
             let count = rows.reduce(0) { $0 + $1.versions.count }
-            Text("\(rows.count) \(rows.count == 1 ? "package" : "packages")  ·  \(count) \(count == 1 ? "version" : "versions")  ·  \(size(rows.reduce(0) { $0 + $1.bytes })) excluding index data")
+            Text("\(rows.count) \(rows.count == 1 ? "package" : "packages")  ·  \(count) \(count == 1 ? "version" : "versions")  ·  \(size(rows.reduce(0) { $0 + $1.bytes })) in indexed packages")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private func row(_ group: PackageInventory.Group) -> some View {
         let open = expanded.contains(group.id)
-        let npm = group.kind == "npm"
+        let symbol = ["npm": "npm", "Maven": "M", "Gradle": "Gr", "SwiftPM": "S",
+                      "pip": "pip", "Cargo": "Cr", "Go": "Go"][group.kind] ?? "?"
+        let local = group.versions.reduce(Int64(0)) { $0 + ($1.localBytes ?? 0) }
         Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 if open { expanded.remove(group.id) } else { expanded.insert(group.id) }
@@ -248,16 +345,21 @@ struct PackageLibrary: View {
             HStack(spacing: 12) {
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                     .rotationEffect(.degrees(open ? 90 : 0))
-                Text(npm ? "npm" : "M").font(.system(size: npm ? 12 : 18, weight: .black, design: .rounded))
-                    .foregroundStyle(.white).frame(width: 36, height: 32)
-                    .background(npm ? Color(red: 0.81, green: 0.23, blue: 0.21) : Color(red: 0.02, green: 0.49, blue: 0.5),
-                                in: RoundedRectangle(cornerRadius: 9)).accessibilityLabel(group.kind)
+                Text(symbol).font(.system(size: symbol.count > 2 ? 13 : 16, weight: .black, design: .rounded))
+                    .foregroundStyle(tint(group.kind)).frame(width: 36, height: 32)
+                    .background(tint(group.kind).opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityLabel(group.kind)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(group.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     Text(group.versions.count == 1 ? group.versions[0].version : "\(group.versions.count) versions")
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if local > 0 {
+                    Label(local == group.bytes ? "Mac" : "Mixed", systemImage: "laptopcomputer")
+                        .font(.caption.bold()).foregroundStyle(.teal)
+                        .help(size(local) + " served from your Mac’s package cache")
+                }
                 if group.flagged {
                     Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange)
                         .help("Reported by Trivy").accessibilityLabel("Scan findings")
