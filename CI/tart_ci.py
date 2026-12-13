@@ -889,12 +889,16 @@ def recover(directory):
 
 
 def dispatch(command, value, mode):
-    if command in ("workspace", "patch", "apply", "discard", "clients"):
+    if command in ("workspace", "patch", "apply", "discard", "clients", "connect", "connection"):
         sys.dont_write_bytecode = True  # Keep the signed resource directory immutable.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         if __name__ == "__main__":
             sys.modules["tart_ci"] = sys.modules[__name__]
         import workspace
+        if command in ("connection", "connect"):
+            import connect
+            check(value in workspace.CLIENTS, "Select a client.")
+            return connect.setup(value, command == "connect")
         if command == "workspace" and not re.fullmatch("[a-f0-9]{32}", value):
             check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
             value = project_id(Path(value))
@@ -990,7 +994,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients".split())
+    parser.add_argument("command", choices="status clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

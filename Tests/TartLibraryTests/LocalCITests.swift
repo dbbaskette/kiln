@@ -22,18 +22,15 @@ final class LocalCITests: XCTestCase {
     }
 
     func testWorkspaceDefaultsAndRunDecoding() throws {
-        let request = WorkspaceRequest()
-        XCTAssertEqual(request.mode, .hybrid)
-        XCTAssertEqual(request.check, "full")
-        XCTAssertEqual(ExecutionMode.allCases.map(\.rawValue), ["local", "hybrid", "isolated"])
-        XCTAssertEqual(try JSONDecoder().decode(WorkspaceRequest.self, from: JSONEncoder().encode(request)).mode, .hybrid)
+        XCTAssertEqual(ExecutionMode.defaultMode, .hybrid)
+        XCTAssertEqual(ExecutionMode.hybrid.shortcut("claude"), "/tart-hybrid")
+        XCTAssertEqual(ExecutionMode.isolated.shortcut("codex"), "$tart-isolated")
+        XCTAssertEqual(ExecutionMode.local.shortcut("claude"), "/tart-local")
         let data = Data(#"{"id":"abc","project":"a","name":"demo","mode":"workspace","client":"claude","execution":"isolated","detail":"Test installer","status":"Running","directory":"/tmp/example","started":1,"steps":[]}"#.utf8)
         let run = try JSONDecoder().decode(CIRun.self, from: data)
         XCTAssertTrue(run.active)
         XCTAssertTrue(run.matches("installer"))
         XCTAssertEqual(run.title, "Claude · Isolated")
-        XCTAssertTrue(AssistantSkill.url("codex").path.hasSuffix(".codex/skills/tart-library/SKILL.md"))
-        XCTAssertTrue(AssistantSkill.url("claude").path.hasSuffix(".claude/skills/tart-library/SKILL.md"))
     }
 
     @MainActor

@@ -91,7 +91,7 @@ struct CIWorkspace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if desk.selection == "skills" {
-                AgentWorkspace(desk: desk)
+                AgentWorkspace(desk: desk, query: query)
             } else {
                 header
                 if let message = desk.error {
@@ -158,7 +158,7 @@ struct CIWorkspace: View {
             Spacer()
             if let project = desk.project {
                 Button { desk.select("skills") } label: {
-                    Label("New task", systemImage: "sparkles")
+                    Label("Agent workspaces", systemImage: "sparkles")
                 }
                 Button { desk.editingError = nil; desk.editing = project } label: {
                     Label("Pipeline", systemImage: "slider.horizontal.3")

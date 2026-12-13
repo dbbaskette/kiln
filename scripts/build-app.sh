@@ -22,7 +22,7 @@ codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlem
 codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
-cp CI/tart_ci.py CI/workspace.py "$ci_dir/"
+cp CI/tart_ci.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md "$ci_dir/"
 cp skills/tart-library/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
 cp -R CI/Runner/profiles "$ci_dir/Runner/"
@@ -47,8 +47,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>TartIcon</string>
   <key>CFBundleIconName</key><string>TartIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.10.0</string>
-  <key>CFBundleVersion</key><string>16</string>
+  <key>CFBundleShortVersionString</key><string>0.11.0</string>
+  <key>CFBundleVersion</key><string>17</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Tart Library connects to its local OCI registry for VM images.</string>

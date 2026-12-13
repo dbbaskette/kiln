@@ -16,7 +16,7 @@ Use **Local CI → Add Project** to select the root of a trusted Git checkout. R
 
 Use Quick Test while editing. Use Full CI before pushing. A push or PR starts GitHub CI only if its workflow specifies that event. The Actions controller can be off for all four local actions. Passing locally never changes a PR check.
 
-New runs are manual, from the app or command line. The queue serializes local runs across windows. Each run takes its own copy when submitted. The copy includes Git-tracked files and non-ignored untracked files. It excludes Git metadata, rejects external symlinks and does not expand submodules. Avoid changing the checkout during capture. A commit plus a working-file fingerprint identifies what was tested. Rerunning tests takes a new snapshot.
+Start local runs from the app, Terminal or a connected assistant. The queue serializes local runs across windows. Each run takes its own copy when submitted. The copy includes Git-tracked files and non-ignored untracked files. It excludes Git metadata, rejects external symlinks and does not expand submodules. Avoid changing the checkout during capture. A commit plus a working-file fingerprint identifies what was tested. Rerunning tests takes a new snapshot.
 
 Choose **All runs** to search local jobs, previous Mac test suite runs, and GitHub worker records. **Issues** filters unsuccessful runs. The console shows the latest output. **Results** opens that run's folder. Recycled means the GitHub worker was removed. Check the workflow in GitHub for its test result. An old status file alone never counts as a live service.
 
@@ -75,7 +75,7 @@ The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/triv
 
 ## Coding assistants and Terminal
 
-Open [**Local CI → Agent workspaces**](agent-workspaces.md) to launch a new task. The Assistant skills section installs the bundled tart-library skill for Codex or Claude Code. Existing customized skills are preserved. Start a new assistant session. Ask it to inspect your project plan, run local checks and summarize failures and cleanup. See the [skill](../skills/tart-library/SKILL.md).
+Open [**Local CI → Agent workspaces**](agent-workspaces.md) to connect Codex or Claude Code. Start tasks in chat with `$tart-hybrid` or `/tart-hybrid`. Use the [general skill](../skills/tart-library/SKILL.md) to inspect pipelines, run checks and summarize failures in your existing chat. Existing custom skills are preserved.
 
 ```sh
 ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
