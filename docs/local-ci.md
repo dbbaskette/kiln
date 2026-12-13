@@ -1,6 +1,6 @@
 # Local CI in Tart Studio
 
-Use **Local CI → Add Project** to select the root of a trusted Git checkout. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
+Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **Local CI → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
 
 ![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
 

@@ -24,6 +24,32 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
             "60a93ae1830e13309cf16e1fad19cb4f683d5662505d0c000897c20652bf038c"}
 
 
+# Exact managed 0.11 and 1.0.0 files. Never replace a customized skill.
+PREVIOUS = {
+    "tart-hybrid": {
+        "880cef92620e22a618d53141a7621e23832b9d93f88e4c3610a23435d78b2668",
+        "c19b4106cd25e3925a74088fff167c0de777cdcdb6dea93fbacc60f040afc4e5",
+        "52c9af47033a70c0c0d178f96dec7dd49982291555f093b3bf4085fe37fc519d",
+        "e3cd5158ae2cab45382a485bdc7c944dbef0a00697b8f9fa03dd6da2226cfc80",
+    },
+    "tart-local": {
+        "a2cbee9ddf5fec081a52a51e73e7f5978212a7a41f38254b29567751ed3df84e",
+        "14356bc082ab8ed247b692e1196c10bb0e71688512d442803d01d02d1ceb4993",
+        "3f9c4a27c693196e78e398b87e432b1519d96fc8531986b9e41b279a5d59d3c8",
+        "3bb9f42ab90741cfb8eee9d7a519f08f707a4f9da9af1c3e8b14e9ca97818d64",
+    },
+    "tart-isolated": {
+        "9478254e50dd1663c6366e559814c6458c50fa0ebc97c6687994dd69a44cb44a",
+        "e0cc2e7c38989b1e5291f6e728785355a6c980eb24ebc30daeb7f8f7920338da",
+        "9aa26172ce02c5586357096b1db7e4ef5c4cda16cb3319baedd390da261af634",
+        "bfde9a8e10ab33734ee3e630b1fcbfd944d706fa6efbf4e5162400e7f7d41073",
+    },
+    "tart-studio": {
+        "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
+    },
+}
+
+
 def files(client):
     root = ci.HOME / ("." + client) / "skills"
     resources = HERE if (HERE / "command.md").is_file() else HERE.parent / "skills"
@@ -65,9 +91,7 @@ def install(entries, *, preview=False):
             old = path.read_bytes()
             if old == content:
                 continue
-            # The 0.11 shortcuts differ only by product name, app path and skill reference.
-            previous = content.replace(b"Tart Studio", b"Tart Library").replace(b"tart-studio", b"tart-library")
-            ci.check(path.parent.name != "tart-studio" and old == previous,
+            ci.check(hashlib.sha256(old).hexdigest() in PREVIOUS.get(path.parent.name, set()),
                      "Custom skill preserved at " + str(path))
         pending.append((path, content))
     if preview:

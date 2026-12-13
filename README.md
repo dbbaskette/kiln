@@ -40,6 +40,8 @@
 $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 ```
 
+**No project setup in the UI.** Your first shortcut saves the checks on this Mac when the task starts. Previewing a plan alone saves nothing.
+
 **Look for a run ID.** The shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Studio’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
 
 | Mode | Claude Code | Codex | What changes on your Mac |
@@ -69,7 +71,7 @@ In Codex, start with `$tart-isolated`. The worker edits a disposable copy. Ask t
 
 1. [Install Tart Studio](#get-started), then sign in to [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://developers.openai.com/codex/cli/) with `claude auth login` or `codex login`.
 2. In **Local CI → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
-3. Start a fresh chat in a trusted Git checkout with at least one commit. On first use, review the proposed checks before approving the project. Include the details in your command because the worker receives the task text only.
+3. Start a fresh chat in a trusted Git checkout with at least one commit. Your first task automatically adds the project to Local CI using its `.tart-ci.yml` or detected tests. Existing projects keep their saved settings. Include the details in your command because the worker receives the task text only.
 
 Ask your assistant to check or cancel a run by ID, even after reopening the chat in the same client and project. For an isolated change, open **Workspace activity → Review changes** to apply or discard the patch.
 

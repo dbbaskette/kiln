@@ -11,7 +11,11 @@ Use the current client's explicit shortcuts. Claude Code uses `/tart-hybrid`, `/
 
 For a direct request for a managed Tart workspace use the tart-workspaces MCP tools. Call workspace_plan with the absolute project root and the requested mode (default hybrid). Only on explicit user request call workspace_start with project, request_id from the preview, and the task as prompt. Return the ID and poll workspace_status with project, run_id and wait=15 until finished. Use workspace_cancel only on request. Inspect any proposal with workspace_patch. Summarize actual checks, errors and cleanup. Do not run a second copy or do the edits yourself. If the MCP server is unavailable, tell the user to connect the client once and restart. Never downgrade managed work to ordinary local editing.
 
-For setup, review the project with detect, explain the commands and get the user's approval to save it with add. If asked to install the chat integration, run `/usr/bin/python3 -I -B "/Applications/Tart Studio.app/Contents/Resources/CI/connect.py" claude --install` (use codex for Codex). This adds personal skills and registers the user-level MCP server. Start a new chat afterward.
+An explicit task shortcut authorizes local registration for the current trusted Git root. For registration=on_start continue directly to workspace_start without a confirmation or separate add. Preview alone saves nothing. Leave a saved plan unchanged. Never register other projects or enable GitHub monitoring.
+
+If the server reports no tests, inspect the project's documented local checks. For an unambiguous, non-deploying test, provide the Linux image and test command as a validated JSON pipeline on stdin to `"/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py" add "$PWD" stdin` at the new project root, then retry workspace_plan. Never run project commands on the host, use a failing placeholder, overwrite existing settings, guess a deployment command or use production credentials. If unclear, ask for the test command in chat.
+
+If asked to install the chat integration, run `/usr/bin/python3 -I -B "/Applications/Tart Studio.app/Contents/Resources/CI/connect.py" claude --install` (use codex for Codex). This adds personal skills and registers the user-level MCP server. Start a new chat afterward.
 
 ## Choose the workflow
 
@@ -23,7 +27,7 @@ Inside a managed Hybrid task use the tart files, read, edit and create tools. Re
 
 ## Existing chat and Terminal
 
-Run at the root of the trusted Git checkout. For new projects inspect detected commands before saving a pipeline with Add Project or `add "$PWD"`. For existing projects inspect the saved plan. Registration stores local settings. Reimport only on request.
+Run at the root of the trusted Git checkout. For ordinary CI inquiries, use detect without saving. For an explicit local CI run in a new trusted project, use `add "$PWD"` to save detected checks automatically. For existing projects inspect the saved plan. Registration stores local settings. Reimport only on request.
 
 ```sh
 ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
