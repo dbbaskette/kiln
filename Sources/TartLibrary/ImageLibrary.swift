@@ -85,7 +85,7 @@ enum ImageLibrary {
             }
             images[key] = image
         }
-        for item in registryImages {
+        for item in registryImages where !item.isContainer {
             let host = RegistryImage.host
             let key = "\(host)/\(item.repository)@\(item.digest ?? item.tag)"
             var image = images[key] ?? LibraryImage(id: key, host: host, repository: item.repository, digest: item.digest)

@@ -392,7 +392,7 @@ enum TartInputError: LocalizedError {
 
 /// Splits arguments without invoking a shell. Quotes and backslashes group text only.
 enum ArgumentTokenizer {
-    static func parse(_ input: String) throws -> [String] {
+    static func parse(_ input: String, stripTart: Bool = true) throws -> [String] {
         var output: [String] = []
         var current = ""
         var quote: Character?
@@ -423,7 +423,7 @@ enum ArgumentTokenizer {
         if quote != nil { throw TartInputError.unterminatedQuote }
         if started { output.append(current) }
         guard !output.isEmpty else { throw TartInputError.emptyCommand }
-        if output.first == "tart" { output.removeFirst() }
+        if stripTart, output.first == "tart" { output.removeFirst() }
         guard !output.isEmpty else { throw TartInputError.emptyCommand }
         return output
     }

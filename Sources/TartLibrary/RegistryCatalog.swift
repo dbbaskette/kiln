@@ -4,6 +4,7 @@ struct RegistryImage: Identifiable, Hashable {
     let repository: String
     let tag: String
     var digest: String? = nil
+    var isContainer = false
 
     static let host = "localhost:5001"
     static let endpoint = URL(string: "http://127.0.0.1:5001")!
@@ -67,6 +68,12 @@ enum RegistryCatalog {
         return digest
     }
 
+    private struct Manifest: Decodable {
+        struct Layer: Decodable { let mediaType: String }
+        let layers: [Layer]?
+        let manifests: [Layer]?
+    }
+
     static func list(session: URLSession = .shared) async throws -> [RegistryImage] {
         let catalog: CatalogResponse = try await get("/v2/_catalog", session: session)
         var images: [RegistryImage] = []
@@ -76,8 +83,22 @@ enum RegistryCatalog {
             }.joined(separator: "/")
             let response: TagsResponse = try await get("/v2/\(encoded)/tags/list", session: session)
             for tag in response.tags ?? [] {
-                let digest = try? await manifestDigest(repository: repository, reference: tag, session: session)
-                images.append(RegistryImage(repository: repository, tag: tag, digest: digest))
+                guard let name = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                      let url = URL(string: RegistryImage.endpoint.absoluteString + "/v2/\(encoded)/manifests/\(name)") else { continue }
+                var request = URLRequest(url: url)
+                request.setValue([
+                    "application/vnd.oci.image.manifest.v1+json", "application/vnd.oci.image.index.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json", "application/vnd.docker.distribution.manifest.list.v2+json"
+                ].joined(separator: ", "), forHTTPHeaderField: "Accept")
+                guard let (data, response) = try? await session.data(for: request),
+                      let http = response as? HTTPURLResponse, http.statusCode == 200,
+                      let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { continue }
+                let digest = http.value(forHTTPHeaderField: "Docker-Content-Digest").flatMap {
+                    $0.range(of: #"^sha256:[0-9a-f]{64}$"#, options: .regularExpression) == nil ? nil : $0
+                }
+                let vm = manifest.layers?.contains { $0.mediaType.hasPrefix("application/vnd.cirruslabs.tart.") } == true
+                guard vm || manifest.layers != nil || manifest.manifests != nil else { continue }
+                images.append(RegistryImage(repository: repository, tag: tag, digest: digest, isContainer: !vm))
             }
         }
         return images.sorted { $0.reference.localizedStandardCompare($1.reference) == .orderedAscending }

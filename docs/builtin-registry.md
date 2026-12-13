@@ -1,6 +1,8 @@
 # Registry strategy and native fallback — implementation spec
 
-## Current decision: keep the OCI registry container
+> **Historical design notes.** In 0.8, the app runs Distribution through its bundled Apple Containerization helper. The previous CLI setup and experiments below describe earlier builds. See [current registry setup](containers.md#one-registry-for-two-kinds-of-image).
+
+## Original decision to keep the OCI registry container
 
 Use the existing Distribution 3.1.4 registry in Apple container first. It already implements the OCI protocol, persists data in ~/TartRegistry/data, and answers normal requests through the app's loopback relay. The failed base publication has not established that the registry is unsuitable: Tart used its default monolithic uploads with four concurrent transfers against a 1 GiB container limit. Diagnose large transfers with one worker and small resumable chunks before replacing the registry.
 

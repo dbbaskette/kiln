@@ -20,14 +20,14 @@ struct TartLibraryApp: App {
         .defaultSize(width: 1280, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Virtual Machine…") { libraryActions?.create() }
+                Button(libraryActions?.containers == true ? "New Container…" : "New Virtual Machine…") { libraryActions?.create() }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(libraryActions == nil || store.isBusy)
                 Button("Import Virtual Machine…") { libraryActions?.importVM() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                     .disabled(libraryActions == nil || store.isBusy)
                 Divider()
-                Button("Refresh library") { store.refresh() }
+                Button("Refresh library") { libraryActions?.refresh() }
                     .keyboardShortcut("r", modifiers: .command)
             }
             CommandGroup(after: .textEditing) {
@@ -40,6 +40,8 @@ struct TartLibraryApp: App {
 }
 
 private struct LibraryActions {
+    let containers: Bool
+    let refresh: () -> Void
     let create: () -> Void
     let importVM: () -> Void
     let search: () -> Void
@@ -58,8 +60,8 @@ private extension FocusedValues {
 
 final class RegistryAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
-        if PreferenceFile.load().keepRegistryRunning != true && NativeRegistry.inspect().state == .running {
-            _ = NativeRegistry.stop()
+        if PreferenceFile.load().keepRegistryRunning != true {
+            try? ContainerRuntime.stop(ContainerSpec.registryID)
         }
     }
 }
@@ -69,7 +71,8 @@ private enum LibraryFilter: String, CaseIterable {
     case favorites = "Favorites"
     case running = "Running"
     case clones = "Clones"
-    case images = "Images"
+    case images = "VM Images"
+    case containers = "Containers"
 
     var icon: String {
         switch self {
@@ -78,6 +81,7 @@ private enum LibraryFilter: String, CaseIterable {
         case .running: return "play.circle"
         case .clones: return "square.on.square"
         case .images: return "shippingbox"
+        case .containers: return "cube.transparent"
         }
     }
 }
@@ -106,10 +110,17 @@ enum DetailTab: String, CaseIterable {
 
 struct LibraryView: View {
     @EnvironmentObject private var store: LibraryStore
+    @StateObject private var containers: ContainerDesk
+    private let previewContainers: Bool
+    private let sampleLog: String
     @State private var showGallery: Bool
     private let resources: LibraryResources
-    init(showGallery: Bool = true, resources: LibraryResources = .app) {
+    init(showGallery: Bool = true, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "") {
+        self.sampleLog = sampleLog
         self.resources = resources
+        self.previewContainers = previewContainers != nil
+        _containers = StateObject(wrappedValue: previewContainers ?? ContainerDesk())
+        _filter = State(initialValue: previewContainers == nil ? .all : .containers)
         _showGallery = State(initialValue: showGallery)
     }
     @State private var filter: LibraryFilter = .all
@@ -146,7 +157,7 @@ struct LibraryView: View {
             case .favorites: guard metadata?.favorite == true else { return false }
             case .running: guard vm.Running else { return false }
             case .clones: guard store.relationship(for: vm) != nil else { return false }
-            case .images: return false
+            case .images, .containers: return false
             }
             guard !query.isEmpty else { return true }
             let os = store.operatingSystems[vm.key]
@@ -212,23 +223,26 @@ struct LibraryView: View {
                     PastryMascot(size: 37, artwork: resources.mascot)
                     Text("Tart Library").font(.system(size: 18, weight: .bold, design: .rounded))
                     Spacer()
-                    if filter == .images ? store.refreshingRegistry : store.refreshing {
+                    if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
                         ProgressView().controlSize(.mini)
                     }
                 }.padding(.horizontal, 15).padding(.vertical, 12)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(filter == .images ? "Search images" : "Search VMs", text: $search)
+                    TextField(filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
                         .onSubmit {
-                            if filter != .images, let match = filteredMachines.first, filteredMachines.count == 1 {
+                            if filter == .containers, !containers.showImages, let item = containers.matches(search).first {
+                                containers.selection = item.id
+                                searchFocused = false
+                            } else if filter != .images, let match = filteredMachines.first, filteredMachines.count == 1 {
                                 open(match)
                                 searchFocused = false
                             }
                         }
                         .onExitCommand { search = ""; searchFocused = false }
-                        .accessibilityLabel(filter == .images ? "Search images" : "Search virtual machines")
+                        .accessibilityLabel(filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
@@ -266,15 +280,20 @@ struct LibraryView: View {
                 .padding(.bottom, 8)
                 Divider()
                 HStack {
-                    Text(filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    if filter == .images {
+                    if filter == .containers {
+                        Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
+                            .disabled(!previewContainers && ContainerRuntime.problem != nil)
+                    } else if filter == .images {
                         Button("Image tools…") { showImageTools = true }.font(.caption)
                     } else if !collapsedFamilies.isEmpty {
                         Button("Expand all") { collapsedFamilies.removeAll() }.buttonStyle(.link).font(.caption)
                     }
                 }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 6)
-                if filter == .images {
+                if filter == .containers {
+                    ContainerSidebar(desk: containers, search: search)
+                } else if filter == .images {
                     HStack(spacing: 8) {
                         Circle()
                             .fill(store.registryRuntime.state == .running ? .green : .secondary)
@@ -300,6 +319,9 @@ struct LibraryView: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
                     .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
+                    if let error = store.registryError, !filteredImages.isEmpty, error != "Registry is stopped." {
+                        Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).textSelection(.enabled)
+                    }
                     if filteredImages.isEmpty {
                         // Cached images arrive with Tart's listing, after the VM list.
                         let loading = store.refreshing && store.libraryImages.isEmpty
@@ -399,7 +421,9 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 238, ideal: 268, max: 360)
             .background(.bar)
         } detail: {
-            if filter == .images, let image = selectedImage {
+            if filter == .containers {
+                ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers)
+            } else if filter == .images, let image = selectedImage {
                 LibraryImageDetailView(image: image) { cloneImage = image }
             } else if filter == .images {
                 emptyState("Select an image", message: "Choose a cached or published image to see its references.", icon: "shippingbox")
@@ -455,7 +479,11 @@ struct LibraryView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .focusedSceneValue(\.libraryActions, LibraryActions(
-            create: { showCreate = true }, importVM: importVM, search: { searchFocused = true }
+            containers: filter == .containers, refresh: refreshLibrary,
+            create: {
+                if filter == .containers { containers.new(ContainerRecipe.custom.spec) }
+                else { showCreate = true }
+            }, importVM: importVM, search: { searchFocused = true }
         ))
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let operation = store.operation, dismissedOperation != operation.startedAt {
@@ -465,9 +493,9 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if filter == .images || !showGallery {
+                if filter == .images || filter == .containers || !showGallery {
                     Button {
-                        if filter == .images { filter = .all; search = "" }
+                        if filter == .images || filter == .containers { filter = .all; search = "" }
                         showGallery = true
                     } label: {
                         Label("Library", systemImage: "chevron.backward")
@@ -486,16 +514,22 @@ struct LibraryView: View {
                           ? "arrow.triangle.2.circlepath.circle.fill" : "clock.arrow.circlepath")
                 }.help("Activity and operation progress")
 
-                Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }
+                Button(action: refreshLibrary) { Image(systemName: "arrow.clockwise") }
                     .help("Refresh library")
-                Button { importVM() } label: { Label("Import", systemImage: "square.and.arrow.down") }
-                    .help("Import a .tvm file")
-                    .disabled(store.isBusy)
-                Button { showCreate = true } label: { Label("New VM", systemImage: "plus") }
-                    .labelStyle(.titleAndIcon)
-                    .disabled(store.isBusy)
+                if filter == .containers {
+                    Button { containers.new(ContainerRecipe.custom.spec) } label: { Label("New Container", systemImage: "plus") }
+                        .labelStyle(.titleAndIcon).disabled(!previewContainers && ContainerRuntime.problem != nil)
+                } else {
+                    Button { importVM() } label: { Label("Import", systemImage: "square.and.arrow.down") }
+                        .help("Import a .tvm file")
+                        .disabled(store.isBusy)
+                    Button { showCreate = true } label: { Label("New VM", systemImage: "plus") }
+                        .labelStyle(.titleAndIcon)
+                        .disabled(store.isBusy)
+                }
             }
         }
+        .task { if !previewContainers { await containers.refresh() } }
         .onChange(of: filter) { _ in selectVisibleItem() }
         .onChange(of: search) { value in
             if !value.isEmpty && filter != .images { showGallery = true }
@@ -560,12 +594,17 @@ struct LibraryView: View {
         } message: { Text(store.errorMessage ?? "") }
     }
 
+    private func refreshLibrary() {
+        if filter == .containers { containers.library(); store.refreshRegistryRuntime(); Task { await containers.refresh() } }
+        else { store.refresh() }
+    }
+
     private var registryStatusLabel: String {
         switch store.registryRuntime.state {
         case .running: return store.registryError == nil ? "Running · localhost:5001" : "Container running"
         case .stopped: return "Stopped"
         case .absent: return "Ready to create"
-        case .unavailable: return "Apple container unavailable"
+        case .unavailable: return "Bundled runtime unavailable"
         }
     }
 
@@ -576,10 +615,12 @@ struct LibraryView: View {
         case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
         case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
         case .images: return store.libraryImages.count
+        case .containers: return containers.items.count
         }
     }
 
     private func selectVisibleItem() {
+        guard filter != .containers else { return }
         if filter == .images {
             if !filteredImages.contains(where: { $0.id == selectedImageID }) {
                 selectedImageID = filteredImages.first?.id

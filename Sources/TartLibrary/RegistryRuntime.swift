@@ -1,35 +1,6 @@
 import Foundation
 import Darwin
 
-enum ContainerCLI {
-    static var executable: String? {
-        if let override = ProcessInfo.processInfo.environment["CONTAINER_BINARY"],
-           FileManager.default.isExecutableFile(atPath: override) { return override }
-        return ["/opt/homebrew/bin/container", "/usr/local/bin/container"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    static func run(_ arguments: [String]) -> CommandResult {
-        guard let executable else {
-            return CommandResult(arguments: arguments, output: "Apple container is not installed. Install it with brew install container.", status: -1)
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return CommandResult(arguments: arguments, output: String(decoding: data, as: UTF8.self), status: process.terminationStatus)
-        } catch {
-            return CommandResult(arguments: arguments, output: error.localizedDescription, status: -1)
-        }
-    }
-}
-
 struct NativeRegistryStatus: Equatable {
     enum State: String { case unavailable, absent, stopped, running }
     let state: State
@@ -38,97 +9,61 @@ struct NativeRegistryStatus: Equatable {
 }
 
 enum NativeRegistry {
-    static let name = "tart-registry"
-    static let image = "registry:3.1.4"
-    static var socketPath: String {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("TartRegistry/registry.sock").path
-    }
-    static var dataDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("TartRegistry/data")
-    }
-
-    private struct Inspection: Decodable {
-        struct Container: Decodable {
-            struct Status: Decodable {
-                struct Network: Decodable { let ipv4Address: String? }
-                let state: String
-                let networks: [Network]?
-            }
-            let status: Status?
-        }
-        let containers: [Container]
-
-        init(from decoder: Decoder) throws {
-            let container = try [Container](from: decoder)
-            containers = container
-        }
-    }
+    private static let id = ContainerSpec.registryID
+    private static var paths: ContainerPaths { .standard }
+    static var socketPath: String { paths.socket }
 
     static func inspect() -> NativeRegistryStatus {
-        guard ContainerCLI.executable != nil else {
-            return NativeRegistryStatus(state: .unavailable, address: nil, message: "Install Apple container with brew install container.")
+        if let issue = ContainerRuntime.problem { return .init(state: .unavailable, address: nil, message: issue) }
+        let state = paths.status(id)
+        if state.phase == .running && FileManager.default.fileExists(atPath: socketPath) {
+            return .init(state: .running, address: nil, message: nil)
         }
-        let result = ContainerCLI.run(["inspect", name])
-        if !result.succeeded {
-            if result.output.localizedCaseInsensitiveContains("not found") || result.output.localizedCaseInsensitiveContains("does not exist") {
-                return NativeRegistryStatus(state: .absent, address: nil, message: nil)
-            }
-            return NativeRegistryStatus(state: .absent, address: nil, message: result.output.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        guard let data = result.output.data(using: .utf8),
-              let container = try? JSONDecoder().decode(Inspection.self, from: data).containers.first,
-              let status = container.status else {
-            return NativeRegistryStatus(state: .absent, address: nil, message: "Could not read Apple container status.")
-        }
-        let address = status.networks?.compactMap(\.ipv4Address).first?.components(separatedBy: "/").first
-        return NativeRegistryStatus(state: status.state == "running" ? .running : .stopped, address: address, message: nil)
+        return .init(state: FileManager.default.fileExists(atPath: paths.config(id).path) ? .stopped : .absent,
+                     address: nil, message: state.message.isEmpty ? nil : state.message)
     }
 
     static func start() -> NativeRegistryStatus {
-        if !ContainerCLI.run(["system", "status"]).succeeded {
-            let result = ContainerCLI.run(["system", "start", "--disable-kernel-install"])
-            guard result.succeeded else { return NativeRegistryStatus(state: .absent, address: nil, message: result.output) }
-        }
-        let current = inspect()
-        let result: CommandResult
-        switch current.state {
-        case .running: return current
-        case .stopped: result = ContainerCLI.run(["start", name])
-        case .absent:
-            do {
-                try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
-                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dataDirectory.deletingLastPathComponent().path)
-            } catch {
-                return NativeRegistryStatus(state: .absent, address: nil, message: error.localizedDescription)
+        do {
+            if let issue = ContainerRuntime.problem { throw ContainerIssue(issue) }
+            let data = paths.registry.appendingPathComponent("data")
+            try ContainerPaths.makeFolder(paths.registry)
+            try ContainerPaths.makeFolder(data)
+            let gate = try ContainerLock(paths.registry.appendingPathComponent("startup.lock"), wait: true)
+            defer { gate.unlock() }
+            if inspect().state == .running { return inspect() }
+            var process: Process?
+            if !ContainerLock.held(paths.lockFile(id)) {
+                guard !FileManager.default.fileExists(atPath: socketPath) else {
+                    throw ContainerIssue("The registry socket is in use. Stop the older tart-registry container before starting the bundled registry.")
+                }
+                let spec = ContainerSpec.registry(at: data)
+                try paths.save(spec)
+                process = try ContainerRuntime.start(spec)
             }
-            result = ContainerCLI.run([
-                "run", "--detach", "--name", name,
-                "--publish-socket", "\(socketPath):/tmp/tart-registry.sock",
-                "--volume", "\(dataDirectory.path):/var/lib/registry",
-                "--env", "REGISTRY_HTTP_NET=unix",
-                "--env", "REGISTRY_HTTP_ADDR=/tmp/tart-registry.sock",
-                "--env", "REGISTRY_HTTP_HOST=http://localhost:5001",
-                "--env", "OTEL_TRACES_EXPORTER=none", image
-            ])
-        case .unavailable: return current
-        }
-        guard result.succeeded else {
-            return NativeRegistryStatus(state: current.state, address: nil, message: result.output.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return inspect()
+            for _ in 0..<900 {
+                let value = inspect()
+                if value.state == .running { return value }
+                if process?.isRunning == false || (process == nil && !ContainerLock.held(paths.lockFile(id))) {
+                    throw ContainerIssue(value.message ?? "Registry exited. Check the runtime log.")
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            throw ContainerIssue("Registry is still starting. Refresh VM Images to check progress.")
+        } catch { return .init(state: .stopped, address: nil, message: error.localizedDescription) }
     }
 
     static func stop() -> NativeRegistryStatus {
-        let result = ContainerCLI.run(["stop", name])
-        if !result.succeeded {
-            return NativeRegistryStatus(state: .running, address: nil, message: result.output.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return inspect()
+        do {
+            try ContainerRuntime.stop(id)
+            for _ in 0..<100 where ContainerLock.held(paths.lockFile(id)) { Thread.sleep(forTimeInterval: 0.1) }
+            if ContainerLock.held(paths.lockFile(id)) { throw ContainerIssue("Registry is still stopping.") }
+            return inspect()
+        } catch { return .init(state: .running, address: nil, message: error.localizedDescription) }
     }
 }
 
-/// Bounded, bidirectional TCP relay. macOS 27 currently resets Apple container's
-/// published ports, so Tart Library provides the stable loopback port itself.
+/// Loopback-only relay for the registry's private Unix socket.
 final class RegistryProxy {
     enum ProxyError: LocalizedError {
         case socket(Int32)
