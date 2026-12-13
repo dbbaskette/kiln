@@ -20,7 +20,7 @@ struct TartLibraryApp: App {
         .defaultSize(width: 1280, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(libraryActions?.containers == true ? "New Container…" : "New Virtual Machine…") { libraryActions?.create() }
+                Button(libraryActions?.ci == true ? "Add Project…" : libraryActions?.containers == true ? "New Container…" : "New Virtual Machine…") { libraryActions?.create() }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(libraryActions == nil || store.isBusy)
                 Button("Import Virtual Machine…") { libraryActions?.importVM() }
@@ -40,6 +40,7 @@ struct TartLibraryApp: App {
 }
 
 private struct LibraryActions {
+    let ci: Bool
     let containers: Bool
     let refresh: () -> Void
     let create: () -> Void
@@ -73,6 +74,7 @@ private enum LibraryFilter: String, CaseIterable {
     case clones = "Clones"
     case images = "VM Images"
     case containers = "Containers"
+    case ci = "Local CI"
 
     var icon: String {
         switch self {
@@ -82,6 +84,7 @@ private enum LibraryFilter: String, CaseIterable {
         case .clones: return "square.on.square"
         case .images: return "shippingbox"
         case .containers: return "cube.transparent"
+        case .ci: return "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -110,17 +113,19 @@ enum DetailTab: String, CaseIterable {
 
 struct LibraryView: View {
     @EnvironmentObject private var store: LibraryStore
+    @StateObject private var ci: CIDesk
     @StateObject private var containers: ContainerDesk
     private let previewContainers: Bool
     private let sampleLog: String
     @State private var showGallery: Bool
     private let resources: LibraryResources
-    init(showGallery: Bool = true, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "") {
+    init(showGallery: Bool = true, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
+        _ci = StateObject(wrappedValue: previewCI ?? CIDesk())
         self.sampleLog = sampleLog
         self.resources = resources
         self.previewContainers = previewContainers != nil
         _containers = StateObject(wrappedValue: previewContainers ?? ContainerDesk())
-        _filter = State(initialValue: previewContainers == nil ? .all : .containers)
+        _filter = State(initialValue: previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
         _showGallery = State(initialValue: showGallery)
     }
     @State private var filter: LibraryFilter = .all
@@ -157,7 +162,7 @@ struct LibraryView: View {
             case .favorites: guard metadata?.favorite == true else { return false }
             case .running: guard vm.Running else { return false }
             case .clones: guard store.relationship(for: vm) != nil else { return false }
-            case .images, .containers: return false
+            case .images, .containers, .ci: return false
             }
             guard !query.isEmpty else { return true }
             let os = store.operatingSystems[vm.key]
@@ -229,7 +234,7 @@ struct LibraryView: View {
                 }.padding(.horizontal, 15).padding(.vertical, 12)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
+                    TextField(filter == .ci ? "Search CI runs" : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
                         .onSubmit {
@@ -242,7 +247,7 @@ struct LibraryView: View {
                             }
                         }
                         .onExitCommand { search = ""; searchFocused = false }
-                        .accessibilityLabel(filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
+                        .accessibilityLabel(filter == .ci ? "Search CI runs" : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
@@ -280,9 +285,11 @@ struct LibraryView: View {
                 .padding(.bottom, 8)
                 Divider()
                 HStack {
-                    Text(filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(filter == .ci ? "Projects" : filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    if filter == .containers {
+                    if filter == .ci {
+                        Button("Add…") { ci.add() }.font(.caption)
+                    } else if filter == .containers {
                         Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
                             .disabled(!previewContainers && ContainerRuntime.problem != nil)
                     } else if filter == .images {
@@ -291,7 +298,9 @@ struct LibraryView: View {
                         Button("Expand all") { collapsedFamilies.removeAll() }.buttonStyle(.link).font(.caption)
                     }
                 }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 6)
-                if filter == .containers {
+                if filter == .ci {
+                    CISidebar(desk: ci)
+                } else if filter == .containers {
                     ContainerSidebar(desk: containers, search: search)
                 } else if filter == .images {
                     HStack(spacing: 8) {
@@ -421,7 +430,9 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 238, ideal: 268, max: 360)
             .background(.bar)
         } detail: {
-            if filter == .containers {
+            if filter == .ci {
+                CIWorkspace(desk: ci, query: search)
+            } else if filter == .containers {
                 ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers)
             } else if filter == .images, let image = selectedImage {
                 LibraryImageDetailView(image: image) { cloneImage = image }
@@ -479,9 +490,10 @@ struct LibraryView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .focusedSceneValue(\.libraryActions, LibraryActions(
-            containers: filter == .containers, refresh: refreshLibrary,
+            ci: filter == .ci, containers: filter == .containers, refresh: refreshLibrary,
             create: {
-                if filter == .containers { containers.new(ContainerRecipe.custom.spec) }
+                if filter == .ci { ci.add() }
+                else if filter == .containers { containers.new(ContainerRecipe.custom.spec) }
                 else { showCreate = true }
             }, importVM: importVM, search: { searchFocused = true }
         ))
@@ -493,9 +505,9 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if filter == .images || filter == .containers || !showGallery {
+                if filter == .images || filter == .containers || filter == .ci || !showGallery {
                     Button {
-                        if filter == .images || filter == .containers { filter = .all; search = "" }
+                        if filter == .images || filter == .containers || filter == .ci { filter = .all; search = "" }
                         showGallery = true
                     } label: {
                         Label("Library", systemImage: "chevron.backward")
@@ -516,7 +528,9 @@ struct LibraryView: View {
 
                 Button(action: refreshLibrary) { Image(systemName: "arrow.clockwise") }
                     .help("Refresh library")
-                if filter == .containers {
+                if filter == .ci {
+                    Button { ci.add() } label: { Label("Add Project", systemImage: "folder.badge.plus") }.labelStyle(.titleAndIcon)
+                } else if filter == .containers {
                     Button { containers.new(ContainerRecipe.custom.spec) } label: { Label("New Container", systemImage: "plus") }
                         .labelStyle(.titleAndIcon).disabled(!previewContainers && ContainerRuntime.problem != nil)
                 } else {
@@ -595,7 +609,8 @@ struct LibraryView: View {
     }
 
     private func refreshLibrary() {
-        if filter == .containers { containers.library(); store.refreshRegistryRuntime(); Task { await containers.refresh() } }
+        if filter == .ci { Task { await ci.refresh() } }
+        else if filter == .containers { containers.library(); store.refreshRegistryRuntime(); Task { await containers.refresh() } }
         else { store.refresh() }
     }
 
@@ -616,11 +631,12 @@ struct LibraryView: View {
         case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
         case .images: return store.libraryImages.count
         case .containers: return containers.items.count
+        case .ci: return ci.snapshot.projects.count
         }
     }
 
     private func selectVisibleItem() {
-        guard filter != .containers else { return }
+        guard filter != .containers && filter != .ci else { return }
         if filter == .images {
             if !filteredImages.contains(where: { $0.id == selectedImageID }) {
                 selectedImageID = filteredImages.first?.id

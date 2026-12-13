@@ -1,0 +1,177 @@
+import fcntl
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import tart_ci as ci
+
+
+class LocalTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.repo = root / "project with spaces"
+        self.repo.mkdir()
+        self.id = ci.project_id(self.repo)
+        self.directory = root / "ci/runs" / ("1"*32)
+        self.step = dict(name="Test", image="alpine:3.22", run="cat file")
+        self.config = dict(steps=[self.step])
+        mock = patch.multiple(ci, ROOT=root/"ci", HOME=root, STORE=root/"store", AGENT=root/"agent", PLIST=root/"plist")
+        mock.start()
+        self.addCleanup(mock.stop)
+        ci.git(self.repo, "init", "-q")
+        (self.repo / "file").write_text("v1")
+        ci.git(self.repo, "add", "file")
+        ci.git(self.repo, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "initial")
+
+    def pipeline(self):
+        return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
+
+    def test_yaml_and_stored_plan_by_path(self):
+        config = self.repo / ".tart-ci.yml"
+        config.write_text("steps:\n  - name: Verify\n    image: alpine:3.22\n    run: echo test\n")
+        ci.dispatch("add", str(self.repo), "quick")
+        config.write_text("steps: []")
+        self.assertEqual(ci.dispatch("plan", str(self.repo), "quick")[0]["name"], "Verify")
+        with self.assertRaises(ci.Issue):
+            ci.detect(self.repo)
+
+    def test_plan_order_and_scan_gate(self):
+        mac = dict(name="Install", when="full", platform="macos", guest="scripts/ci/guest-test.sh")
+        config = dict(steps=[mac, self.step], security="block")
+        self.assertEqual(ci.plan(config, "quick"), [self.step])
+        self.assertEqual(ci.plan(config, "full"), [ci.scan_step(), self.step, mac])
+        self.assertEqual(ci.plan(config, "scan"), [ci.scan_step()])
+        with self.assertRaises(ci.Issue):
+            ci.plan(config, "release")
+
+    def test_rejects_unsafe_or_incomplete_inputs(self):
+        for config in [dict(steps=[]), dict(steps=[dict(self.step, platform="host")]),
+                       dict(self.config, artifacts=["../output"]), dict(self.config, cache="no"),
+                       dict(self.config, services={"web": dict(image="nginx", port=0)}),
+                       dict(self.config, security="warn"), dict(self.config, on_failure="keep"),
+                       dict(self.config, base="--flag"), dict(steps=[dict(self.step, mounts=["/"])])]:
+            with self.assertRaises(ci.Issue):
+                ci.validate(config)
+        with self.assertRaises(ci.Issue):
+            ci.dispatch("cancel", "../", "quick")
+
+    def test_failure_skips_mac_and_cleans_owned_containers(self):
+        self.config["steps"].append(dict(name="Mac", platform="macos", run="true"))
+        pipeline = self.pipeline()
+        uid = ci.new_id()
+        def fail(*_):
+            pipeline.record["owned"].append(uid)
+            raise ci.Issue("test error")
+        with patch.object(pipeline, "linux", side_effect=fail), patch.object(pipeline, "mac") as mac, \
+                patch.object(ci, "remove_owned") as remove:
+            result = pipeline.run()
+            mac.assert_not_called()
+            remove.assert_called_once_with(uid, self.directory.name)
+        self.assertEqual(result["status"], "Failed")
+        self.assertTrue(result["cleaned"])
+        self.assertEqual(result["steps"][1]["status"], "Skipped")
+        self.assertFalse(pipeline.source.exists())
+
+    def test_interruption_and_recovery(self):
+        pipeline = self.pipeline()
+        (self.directory / "cancel").touch()
+        result = pipeline.run()
+        self.assertEqual(result["status"], "Cancelled")
+        result.update(cleaned=False, owned=[ci.new_id()])
+        pipeline.save()
+        with (self.directory / "lease").open("a") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                ci.recover(self.directory)
+        with patch.object(ci, "remove_owned") as remove:
+            self.assertTrue(ci.recover(self.directory)["cleaned"])
+            remove.assert_called_once()
+
+    def test_cleanup_failure_never_passes(self):
+        pipeline = self.pipeline()
+        with patch.object(pipeline, "execute", side_effect=lambda: pipeline.record["owned"].append(ci.new_id())), \
+                patch.object(ci, "remove_owned", side_effect=ci.Issue("busy")):
+            result = pipeline.run()
+        self.assertEqual(result["status"], "Cleanup failed")
+        self.assertFalse(result["cleaned"])
+
+    def test_foreign_disks_protected(self):
+        uid = ci.new_id()
+        folder = ci.STORE / "machines" / uid
+        folder.mkdir(parents=True)
+        (folder/"ci-owner").write_text("another-run")
+        with patch.object(subprocess, "run") as run:
+            with self.assertRaises(ci.Issue):
+                ci.remove_owned(uid, self.id)
+            run.assert_not_called()
+            self.assertFalse((folder/"stop").exists())
+
+    def test_dirty_snapshot_excludes_ignored_and_preserves_worktree(self):
+        (self.repo / ".gitignore").write_text("ignored\n")
+        (self.repo / "ignored").write_text("secret")
+        (self.repo / "other").write_text("untracked")
+        dest = ci.ROOT.parent / "snapshot"
+        commit, first = ci.snapshot(self.repo, dest)
+        self.assertFalse((dest / "ignored").exists())
+        self.assertFalse((dest / ".git").exists())
+        self.assertTrue((dest / "other").is_file())
+        (self.repo / "file").write_text("v2")
+        commit2, second = ci.snapshot(self.repo, dest.parent / "snapshot2")
+        self.assertEqual(commit, commit2)
+        self.assertNotEqual(first, second)
+        self.assertEqual((dest / "file").read_text(), "v1")
+        (self.repo / "escape").symlink_to("../snapshot")
+        with self.assertRaises(ci.Issue):
+            ci.snapshot(self.repo, dest.parent / "snapshot3")
+
+    def test_cache_isolated_by_project_arch_and_lockfile(self):
+        old = ci.cache_key(self.repo, self.id, self.step)
+        self.assertNotEqual(old, ci.cache_key(self.repo, "other", self.step))
+        self.assertNotEqual(old, ci.cache_key(self.repo, self.id, dict(self.step, platform="amd64")))
+        (self.repo / "package-lock.json").write_text("updated")
+        self.assertNotEqual(old, ci.cache_key(self.repo, self.id, self.step))
+
+    def test_trivy_summary_and_masking(self):
+        path = self.repo / "scan"
+        ci.write(path, dict(ArtifactType="filesystem", Results=[dict(Target="example", Secrets=[
+            dict(Severity="HIGH", RuleID="sample", Match="sensitive")])]))
+        rows = ci.read_findings(path)
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn("sensitive", json.dumps(rows))
+        self.assertNotIn("sensitive", ci.redact("TOKEN=sensitive"))
+        ci.write(path, {})
+        with self.assertRaises(ci.Issue):
+            ci.read_findings(path)
+
+    def test_external_worker_is_not_a_test_pass(self):
+        ci.write(ci.AGENT / "state/demo/runs/worker/record.json",
+                 dict(cleaned=True, platform="linux", vm="worker", created_at=1))
+        run, = ci.external_history()
+        self.assertEqual(run["status"], "Recycled")
+        self.assertEqual(run["name"], "demo")
+
+    def test_stale_agent_is_not_online(self):
+        ci.PLIST.touch()
+        ci.write(ci.AGENT / "state/status.json", dict(updated_at=1, active=["old"]))
+        with patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 0
+            status = ci.agent_status()
+        self.assertFalse(status["live"])
+        self.assertEqual(status["active"], 0)
+
+    def test_artifacts_and_exit_status_in_guest_script(self):
+        config = dict(self.config, artifacts=["report/"])
+        self.assertIn('cp -RP report', ci.script(config, self.step))
+        self.assertNotIn("PASS", ci.script(config, self.step))
+        self.assertIn("PASS", ci.script(config, self.step, mac=True))
+        self.assertIn("exec /bin/bash", ci.script(config, dict(guest="guest.sh"), mac=True))
+
+    def test_detect_known_project(self):
+        (self.repo / "Package.swift").touch()
+        ci.write(self.repo / "package.json", dict(scripts=dict(test="test")))
+        config = ci.detect(self.repo)
+        self.assertEqual([s["platform"] for s in ci.plan(config, "full")], ["arm64", "macos"])

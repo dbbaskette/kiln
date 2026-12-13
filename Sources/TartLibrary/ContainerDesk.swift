@@ -173,6 +173,7 @@ final class ContainerDesk: ObservableObject {
             let folders = (try? FileManager.default.contentsOfDirectory(at: paths.machines, includingPropertiesForKeys: nil)) ?? []
             return folders.compactMap { folder -> ContainerItem? in
                 guard let id = UUID(uuidString: folder.lastPathComponent), id != ContainerSpec.registryID,
+                      !FileManager.default.fileExists(atPath: folder.appendingPathComponent("ci-owner").path),
                       let spec = try? paths.read(id) else { return nil }
                 return ContainerItem(spec: spec, status: paths.status(id), disk: try? paths.diskArchitecture(id))
             }.sorted { $0.spec.name.localizedStandardCompare($1.spec.name) == .orderedAscending }

@@ -1,0 +1,989 @@
+#!/usr/bin/python3 -I
+"""Local CI. Only the signed container engine and the trusted Mac runner execute jobs."""
+import argparse
+import threading
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import stat
+import subprocess as sp
+import sys
+import time
+import uuid
+
+HOME = Path.home()
+ROOT = Path(os.environ.get("TART_CI_HOME", HOME / "Library/Application Support/Tart Library/CI"))
+ENGINE = Path(os.environ.get("TART_CONTAINER_HELPER", Path(__file__).resolve().parents[2] / "MacOS/TartContainers"))
+STORE = Path(os.environ.get("TART_CONTAINER_HOME", HOME / "Library/Application Support/Tart Library/Containers"))
+RUNNER = Path(os.environ.get("TART_CI_SUITE", HOME / "Projects/macos-test-suite/scripts/tart-test-vm.sh"))
+AGENT = HOME / ".local/share/local-ci-service"
+LABEL = "com.dbbaskette.local-ci-service"
+TARGET = f"gui/{os.getuid()}/{LABEL}"
+PLIST = HOME / "Library/LaunchAgents" / (LABEL + ".plist")
+GIT = ["/usr/bin/git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+SLOTS = ("quick", "full", "release")
+BASE = "tanzu-brand-golden-gate-base"
+MOUNTS = "/Volumes/My Shared Files"
+LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "requirements.txt", "requirements-dev.txt",
+         "uv.lock", "poetry.lock", "go.sum", "go.mod", "pom.xml", "gradle.lockfile", "Cargo.lock", "Package.resolved")
+CACHE = {"npm_config_cache": "npm", "PIP_CACHE_DIR": "pip", "UV_CACHE_DIR": "uv", "GOMODCACHE": "go",
+         "GRADLE_USER_HOME": "gradle", "YARN_CACHE_FOLDER": "yarn", "XDG_CACHE_HOME": "xdg"}
+
+
+class Issue(Exception):
+    pass
+
+
+class Cancelled(Issue):
+    pass
+
+
+def check(value, message):
+    if not value:
+        raise Issue(message)
+
+
+def load(path, default=None):
+    try:
+        return json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return default
+
+
+def write(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name("." + uuid.uuid4().hex)
+    temp.write_text(json.dumps(obj, indent=2) + "\n")
+    temp.replace(path)
+
+
+def tail(file, size=32000):
+    try:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if stat.S_ISREG(info.st_mode):
+                stream.seek(max(0, info.st_size - size))
+                return stream.read(size).decode(errors="replace")
+    except OSError:
+        pass
+    return ""
+
+
+def git(repo, *args):
+    return sp.check_output([*GIT, "-C", repo, *args], timeout=60, stderr=sp.PIPE)
+
+
+def identifier(value):
+    check(isinstance(value, str) and re.fullmatch("[a-f0-9]{32}", value), "Invalid identifier.")
+    return value
+
+
+def project_id(path):
+    return hashlib.sha256(os.fsencode(path.resolve())).hexdigest()[:32]
+
+
+def parse(text):
+    check(len(text) <= 65536, "Pipeline exceeds 64 KiB.")
+    try:
+        return json.loads(text)
+    except ValueError:
+        # Plain YAML data only. No object tags, aliases or template evaluation.
+        result = sp.run(["/usr/bin/ruby", "--disable=gems", "-ryaml", "-rjson", "-e",
+                         "puts JSON.generate(YAML.safe_load(STDIN.read))"],
+                        input=text, capture_output=True, text=True, timeout=5, env={"PATH": "/usr/bin:/bin"})
+        check(result.returncode == 0, "Invalid pipeline. Use JSON or plain YAML without aliases.")
+        return json.loads(result.stdout)
+
+
+def keys(obj, allowed):
+    check(isinstance(obj, dict), "Expected a mapping.")
+    extra = set(obj) - set(allowed.split())
+    check(not extra, "Unknown setting: " + ", ".join(map(str, extra)))
+
+
+def number(n, lo, hi):
+    check(type(n) is int and lo <= n <= hi, f"Expected an integer from {lo} to {hi}, got {n!r}.")
+    return n
+
+
+def string(s):
+    check(isinstance(s, str) and s.strip() and "\0" not in s, "Expected nonempty text.")
+    return s
+
+
+def relative(path):
+    check(re.fullmatch(r"[A-Za-z0-9_./+-]+", string(path)) and not path.startswith(("/", "-"))
+          and not set(path.split("/")) & {"", ".", "..", ".git"}, "Use a relative project path.")
+    return path
+
+
+def validate(config):
+    keys(config, "project base steps services artifacts cache timeout security")
+    check(config.get("security", "off") in ("off", "report", "block"), "Security must be off, report or block.")
+    steps = config.get("steps")
+    check(isinstance(steps, list) and 1 <= len(steps) <= 24, "Define 1–24 steps.")
+    check(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,90}", string(config.get("base", BASE))), "Invalid base name.")
+    check(type(config.get("cache", True)) is bool, "Cache must be true or false.")
+    number(config.get("timeout", 1800), 10, 7200)
+    artifacts = config.get("artifacts", [])
+    check(isinstance(artifacts, list), "List the artifact paths.")
+    for path in artifacts:
+        relative(string(path).rstrip("/"))
+    services = config.get("services", {})
+    check(isinstance(services, dict) and len(services) <= 4, "Define up to four services.")
+    for name, service in services.items():
+        check(re.fullmatch("[a-z][a-z0-9_]{0,30}", name), "Use lowercase service names.")
+        keys(service, "image port memory env command")
+        string(service.get("image"))
+        number(service.get("port"), 1, 65535)
+        number(service.get("memory", 512), 256, 4096)
+        command = service.get("command", [])
+        check(isinstance(command, list) and all(isinstance(v, str) for v in command), "Use an argument list for service commands.")
+        env = service.get("env", {})
+        check(isinstance(env, dict) and all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k)
+              and isinstance(v, str) for k, v in env.items()), "Use string environment values.")
+    for step in steps:
+        keys(step, "name run guest image platform when memory cpus services")
+        string(step.get("name"))
+        check(step.get("when", "quick") in SLOTS, "Choose quick, full or release.")
+        check(type(step.get("services", True)) is bool, "Use true or false for services.")
+        platform = step.get("platform", "arm64")
+        check(platform in ("arm64", "amd64", "macos"), "Choose arm64, amd64 or macos.")
+        check(("run" in step) != ("guest" in step), "Each step needs either run or guest.")
+        if "guest" in step:
+            check(platform == "macos", "Guest scripts require macos.")
+            relative(step["guest"])
+        else:
+            string(step["run"])
+        if platform != "macos":
+            string(step.get("image"))
+            number(step.get("cpus", 2), 1, 8)
+            number(step.get("memory", 1024), 256, 8192)
+        else:
+            check(not {"cpus", "memory", "image"}.intersection(step), "Mac resources come from the selected base.")
+    return config
+
+
+def detect(repo):
+    config = repo / ".tart-ci.yml"
+    if config.is_file():
+        check(not config.is_symlink(), "Use a regular .tart-ci.yml file.")
+        return validate(parse(config.read_text()))
+    steps = []
+    def add(name, image, run):
+        steps.append(dict(name=name, image=image, run=run, platform="arm64"))
+    def has(path):
+        return (repo / path).exists()
+    if has("scripts/ci/check-newcomer.cjs") and has("scripts/ci/check.sh"):
+        add("Python, Node and package checks", "python:3.13-bookworm",
+            "apt-get update -qq && apt-get install -y nodejs && pip install -r requirements-dev.txt && "
+            "bash scripts/ci/check.sh \"$(command -v python3)\" /results/checks")
+    else:
+        if has("package.json") and load(repo / "package.json").get("scripts", {}).get("test"):
+            add("Node tests", "node:22-bookworm", ("npm ci" if has("package-lock.json") else "npm install") + " && npm test")
+        if any(has(p) for p in ("pyproject.toml", "requirements.txt", "setup.py")) or (repo / "tests").is_dir() and any((repo/"tests").glob("test*.py")):
+            add("Python tests", "python:3.13-bookworm",
+                "".join(f"pip install -r {f} && " for f in ("requirements.txt", "requirements-dev.txt") if has(f))
+                + "pip install pytest && python -m pytest")
+        if has("go.mod"):
+            add("Go tests", "golang:1.25", "go test ./...")
+        if has("pom.xml"):
+            add("Maven tests", "maven:3.9-eclipse-temurin-21", "mvn -B verify")
+        if has("gradlew"):
+            add("Gradle tests", "eclipse-temurin:21-jdk", "./gradlew test")
+        if has("Cargo.toml"):
+            add("Rust tests", "rust:1", "cargo test --locked")
+    guest = next((p for p in ("scripts/ci/macos-guest.sh", "scripts/ci/guest-test.sh") if has(p)), None)
+    if guest or has("Package.swift"):
+        steps.append(dict(name="Mac verification", platform="macos", when="full",
+                          **({"guest": guest} if guest else {"run": "swift test"})))
+    if not steps:
+        raise Issue("No tests detected. Add .tart-ci.yml or customize the starter.")
+    return validate(dict(steps=steps, cache=True, base=BASE))
+
+
+def plan(config, mode):
+    validate(config)
+    if mode == "scan":
+        return [scan_step()]
+    chosen = [step for level in SLOTS[:SLOTS.index(mode)+1] for step in config["steps"]
+              if step.get("when", "quick") == level]
+    check(chosen, "No checks for this mode. Choose Full CI or edit your pipeline.")
+    if mode == "release":
+        check(any(s.get("when") == "release" for s in chosen), "Add a release step first.")
+    if mode != "quick" and config.get("security", "off") != "off":
+        chosen.insert(0, scan_step())
+    return chosen
+
+
+def scan_step():
+    return dict(name="Trivy security scan", image="aquasec/trivy:0.77.0", memory=2048,
+                services=False, scan=True, run="trivy fs --cache-dir /cache/db --no-progress "
+                "--scanners vuln,misconfig,secret --severity HIGH,CRITICAL --format json "
+                "--output /results/trivy.json /source")
+
+
+def read_findings(path):
+    check(not path.is_symlink() and path.is_file() and path.stat().st_size < 64*1024*1024,
+          "Trivy report missing or too large.")
+    report = load(path)
+    check(isinstance(report, dict) and report.get("ArtifactType") == "filesystem", "Unexpected Trivy report.")
+    findings = []
+    for target in report.get("Results", []):
+        for group, key in [("Vulnerabilities","VulnerabilityID"), ("Secrets","RuleID"), ("Misconfigurations","ID")]:
+            for item in target.get(group, []):
+                findings.append(dict(rule=item[key], severity=item["Severity"], target=target.get("Target",""),
+                                     package=item.get("PkgName",""), fixed=item.get("FixedVersion","")))
+    return findings
+
+
+def snapshot(repo, dest):
+    """Copy only Git-listed worktree files, never .git or ignored build trees."""
+    commit = git(repo, "rev-parse", "HEAD").decode().strip()
+    files = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    digest = hashlib.sha256()
+    dest.mkdir()
+    for raw in sorted(set(files.split(b"\0")) - {b""}):
+        name = os.fsdecode(raw)
+        path = repo / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        check(path.parent.resolve() == path.parent and repo in path.parents, f"Unsafe parent for {name}.")
+        target = dest / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        digest.update(raw + b"\0")
+        if path.is_symlink():
+            link = path.readlink()
+            check(not link.is_absolute() and repo in path.resolve().parents, f"External link: {name}")
+            target.symlink_to(link)
+            digest.update(b"link" + os.fsencode(link))
+            continue
+        check(path.is_file(), "Submodules and special files require a separate checkout.")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source, target.open("xb") as out:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+                out.write(chunk)
+        mode = path.stat().st_mode & 0o777
+        target.chmod(mode)
+        digest.update(str(mode).encode())
+    return commit, digest.hexdigest()
+
+
+def cache_key(source, project, step):
+    if step.get("scan"):
+        return "trivy-" + hashlib.sha256(step["image"].encode()).hexdigest()[:16]
+    key = hashlib.sha256(json.dumps([project, step], sort_keys=True).encode())
+    for name in LOCKS:
+        if (source / name).is_file():
+            key.update(name.encode() + b"\0" + (source / name).read_bytes())
+    return key.hexdigest()[:24]
+
+
+def environment():
+    nodes = sorted((HOME / ".nvm/versions/node").glob("v*/bin"), reverse=True)
+    return dict(os.environ, PATH=":".join(["/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                                         *map(str, nodes)]), TART_NO_AUTO_PRUNE="1")
+
+
+def new_id():
+    return str(uuid.uuid4()).upper()
+
+
+def mount(host, guest, readonly=True):
+    return dict(id=new_id(), host=str(host), guest=guest, readOnly=readonly)
+
+
+def recipe(image, **changes):
+    uid = new_id()
+    return dict(dict(id=uid, name="ci-" + uid[:8].lower(), image=image, architecture="arm64",
+                     command=[], environment=[], cpus=1, memory=512, network=True, ports=[], mounts=[]), **changes)
+
+
+def redact(text):
+    text = re.sub(r"(?i)(authorization[:=]\s*(?:bearer |basic )?|[a-z0-9_]*(?:password|secret|token|api_key)\s*[:=]\s*)\S+", r"\1[hidden]", text)
+    return re.sub(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "[hidden]", text)
+
+
+def artifact_script(config):
+    lines = []
+    for name in config.get("artifacts", []):
+        name = shlex.quote(name.rstrip("/"))
+        lines.append(f'if [ -e {name} ]; then mkdir -p "$CI_RESULTS/artifacts/$(dirname {name})"; '
+                     f'cp -RP {name} "$CI_RESULTS/artifacts/{name}" || exit 1; fi')
+    return "\n".join(lines)
+
+
+def script(config, step, mac=False, exports=None):
+    # Work in a disposable guest copy. Never evaluate the command on macOS host.
+    preamble = "set -eu\n"
+
+    if mac:
+        preamble += (f'export CI_RESULTS="{MOUNTS}/results"\nexport CI_SOURCE="{MOUNTS}/source"\n'
+                     'export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\n')
+    else:
+        preamble += 'export CI_RESULTS=/results CI_SOURCE=/source\n'
+    if exports:
+        preamble += 'while [ ! -f "$CI_SOURCE/' + exports + '" ]; do sleep 1; done\n. "$CI_SOURCE/' + exports + '"\n'
+    preamble += 'export CI=true\n'
+    if step.get("scan"):
+        return preamble + "cd /tmp\n" + step["run"]
+    if "guest" in step:
+        return preamble + 'exec /bin/bash "$CI_SOURCE/' + step["guest"] + '"\n'
+    return (preamble + 'work=$(mktemp -d)\ncp -R "$CI_SOURCE/." "$work/"\ncd "$work"\n'
+            + 'collect() {\n:\n' + artifact_script(config) + '\n}\ntrap collect EXIT\n'
+            + step["run"] + '\n' + ('printf "PASS\\n" > "$CI_RESULTS/result.txt"\n' if mac else ''))
+
+
+def remove_owned(uid, owner):
+    check(str(uuid.UUID(uid)).upper() == uid, "Invalid container identity.")
+    folder = STORE / "machines" / uid
+    if not folder.exists():
+        return
+    check(not folder.is_symlink() and (folder / "ci-owner").read_text() == owner
+          and load(folder / "spec.json")["id"] == uid, "Refusing to remove an unrelated workload.")
+    (folder / "stop").touch()
+    for _ in range(100):
+        with (folder / "runtime.lock").open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(.2)
+    sp.run([ENGINE, "remove", uid], check=True, timeout=120)
+    check(not folder.exists(), "The engine did not remove " + uid)
+
+
+class Relay:
+    """Only accept the current guest on its own Mac vmnet bridge. No LAN binds."""
+    def __init__(self, peer, destination):
+        import ipaddress
+        check(ipaddress.IPv4Address(peer).is_private, "Expected a private guest network.")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect((peer, 1))
+            self.host = probe.getsockname()[0]
+        interfaces = sp.check_output(["/sbin/ifconfig"], text=True, timeout=5)
+        check(any(block.startswith("bridge") and "\tinet " + self.host + " " in block
+                  for block in re.split(r"\n(?=\S)", interfaces)), "Guest is not on a virtual bridge.")
+        self.peer, self.destination = peer, destination
+        self.sock = socket.socket()
+        self.sock.bind((self.host, 0))
+        self.port = self.sock.getsockname()[1]
+        self.sock.listen(16)
+        self.sock.settimeout(.5)
+        self.clients = set()
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self.accept, daemon=True)
+        self.thread.start()
+
+    def accept(self):
+        while True:
+            try:
+                client, addr = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            with self.lock:
+                if addr[0] != self.peer or len(self.clients) >= 64:
+                    client.close()
+                    continue
+                self.clients.add(client)
+            threading.Thread(target=self.tunnel, args=(client,), daemon=True).start()
+
+    def tunnel(self, client):
+        import select
+        try:
+            with client, socket.create_connection(self.destination, timeout=5) as remote:
+                remote.settimeout(30)
+                client.settimeout(30)
+                sides = {client: remote, remote: client}
+                while sides and self.sock.fileno() >= 0:
+                    for incoming in select.select(list(sides), [], [], .5)[0]:
+                        data = incoming.recv(65536)
+                        if data:
+                            sides[incoming].sendall(data)
+                        else:
+                            sides.pop(incoming).shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                self.clients.discard(client)
+
+    def close(self):
+        self.sock.close()
+        self.thread.join(timeout=1)
+        with self.lock:
+            for client in self.clients:
+                with contextlib.suppress(OSError):
+                    client.shutdown(socket.SHUT_RDWR)
+
+
+
+
+class Pipeline:
+    def __init__(self, repo, config, mode, run, project):
+        self.repo, self.config, self.dir = repo, config, run
+        self.source = run / "source"
+        self.deadline = None
+        self.services = {}
+        self.children = {}
+        self.cursors = {}
+        self.secret = secrets.token_hex(16)
+        self.mask = [self.secret] + [v for service in config.get("services", {}).values()
+                                   for v in service.get("env", {}).values() if len(v) > 5]
+        self.record = dict(id=run.name, project=project, path=str(repo), name=repo.name,
+                           mode=mode, status="Queued", started=time.time(), owned=[], cleaned=False,
+                           steps=[dict(name=s["name"], platform=s.get("platform", "arm64"), status="Waiting")
+                                  for s in plan(config, mode)])
+        self.save()
+
+    def save(self):
+        write(self.dir / "run.json", self.record)
+
+    def log(self, text):
+        with (self.dir / "console.log").open("a") as f:
+            for value in self.mask:
+                text = text.replace(value, "[hidden]")
+            f.write(redact(text))
+
+    def watch(self):
+        if (self.dir / "cancel").exists():
+            raise Cancelled("Cancelled by user.")
+        if self.deadline and time.monotonic() > self.deadline:
+            raise Issue("Pipeline timed out.")
+        for name, uid in self.services.items():
+            check(self.children[uid].poll() is None, f"Service {name} exited early. See the service log.")
+
+    def stream(self, file):
+        if not file.exists() or file.is_symlink():
+            return
+        with os.fdopen(os.open(file, os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY), "rb") as f:
+            meta = os.fstat(f.fileno())
+            if not stat.S_ISREG(meta.st_mode):
+                return
+            key = (file, meta.st_ino)
+            f.seek(self.cursors.get(key, 0))
+            data = f.read(1024 * 1024)
+            self.cursors[key] = f.tell()
+            if data:
+                self.log(data.decode(errors="replace"))
+
+    def launch(self, spec):
+        uid = spec["id"]
+        self.record["owned"].append(uid)
+        self.save()
+        folder = STORE / "machines" / uid
+        folder.mkdir(parents=True)
+        (folder / "ci-owner").write_text(self.dir.name)
+        write(folder / "spec.json", spec)
+        with (self.dir / "engine.log").open("ab") as log:
+            self.children[uid] = sp.Popen([ENGINE, "run", uid], stdout=log, stderr=log, stdin=sp.DEVNULL,
+                                          env=environment())
+        return uid
+
+    def close(self, uid):
+        folder = STORE / "machines" / uid
+        process = self.children.get(uid)
+        if process and process.poll() is None:
+            (folder / "stop").touch()
+            try:
+                process.wait(timeout=13)
+            except sp.TimeoutExpired:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except sp.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=10)
+        for name, service in self.services.items():
+            if service == uid:
+                (self.dir / (name + ".log")).write_text(redact(tail(folder / "output.log").replace(self.secret, "[hidden]")))
+        remove_owned(uid, self.dir.name)
+        self.record["owned"].remove(uid)
+        self.save()
+
+    def ready(self, name, service):
+        env = dict(service.get("env", {}))
+        if name == "redis" and "command" not in service:
+            service = dict(service, command=["redis-server", "--requirepass", self.secret])
+        if name == "postgres":
+            env.setdefault("POSTGRES_PASSWORD", self.secret)
+        uid = self.launch(recipe(service["image"], memory=service.get("memory", 512),
+                                 command=service.get("command", []),
+                                 environment=[key + "=" + value for key, value in env.items()]))
+        self.services[name] = uid
+        folder = STORE / "machines" / uid
+        self.log(f"Starting {name} on a disposable disk…\n")
+        while True:
+            self.watch()
+            status = load(folder / "status.json", {})
+            ip = status.get("ip")
+            if ip and status.get("phase") == "running":
+                try:
+                    with socket.create_connection((ip, service["port"]), timeout=1):
+                        pass
+                    break
+                except OSError:
+                    pass
+            time.sleep(.25)
+        self.log(f"{name} accepts TCP connections.\n")
+        prefix = name.upper()
+        result = {prefix + "_HOST": ip, prefix + "_PORT": str(service["port"])}
+        if name == "redis" and service.get("command", [])[-1:] == [self.secret]:
+            result["REDIS_PASSWORD"] = self.secret
+        if name == "postgres":
+            result.update(PGHOST=ip, PGPORT=str(service["port"]), PGUSER=env.get("POSTGRES_USER", "postgres"),
+                          PGPASSWORD=env["POSTGRES_PASSWORD"], PGDATABASE=env.get("POSTGRES_DB", env.get("POSTGRES_USER", "postgres")))
+        return result
+
+    def connect(self, peer):
+        if not self.pending or self.relays or not peer:
+            return
+        values = dict(self.pending)
+        for name in self.services:
+            prefix = name.upper()
+            relay = Relay(peer, (values[prefix + "_HOST"], int(values[prefix + "_PORT"])))
+            self.relays.append(relay)
+            values[prefix + "_HOST"] = relay.host
+            values[prefix + "_PORT"] = str(relay.port)
+            if name == "postgres":
+                values.update(PGHOST=relay.host, PGPORT=str(relay.port))
+        temporary = self.bridge.with_suffix(".tmp")
+        temporary.write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in values.items()))
+        temporary.replace(self.bridge)
+        self.log("Private service connections ready.\n")
+
+    def mac_peer(self, output):
+        if not self.pending or self.relays:
+            return
+        for vm in output.iterdir():
+            if re.fullmatch("tart-ci-" + self.dir.name[:10] + r"-test-[0-9]+-[0-9]+-[a-f0-9]+", vm.name):
+                try:
+                    ip = sp.check_output(["tart", "ip", vm.name, "--resolver", "agent"], timeout=4,
+                                         env=environment(), stderr=sp.DEVNULL, text=True).strip()
+                    self.connect(ip)
+                except (sp.CalledProcessError, sp.TimeoutExpired):
+                    pass
+
+
+
+    def linux(self, step, output, env, state):
+        link = env
+        env = {}
+        mounts = [mount(self.source, "/source"), mount(output, "/results", False)]
+        if self.config.get("cache", True) or step.get("scan"):
+            key = cache_key(self.source, self.record["project"], step)
+            directory = ROOT / "cache" / ("scanner" if step.get("scan") else self.record["project"]) / key
+            state["cache"] = "Reused" if directory.exists() else "Cold"
+            self.log(f"Dependency cache • {state['cache']} • {key}\n")
+            directory.mkdir(parents=True, exist_ok=True)
+            mounts.append(mount(directory, "/cache", False))
+            env.update({k: "/cache/" + v for k, v in CACHE.items()})
+            env.update(MAVEN_OPTS="-Dmaven.repo.local=/cache/maven", CARGO_HOME="/cache/cargo")
+        spec = recipe(step["image"], architecture=step.get("platform", "arm64"),
+                      memory=step.get("memory", 1024), cpus=step.get("cpus", 2),
+                      command=["/bin/sh", "-ec", script(self.config, step, exports=link)],
+                      mounts=mounts, environment=[k+"="+v for k, v in env.items()])
+        uid = self.launch(spec)
+        folder = STORE / "machines" / uid
+        state.update(container=uid, image=spec["image"], memory=spec["memory"])
+        self.save()
+        while self.children[uid].poll() is None:
+            self.watch()
+            self.connect(load(folder / "status.json", {}).get("ip"))
+            self.stream(folder / "output.log")
+            time.sleep(.25)
+        self.stream(folder / "output.log")
+        status = load(folder / "status.json", {})
+        state["exit"] = status.get("exit")
+        check(self.children[uid].returncode == 0 and status.get("phase") == "stopped" and status.get("exit") == 0
+              and not (folder / "stop").exists(), status.get("message") or tail(self.dir / "engine.log", 600) or "Container failed.")
+        self.close(uid)
+        if step.get("scan"):
+            report = output / "trivy.json"
+            try:
+                findings = read_findings(report)
+            finally:
+                report.unlink(missing_ok=True)
+            write(output / "findings.json", findings)
+            state["findings"] = len(findings)
+            self.log(f"{len(findings)} high or critical findings.\n")
+            for row in findings[:80]:
+                self.log("{severity}  {rule}  {target}  {package}  {fixed}\n".format(**row))
+            check(not findings or self.config.get("security") != "block", "Blocked by security policy.")
+
+    def mac(self, step, output, env, state):
+        while True:
+            info = agent_status()
+            if not (info["active"] or (info["loaded"] and not info["live"])):
+                break
+            self.watch()
+            time.sleep(2)
+        check(RUNNER.is_file(), f"Install the shared macos-test-suite runner at {RUNNER}.")
+        base = self.config.get("base", BASE)
+        check(shutil.which("node", path=environment()["PATH"]), "Install Node.js for the macOS runner.")
+        if "guest" in step:
+            check((self.source / step["guest"]).is_file(), "Missing Mac guest script.")
+        config = self.source / ("ci-" + uuid.uuid4().hex + ".sh")
+        config.write_text(script(self.config, step, mac=True, exports=env))
+        command = ["/bin/bash", RUNNER, "--auto", "--project", self.source, "--name",
+                   "tart-ci-" + self.dir.name[:10], "--base", base, "--guest", config.name]
+        state["base"] = base
+        self.save()
+        file = self.dir / f"{output.name}-runner.log"
+        try:
+            with file.open("wb") as log:
+                proc = sp.Popen(command, env=dict(environment(), TART_TEST_RUNS_DIR=str(output)),
+                                stdin=sp.DEVNULL, stdout=log, stderr=log)
+                try:
+                    while proc.poll() is None:
+                        self.watch()
+                        self.mac_peer(output)
+                        self.stream(file)
+                        for guest in output.glob("*/guest-console.log"):
+                            self.stream(guest)
+                        time.sleep(.35)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=180)
+                    self.stream(file)
+                    for guest in output.glob("*/guest-console.log"):
+                        self.stream(guest)
+                    state["exit"] = proc.returncode
+                    for result in output.glob("*/run.txt"):
+                        state["vm"] = result.parent.name
+                        if (Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms" / result.parent.name).exists():
+                            self.record["remainingVM"] = result.parent.name
+            check(proc.returncode == 0 and any(output.glob("*/success.txt")), "Mac suite failed. Inspect runner and guest logs.")
+        finally:
+            config.unlink(missing_ok=True)
+
+    def execute(self):
+        self.record["status"] = "Running"
+        self.deadline = time.monotonic() + self.config.get("timeout", 1800)
+        self.save()
+        services = {}
+        for i, step in enumerate(plan(self.config, self.record["mode"])):
+            self.watch()
+            state = self.record["steps"][i]
+            state.update(status="Running", started=time.time())
+            self.save()
+            self.log(f"\n▶ {state['name']} • {state['platform']}\n")
+            self.relays = []
+            self.bridge = self.source / ("bridge-" + uuid.uuid4().hex)
+            try:
+                output = self.dir / "results" / f"{i+1:02}"
+                output.mkdir(parents=True)
+                if step.get("services", True) and not services:
+                    for name, service in self.config.get("services", {}).items():
+                        services.update(self.ready(name, service))
+                self.pending = services if step.get("services", True) else {}
+                env = self.bridge.name if self.pending else None
+                if state["platform"] == "macos":
+                    self.mac(step, output, env, state)
+                else:
+                    self.linux(step, output, env, state)
+                self.watch()
+                state.update(status="Passed")
+            except Exception as exc:
+                state.update(status="Cancelled" if isinstance(exc, Cancelled) else "Failed")
+                raise
+            finally:
+                for relay in self.relays:
+                    relay.close()
+                self.bridge.unlink(missing_ok=True)
+                state["finished"] = time.time()
+                self.save()
+
+    def run(self):
+        outcome = "Failed"
+        lock = (ROOT / "queue.lock").open("a")
+        try:
+            commit, fingerprint = snapshot(self.repo, self.source)
+            self.record.update(commit=commit, fingerprint=fingerprint)
+            self.save()
+            self.log(f"Source {commit} • worktree {fingerprint[:12]}\n")
+            while True:
+                self.watch()
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(.4)
+            for previous in (ROOT / "runs").glob("*/run.json"):
+                if previous.parent != self.dir:
+                    record = load(previous)
+                    check(record.get("cleaned") or leased(previous.parent),
+                          f"Recover interrupted run {previous.parent.name} before allocating another guest.")
+            self.execute()
+            outcome = "Passed"
+        except Exception as exc:
+            outcome = "Cancelled" if isinstance(exc, Cancelled) else "Failed"
+            self.log(f"\n{outcome} • {exc}\n")
+        finally:
+            self.record["status"] = "Cleaning"
+            self.save()
+            for uid in reversed(self.record["owned"].copy()):
+                try:
+                    self.close(uid)
+                except Exception as exc:
+                    self.log(f"Cleanup failed for {uid}: {exc}\n")
+            for step in self.record["steps"]:
+                if step["status"] == "Waiting":
+                    step["status"] = "Skipped"
+            if self.source.exists():
+                try:
+                    shutil.rmtree(self.source)
+                except OSError as exc:
+                    self.log(f"Source cleanup failed: {exc}\n")
+            clean = not (self.source.exists() or self.record["owned"] or self.record.get("remainingVM"))
+            self.record.update(status=outcome if clean else "Cleanup failed", cleaned=clean, finished=time.time())
+            self.log("\nCleanup verified.\n" if clean else "\nInspect remaining resources.\n")
+            self.save()
+            lock.close()
+        return self.record
+
+
+def agent_status():
+    state = load(AGENT / "state/status.json", {})
+    installed = PLIST.is_file()
+    loaded = installed and sp.run(["/bin/launchctl", "print", TARGET], capture_output=True, timeout=5).returncode == 0
+    config = load(AGENT / "app/config.json", {})
+    fresh = time.time() - state.get("updated_at", 0) < max(120, 3 * config.get("poll_seconds", 30))
+    live = loaded and fresh and not state.get("stopping")
+    return dict(installed=installed, loaded=loaded, live=live, updated=state.get("updated_at"),
+                active=len(state.get("active", [])) if live else 0, capacity=config.get("max_vms", 1),
+                error=redact(str(state.get("error") or "")) if live else "",
+                projects=[dict(name=p["repository"], workflows=p["workflows"],
+                               platforms=list(p["platforms"])) for p in config.get("projects", [])])
+
+
+def agent_control(action):
+    info = agent_status()
+    if action == "stop":
+        check(info["loaded"] and info["active"] == 0, "Wait for active runners to finish.")
+        sp.run(["/bin/launchctl", "disable", TARGET], check=True)
+        sp.run(["/bin/launchctl", "bootout", TARGET], check=True)
+    elif action == "start":
+        check(info["installed"] and not info["loaded"], "Install the service or check its current state.")
+        sp.run(["/bin/launchctl", "enable", TARGET], check=True)
+        try:
+            sp.run(["/bin/launchctl", "bootstrap", TARGET.split("/" + LABEL)[0], PLIST], check=True)
+        except Exception:
+            sp.run(["/bin/launchctl", "disable", TARGET], check=False)
+            raise
+    elif action == "install":
+        check(not info["loaded"], "Stop the service first.")
+        runner = Path(__file__).resolve().parent / "Runner"
+        python = shutil.which("python3", path=environment()["PATH"])
+        check(python and sp.run([python, "-I", "-c", "import sys;sys.exit(sys.version_info<(3,10))"]).returncode == 0,
+              "Install Python 3.10 or later to install the GitHub runner service.")
+        sp.run([python, "-E", "-s", "-B", runner / "manage.py", "install"], check=True, capture_output=True)
+    return agent_status()
+
+
+def external_history():
+    for file in (AGENT / "state").glob("*/runs/*/record.json"):
+        try:
+            r = load(file)
+            status = "Runner error" if r.get("failure") else "Recycled" if r["cleaned"] else "Allocated"
+            yield dict(id="github-" + file.parent.name, project=file.parents[2].name, name=file.parents[2].name,
+                       status=status, started=r["created_at"], finished=r.get("finished_at"),
+                       mode="GitHub", cleaned=r["cleaned"], directory=str(file.parent),
+                       steps=[dict(name=r["vm"], status=status, platform=r["platform"])],
+                       detail=r.get("failure") or "Worker lifecycle only. Check GitHub for the workflow result.")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    for file in (HOME / "Library/Logs/MacOS Test Suite").glob("*/*/run.txt"):
+        try:
+            root = file.parent
+            code = tail(root / "exit-code.txt").strip()
+            passed = code == "0" and tail(root / "success.txt").strip() == "PASS"
+            status = "Passed" if passed else "Failed" if code else "Unconfirmed"
+            yield dict(id="suite-" + root.name, project=root.parent.name, name=root.parent.name,
+                       status=status, started=file.stat().st_mtime,
+                       finished=(root/"exit-code.txt").stat().st_mtime if code else None,
+                       mode="Mac suite", directory=str(root),
+                       steps=[dict(name=root.name, status=status, platform="macos")])
+        except OSError:
+            continue
+
+
+def project_file(pid):
+    return ROOT / "projects" / (identifier(pid) + ".json")
+
+
+def project_for(repo, config):
+    repo = Path(repo).resolve()
+    check(repo.is_dir() and repo != HOME and repo != Path("/") and
+          Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel")).rstrip("\n")).resolve() == repo,
+          "Select the root folder of a trusted Git repository.")
+    check(ROOT != repo and not ROOT.is_relative_to(repo), "Pick a project outside the CI storage tree.")
+    return dict(id=project_id(repo), path=str(repo), name=repo.name, config=validate(config), text=json.dumps(config, indent=2, ensure_ascii=False))
+
+
+def history():
+    for file in (ROOT / "runs").glob("*/run.json"):
+        try:
+            run = load(file)
+            if run.get("id") != file.parent.name:
+                continue
+            run["directory"] = str(file.parent)
+            if "finished" not in run and not leased(file.parent):
+                run["status"] = "Interrupted"
+            yield run
+        except (ValueError, OSError, AttributeError):
+            continue
+    yield from external_history()
+
+
+def leased(directory):
+    with (directory / "lease").open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        except BlockingIOError:
+            return True
+
+
+def recover(directory):
+    with (directory / "lease").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record = load(directory / "run.json")
+        check(record and record["id"] == directory.name and not record["cleaned"], "No interrupted run to recover.")
+        for uid in record["owned"].copy():
+            remove_owned(uid, directory.name)
+            record["owned"].remove(uid)
+            write(directory / "run.json", record)
+        vms = Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms"
+        for vm in vms.glob("tart-ci-" + directory.name[:10] + "-test-*"):
+            raise Issue(f"Check the Mac runner before recovering {vm.name}. No VMs were deleted.")
+        if (directory / "source").exists():
+            shutil.rmtree(directory / "source")
+        record.update(cleaned=True, finished=time.time(), status="Interrupted")
+        write(directory / "run.json", record)
+        return record
+
+
+def dispatch(command, value, mode):
+    if command == "inspect":
+        for item in history():
+            if item["id"] == value:
+                folder = Path(item["directory"])
+                for filename in ("console.log", "runner.log", "guest-console.log", "bootstrap.log", "tart.log", "run.txt"):
+                    log = tail(folder / filename)
+                    if log:
+                        return dict(log=redact(log))
+                return dict(log="Waiting for output…")
+        raise Issue("Run no longer available.")
+    if command == "status":
+        projects = [load(p) for p in (ROOT / "projects").glob("*.json")]
+        for project in projects:
+            project["text"] = json.dumps(project["config"], indent=2, ensure_ascii=False)
+        return dict(projects=sorted(projects, key=lambda p: p["name"].lower()),
+                    runs=sorted(history(), key=lambda r: r["started"], reverse=True), agent=agent_status())
+    if command == "agent":
+        check(value in ("status","start","stop","install"), "Choose status, install, start or stop.")
+        return agent_control(value)
+    if command == "detect":
+        repo = Path(value).resolve()
+        try:
+            config = detect(repo)
+        except Issue as error:
+            if (repo / ".tart-ci.yml").exists() or not str(error).startswith("No tests"):
+                raise
+            config = dict(steps=[dict(name="Replace with your test", image="alpine:3.22", run="echo 'Set a test command' && exit 1")])
+        return project_for(repo, config)
+    if command == "add":
+        repo = Path(value).resolve()
+        config = parse(sys.stdin.read()) if mode == "stdin" else detect(repo)
+        project = project_for(repo, config)
+        write(project_file(project["id"]), project)
+        return project
+    if command in ("logs", "cancel", "recover", "artifacts"):
+        directory = ROOT / "runs" / identifier(value)
+        check((directory / "run.json").is_file(), "Run not found.")
+        if command == "recover":
+            return recover(directory)
+        if command == "cancel":
+            check(leased(directory), "Run has already ended.")
+            (directory / "cancel").touch()
+        if command == "logs":
+            return dict(log=redact(tail(directory / "console.log")))
+        return dict(path=str(directory / "results"))
+    if not re.fullmatch("[a-f0-9]{32}", value):
+        check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
+        value = project_id(Path(value))
+    project = load(project_file(value))
+    check(project, "Register the project first.")
+    if command == "forget":
+        project_file(value).unlink()
+        return dict(removed=True)
+    if command == "clear-cache":
+        with (ROOT / "queue.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            folder = ROOT / "cache" / identifier(value)
+            for run in history():
+                check(run["project"] != value or run.get("cleaned") is True,
+                      "Finish or recover active runs before clearing their caches.")
+            if folder.exists():
+                shutil.rmtree(folder)
+        return dict(cleared=True)
+    if command == "latest":
+        items = [r for r in history() if r["project"] == value]
+        check(items, "No local runs for this project yet.")
+        return max(items, key=lambda r: r["started"])
+    if command == "plan":
+        return plan(project["config"], mode)
+    if command == "run":
+        check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
+        plan(project["config"], mode)
+        repo = Path(project["path"])
+        check(repo.resolve() == repo and project_id(repo) == value, "Project moved. Register it again.")
+        directory = ROOT / "runs" / uuid.uuid4().hex
+        directory.mkdir(parents=True)
+        with (directory / "lease").open("a") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            pipeline = Pipeline(repo, project["config"], mode, directory, value)
+            def stop(*_):
+                (directory / "cancel").touch()
+            if threading.current_thread() == threading.main_thread():
+                signal.signal(signal.SIGINT, stop)
+                signal.signal(signal.SIGTERM, stop)
+            record = pipeline.run()
+            return dict(record, directory=str(directory))
+    raise Issue("Unknown action.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices="status clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent".split())
+    parser.add_argument("value", nargs="?", default="")
+    parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        check(args.mode != "stdin" or args.command == "add", "Use stdin only with add.")
+        result = dispatch(args.command, args.value, args.mode)
+        print(json.dumps(result, ensure_ascii=False))
+        return int(args.command == "run" and result["status"] != "Passed")
+    except Exception as exc:
+        message = exc.stderr if isinstance(exc, sp.CalledProcessError) and exc.stderr else str(exc)
+        print(redact(str(message))[:1000], file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
