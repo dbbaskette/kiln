@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/images/tart-studio.svg" alt="Tart Studio 1.0 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
+  <img src="docs/images/tart-studio.svg" alt="Tart Studio 1.2 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
 </h1>
 
 <p align="center">
@@ -12,6 +12,7 @@
   <a href="#upgrading-from-tart-library">Upgrade</a> &nbsp; · &nbsp;
   <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
   <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
+  <a href="#package-library">Packages</a> &nbsp; · &nbsp;
   <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
   <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
   <a href="#reference">Reference</a>
@@ -40,9 +41,9 @@
 $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 ```
 
-**No project setup in the UI.** Your first shortcut saves the checks on this Mac when the task starts. Previewing a plan alone saves nothing.
+**No project setup in the UI.** Your first workspace shortcut saves the checks on this Mac when the task starts. Previewing a plan alone saves nothing.
 
-**Look for a run ID.** The shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Studio’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
+**Look for a run ID.** A workspace shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Studio’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
 
 | Mode | Claude Code | Codex | What changes on your Mac |
 | --- | --- | --- | --- |
@@ -54,6 +55,11 @@ $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-workspaces-dark.png">
   <img src="docs/images/agent-workspaces.png" width="100%" alt="Agent workspaces shows copyable commands, client sign-in status and an isolated task ready for review">
 </picture>
+
+### Check dependencies and scan from chat
+
+- **Update public npm packages.** Try `$tart-hybrid Check both examples for npm updates, update the compatible dependencies and verify the lockfiles.` The worker can query npm and run a clean install in disposable Node 22 guests. Each checkout keeps its pinned versions.
+- **Scan without an extra AI worker.** Use `$tart-scan` in Codex or `/tart-scan` in Claude Code. Trivy checks your working files for high and critical dependency vulnerabilities, misconfigurations and secrets. You get a count by severity and a local report, even in projects without a test plan.
 
 ### Try a change without touching your checkout
 
@@ -101,7 +107,7 @@ Drag **Tart Studio.app** into **Applications** and open it there. Connect your a
 
 The VM interface targets macOS 13+. Containers and the managed registry require macOS 26+. You can use the library and run local CI without a coding assistant or a GitHub runner.
 
-**Find your way around Studio 1.0.** Click the pastry to open the Studio Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
+**Find your way around Studio 1.2.** Click the pastry to open the Studio Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
 
 <p align="center">
   <img src="docs/images/studio-guide.png" width="518" alt="The Studio Guide with the four destinations and their keyboard shortcuts">
@@ -161,6 +167,19 @@ ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 **When GitHub should start the job** · The optional [GitHub runner](docs/runner.md) handles approved Actions jobs on demand. It holds zero worker VMs while idle. A local run leaves GitHub’s required checks unchanged.
 
 [Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/tart-studio/SKILL.md)
+
+## Package Library
+
+**Give every build a clean disk and a head start.** Two projects can use the same Maven release without downloading it twice. In a two-project test on Apple silicon, the first build fetched 76 files from Maven Central. A fresh container served all 76 from the Mac on the second build.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/packages-dark.png">
+  <img src="docs/images/packages.png" alt="Package Library with a shared storage breakdown, npm and Maven version groups, and a filter for Trivy findings" width="100%">
+</picture>
+
+Open **Local CI → Package Library** to see public tarballs from Hybrid’s npm lockfile tool and Maven Central downloads from Studio’s Maven 3.9 pipelines. Search by name, version or advisory ID. Expand a package to copy a coordinate, or sort by size before clearing a cache under **Manage**. **Findings** shows exact version matches from saved Trivy reports. An empty list says nothing about unscanned dependencies.
+
+Downloads persist after Studio quits. The Maven mirror runs only during a build. [See which builds share downloads and how to opt out](docs/local-ci.md#package-library).
 
 ## Run a container
 

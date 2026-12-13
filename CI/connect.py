@@ -24,7 +24,7 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
             "60a93ae1830e13309cf16e1fad19cb4f683d5662505d0c000897c20652bf038c"}
 
 
-# Exact managed 0.11 and 1.0.0 files. Never replace a customized skill.
+# Exact previously shipped files. Never replace a customized skill.
 PREVIOUS = {
     "tart-hybrid": {
         "880cef92620e22a618d53141a7621e23832b9d93f88e4c3610a23435d78b2668",
@@ -45,6 +45,7 @@ PREVIOUS = {
         "bfde9a8e10ab33734ee3e630b1fcbfd944d706fa6efbf4e5162400e7f7d41073",
     },
     "tart-studio": {
+        "ec59531e3752cb3e0ade163b273e2740770095df3a03540c18dc04e7ef5244f3",
         "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
     },
 }
@@ -55,6 +56,10 @@ def files(client):
     resources = HERE if (HERE / "command.md").is_file() else HERE.parent / "skills"
     skill = HERE / "SKILL.md" if resources == HERE else resources / "tart-studio/SKILL.md"
     entries = {root / "tart-studio/SKILL.md": skill.read_bytes()}
+    scan = (HERE / "scan.md" if resources == HERE else resources / "tart-scan/SKILL.md").read_text()
+    if client == "claude":
+        scan = scan.replace("---\n\n", "disable-model-invocation: true\n---\n\n", 1)
+    entries[root / "tart-scan/SKILL.md"] = scan.encode()
     template = (resources / "command.md").read_text()
     for mode in work.MODES:
         body = template.replace("@mode@", mode).replace("@client@", client)

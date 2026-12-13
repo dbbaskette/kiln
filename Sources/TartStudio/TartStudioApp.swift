@@ -261,7 +261,7 @@ struct LibraryView: View {
                 }.padding(.horizontal, 15).padding(.vertical, 12)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(filter == .ci ? "Search CI runs" : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
+                    TextField(filter == .ci ? (ci.selection == "packages" ? "Search packages" : "Search CI runs") : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
                         .onSubmit {
@@ -274,7 +274,7 @@ struct LibraryView: View {
                             }
                         }
                         .onExitCommand { search = ""; searchFocused = false }
-                        .accessibilityLabel(filter == .ci ? "Search CI runs" : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
+                        .accessibilityLabel(filter == .ci ? (ci.selection == "packages" ? "Search packages" : "Search CI runs") : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")

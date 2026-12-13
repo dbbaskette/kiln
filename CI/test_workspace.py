@@ -38,8 +38,12 @@ class WorkspaceTests(unittest.TestCase):
         with patch.object(w, "executable", return_value="cli"):
             for mode in ["hybrid", "isolated"]:
                 args = w.client_command("codex", mode, "session")
-                for flag in ["--ignore-user-config", "read-only", "shell_tool", "unified_exec", "plugins"]:
-                    self.assertIn(flag, args)
+                self.assertIn("--ignore-user-config", args)
+                self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
+                self.assertEqual([args[i-1] for i, arg in enumerate(args) if arg == "code_mode_host"],
+                                 ["--enable"])
+                for flag in ("shell_tool", "unified_exec", "plugins", "hooks", "computer_use"):
+                    self.assertEqual(args[args.index(flag) - 1], "--disable")
                 args = w.client_command("claude", mode, "session")
                 self.assertEqual(args[args.index("--tools")+1], "")
                 self.assertIn("--strict-mcp-config", args)
@@ -166,3 +170,104 @@ class WorkspaceTests(unittest.TestCase):
         w.review("discard", uid, digest)
         self.assertEqual((self.repo / "file").read_text(), "v1")
         self.assertFalse((self.directory / "review.patch").exists())
+
+    def test_npm_public_dependencies_only(self):
+        job = self.job()
+        manifest = self.repo / "package.json"
+        with patch.object(job, "npm_guest") as guest:
+            for bad in ["file:../other", "https://example.com/package", "git+ssh://example.com/repo"]:
+                ci.write(manifest, dict(dependencies={"example": bad}))
+                with self.assertRaises(ci.Issue):
+                    job.npm("check", "package.json")
+            ci.write(manifest, dict(dependencies={"@scope/name": "^1.0.0"}))
+            for path in ("../package.json", "file", ".env/package.json"):
+                with self.assertRaises(ci.Issue):
+                    job.npm("lock", path)
+            (self.repo / ".npmrc").touch()
+            with self.assertRaises(ci.Issue):
+                job.npm("check", "package.json")
+            (self.repo / ".npmrc").unlink()
+            ci.write(self.repo / "package-lock.json", dict(lockfileVersion=3, packages={
+                "": {}, "node_modules/pkg": {"resolved": "https://private.example.test/pkg"}}))
+            with self.assertRaises(ci.Issue):
+                job.npm("check", "package.json")
+            guest.assert_not_called()
+        for mode, action in [("isolated", "check"), ("hybrid", "publish")]:
+            result = w.respond(dict(self.session, mode=mode), "tools/call", dict(
+                name="npm", arguments=dict(action=action, path="package.json")))
+            self.assertTrue(result["isError"])
+
+    def test_npm_check_and_verified_lock_with_concurrent_changes(self):
+        job = self.job()
+        directory = self.repo / "example folder"
+        directory.mkdir()
+        raw = "example folder/package.json"
+        manifest = self.repo / raw
+        lock = directory / "package-lock.json"
+        deps = {"@scope/name": "1.0.0"}
+        ci.write(manifest, dict(dependencies=deps))
+        def guest(action, source, output):
+            if action == "check":
+                self.assertEqual([p.name for p in source.iterdir()], ["names.json"])
+                ci.write(output / "versions.json", {"@scope/name": "2.0.0"})
+            else:
+                self.assertEqual(ci.load(source / "package.json"), {"dependencies": deps})
+                ci.write(output / "package-lock.json", dict(lockfileVersion=3, packages={"": dict(dependencies=deps)}))
+        with patch.object(job, "npm_guest", side_effect=guest):
+            self.assertEqual(json.loads(job.npm("check", raw))["@scope/name"]["latest"], "2.0.0")
+            self.assertFalse(lock.exists())
+            self.assertIn("Changed: True", job.npm("lock", raw))
+            self.assertIn("Changed: False", job.npm("lock", raw))
+        def race(*args):
+            guest(*args)
+            lock.write_text("concurrent edit")
+        with patch.object(job, "npm_guest", side_effect=race), self.assertRaisesRegex(ci.Issue, "Lockfile changed"):
+            job.npm("lock", raw)
+        self.assertEqual(lock.read_text(), "concurrent edit")
+
+    def test_npm_request_failure_is_not_a_successful_task(self):
+        job = self.job()
+        args = dict(action="check", path="package.json")
+        ci.write(job.dir / "fixture.npm", args)
+        with patch.object(job, "npm", side_effect=ci.Issue("offline")):
+            job.npm_requests()
+        self.assertEqual(ci.load(job.dir / "fixture.reply"), dict(error="offline"))
+        (job.dir / "tool-calls").write_text("read")
+        job.proc = sp.CompletedProcess([], 0)
+        with patch.object(job.proc, "poll", create=True, return_value=0):
+            with self.assertRaisesRegex(ci.Issue, "Unresolved npm"):
+                job.completed()
+            ci.write(job.dir / "retry.npm", args)
+            with patch.object(job, "npm", return_value="{}"):
+                job.npm_requests()
+            self.assertTrue(job.completed())
+
+    def test_npm_cache_only_for_fixed_commands_and_respects_opt_out(self):
+        job = self.job()
+        with patch.object(job, "run_container") as runner:
+            for enabled in (True, False):
+                job.config["cache"] = enabled
+                job.npm_guest("lock", job.source, job.dir)
+                spec = runner.call_args.args[0]
+                self.assertEqual("/cache/_cacache" in [m["guest"] for m in spec["mounts"]], enabled)
+                self.assertTrue(spec["mounts"][0]["readOnly"])
+                self.assertIn("npm ci --ignore-scripts", spec["command"][-1])
+                self.assertNotIn(str(self.repo), json.dumps(spec))
+
+    def test_npm_relay_uses_fixed_registry_and_closes_on_failure(self):
+        job = self.job()
+        job.source.mkdir()
+        def fail(spec, output, state, auxiliary):
+            auxiliary(None)
+            auxiliary("192.168.64.2")
+            auxiliary("192.168.64.2")
+            self.assertEqual(ci.load(job.source / "registry"), dict(host="192.168.64.1", port=10443))
+            self.assertEqual([m["guest"] for m in spec["mounts"]], ["/source", "/results"])
+            raise ci.Cancelled("stopped")
+        with patch.object(ci, "Relay") as relay, patch.object(job, "run_container", side_effect=fail):
+            relay.return_value.host = "192.168.64.1"
+            relay.return_value.port = 10443
+            with self.assertRaises(ci.Cancelled):
+                job.npm_guest("check", job.source, job.dir)
+            relay.assert_called_once_with("192.168.64.2", ("registry.npmjs.org", 443))
+            relay.return_value.close.assert_called_once_with()

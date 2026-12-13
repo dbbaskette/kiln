@@ -55,6 +55,7 @@ struct CISidebar: View {
                 }
                 Divider().padding(.vertical, 6)
                 item("GitHub runner", "point.3.connected.trianglepath.dotted", "github")
+                item("Package Library", "shippingbox.fill", "packages")
                 item("Agent workspaces", "sparkles", "skills")
             }.padding(.horizontal, 10)
         }
@@ -90,7 +91,9 @@ struct CIWorkspace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if desk.selection == "skills" {
+            if desk.selection == "packages" {
+                PackageLibrary(desk: desk, query: query)
+            } else if desk.selection == "skills" {
                 AgentWorkspace(desk: desk, query: query)
             } else {
                 header
@@ -305,7 +308,7 @@ struct CIWorkspace: View {
                             Text(step.name).lineLimit(1).help(step.name)
                             if let findings = step.findings { Text("\(findings) findings").foregroundStyle(findings > 0 ? Color.orange : LibraryTheme.mint) }
                             Spacer()
-                            if let cache = step.cache { Text(cache + " cache").font(.caption).foregroundStyle(.secondary) }
+                            if let cache = step.cache { Text(cache.contains("shared hits") ? cache : cache + " cache").font(.caption).foregroundStyle(.secondary) }
                             Label(step.platform, systemImage: step.platform == "host" ? "laptopcomputer" : step.platform == "macos" ? "desktopcomputer" : "shippingbox")
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         }.lineLimit(1).help(step.image ?? step.base ?? step.status)

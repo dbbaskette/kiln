@@ -246,7 +246,8 @@ def detect(repo):
 
 
 def plan(config, mode):
-    validate(config)
+    if config or mode != "scan":
+        validate(config)
     if mode == "scan":
         return [scan_step()]
     chosen = [step for level in SLOTS[:SLOTS.index(mode)+1] for step in config["steps"]
@@ -276,7 +277,8 @@ def read_findings(path):
         for group, key in [("Vulnerabilities","VulnerabilityID"), ("Secrets","RuleID"), ("Misconfigurations","ID")]:
             for item in target.get(group, []):
                 findings.append(dict(rule=item[key], severity=item["Severity"], target=target.get("Target",""),
-                                     package=item.get("PkgName",""), fixed=item.get("FixedVersion","")))
+                                     package=item.get("PkgName",""), installed=item.get("InstalledVersion",""),
+                                     fixed=item.get("FixedVersion","")))
     return findings
 
 
@@ -396,17 +398,29 @@ def remove_owned(uid, owner):
     check(not folder.exists(), "The engine did not remove " + uid)
 
 
+def package_library():
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import packages
+    return packages
+
+
 class Relay:
     """Only accept the current guest on its own Mac vmnet bridge. No LAN binds."""
-    def __init__(self, peer, destination):
+    @staticmethod
+    def bridge(peer):
         import ipaddress
         check(ipaddress.IPv4Address(peer).is_private, "Expected a private guest network.")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect((peer, 1))
-            self.host = probe.getsockname()[0]
+            host = probe.getsockname()[0]
         interfaces = sp.check_output(["/sbin/ifconfig"], text=True, timeout=5)
-        check(any(block.startswith("bridge") and "\tinet " + self.host + " " in block
+        check(any(block.startswith("bridge") and "\tinet " + host + " " in block
                   for block in re.split(r"\n(?=\S)", interfaces)), "Guest is not on a virtual bridge.")
+        return host
+
+    def __init__(self, peer, destination):
+        self.host = self.bridge(peer)
         self.peer, self.destination = peer, destination
         self.sock = socket.socket()
         self.sock.bind((self.host, 0))
@@ -618,47 +632,74 @@ class Pipeline:
         link = env
         env = {}
         mounts = [mount(self.source, "/source"), mount(output, "/results", False)]
+        shared = (self.config.get("cache", True) and not step.get("scan")
+                  and package_library().shared_step(step) and not (self.source / ".mvn/maven.config").exists())
         if self.config.get("cache", True) or step.get("scan"):
             key = cache_key(self.source, self.record["project"], step)
             directory = ROOT / "cache" / ("scanner" if step.get("scan") else self.record["project"]) / key
-            state["cache"] = "Reused" if directory.exists() else "Cold"
-            self.log(f"Dependency cache • {state['cache']} • {key}\n")
+            if shared:
+                self.log("Shared Maven Central cache • public releases only\n")
+            else:
+                state["cache"] = "Reused" if directory.exists() else "Cold"
+                self.log(f"Dependency cache • {state['cache']} • {key}\n")
             directory.mkdir(parents=True, exist_ok=True)
             mounts.append(mount(directory, "/cache", False))
             env.update({k: "/cache/" + v for k, v in CACHE.items()})
-            env.update(MAVEN_OPTS="-Dmaven.repo.local=/cache/maven", CARGO_HOME="/cache/cargo")
+            env["CARGO_HOME"] = "/cache/cargo"
+            if not shared:
+                env["MAVEN_OPTS"] = "-Dmaven.repo.local=/cache/maven"
         spec = recipe(step["image"], architecture=step.get("platform", "arm64"),
                       memory=step.get("memory", 1024), cpus=step.get("cpus", 2),
                       command=["/bin/sh", "-ec", script(self.config, step, exports=link)],
                       mounts=mounts, environment=[k+"="+v for k, v in env.items()])
+        if not step.get("scan"):
+            if shared:
+                package_library().run_maven(self, spec, output, state, ROOT, Relay.bridge, mount)
+                return
+            self.run_container(spec, output, state)
+            return
+        report = output / "trivy.json"
+        try:
+            self.run_container(spec, output, state)
+            findings = read_findings(report)
+        finally:
+            report.unlink(missing_ok=True)
+        write(output / "findings.json", findings)
+        state["findings"] = len(findings)
+        self.log(f"{len(findings)} high or critical findings.\n")
+        for row in findings[:80]:
+            self.log("{severity}  {rule}  {target}  {package}  {fixed}\n".format(**row))
+        check(not findings or self.config.get("security") != "block", "Blocked by security policy.")
+
+    def run_container(self, spec, output, state, *, auxiliary=None, on_peer=None):
         uid = self.launch(spec)
         folder = STORE / "machines" / uid
-        state.update(container=uid, image=spec["image"], memory=spec["memory"])
-        self.save()
-        while self.children[uid].poll() is None:
-            self.watch()
-            self.connect(load(folder / "status.json", {}).get("ip"))
+        limit = time.monotonic() + 480
+        try:
+            state.update(container=uid, image=spec["image"], memory=spec["memory"])
+            self.save()
+            while self.children[uid].poll() is None:
+                self.watch()
+                peer = load(folder / "status.json", {}).get("ip")
+                if auxiliary:
+                    check(time.monotonic() < limit, "Package operation timed out.")
+                    auxiliary(peer)
+                else:
+                    self.connect(peer)
+                    if on_peer:
+                        on_peer(peer)
+                    self.guest_tick(output)
+                self.stream(folder / "output.log")
+                time.sleep(.25)
             self.stream(folder / "output.log")
-            self.guest_tick(output)
-            time.sleep(.25)
-        self.stream(folder / "output.log")
-        status = load(folder / "status.json", {})
-        state["exit"] = status.get("exit")
-        check(self.children[uid].returncode == 0 and status.get("phase") == "stopped" and status.get("exit") == 0
-              and not (folder / "stop").exists(), status.get("message") or tail(self.dir / "engine.log", 600) or "Container failed.")
-        self.close(uid)
-        if step.get("scan"):
-            report = output / "trivy.json"
-            try:
-                findings = read_findings(report)
-            finally:
-                report.unlink(missing_ok=True)
-            write(output / "findings.json", findings)
-            state["findings"] = len(findings)
-            self.log(f"{len(findings)} high or critical findings.\n")
-            for row in findings[:80]:
-                self.log("{severity}  {rule}  {target}  {package}  {fixed}\n".format(**row))
-            check(not findings or self.config.get("security") != "block", "Blocked by security policy.")
+            status = load(folder / "status.json", {})
+            state["exit"] = status.get("exit")
+            check(self.children[uid].returncode == 0 and status.get("phase") == "stopped"
+                  and status.get("exit") == 0 and not (folder / "stop").exists(),
+                  tail(folder / "output.log", 450) if auxiliary and (folder / "output.log").exists()
+                  else status.get("message") or tail(self.dir / "engine.log", 600) or "Container failed.")
+        finally:
+            self.close(uid)
 
     def mac(self, step, output, env, state):
         while True:
@@ -942,6 +983,23 @@ def dispatch(command, value, mode):
             check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
             value = project_id(Path(value))
         return workspace.dispatch(command, value)
+    if command == "packages":
+        return package_library().inventory(ROOT)
+    if command == "clear-packages":
+        library = package_library()
+        check(value in library.STORES, "Choose npm or Maven.")
+        ROOT.mkdir(parents=True, exist_ok=True)
+        with (ROOT / "queue.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Issue("Wait for the current run to finish before clearing packages.")
+            check(all(load(p).get("cleaned") for p in (ROOT / "runs").glob("*/run.json")),
+                  "Finish or recover active runs before clearing packages.")
+            directory = library.store(ROOT, value)
+            if directory.exists():
+                shutil.rmtree(directory)
+        return dict(cleared=True)
     if command == "inspect":
         for item in history():
             if item["id"] == value:
@@ -987,10 +1045,18 @@ def dispatch(command, value, mode):
         if command == "logs":
             return dict(log=redact(tail(directory / "console.log")))
         return dict(path=str(directory / "results"))
+    root = None
     if not re.fullmatch("[a-f0-9]{32}", value):
         check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
-        value = project_id(Path(value))
+        root = Path(value).resolve()
+        value = project_id(root)
     project = load(project_file(value))
+    if command in ("run", "plan") and mode == "scan" and root is not None:
+        project_root(root)
+        if not project:
+            # A standalone scan never saves a starter pipeline or executes project steps.
+            config = detect(root) if (root / ".tart-ci.yml").is_file() else {}
+            project = dict(path=str(root), config=config)
     check(project, "Register the project first.")
     if command == "forget":
         project_file(value).unlink()
@@ -1027,13 +1093,21 @@ def dispatch(command, value, mode):
                 signal.signal(signal.SIGINT, stop)
                 signal.signal(signal.SIGTERM, stop)
             record = pipeline.run()
-            return dict(record, directory=str(directory))
+            result = dict(record, directory=str(directory))
+            if mode == "scan" and "findings" in record["steps"][0]:
+                report = directory / "results/01/findings.json"
+                rows = load(report)
+                result["scan"] = dict(report=str(report), policy=project["config"].get("security", "off"),
+                                      totals={level: sum(r["severity"] == level for r in rows)
+                                              for level in ("CRITICAL", "HIGH")},
+                                      findings=sorted(rows, key=lambda r: r["severity"])[:50])
+            return result
     raise Issue("Unknown action.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status packages clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

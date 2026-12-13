@@ -119,6 +119,7 @@ final class CIDesk: ObservableObject {
     @Published var agentProject: String?
     @Published var filter = "All"
     var preview = false
+    var previewPackages: PackageInventory?
     private var refreshing = false
     var project: CIProject? { snapshot.projects.first { $0.id == selection } }
     var agentSelected: Bool { selection == "github" }

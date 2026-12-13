@@ -110,7 +110,7 @@ class ChatTests(unittest.TestCase):
         fixture.chmod(0o700)
         # Test a private copy with a fixed executable path, independent of host Homebrew.
         root = Path(__file__).resolve().parent
-        for name in ("chat.py", "workspace.py", "tart_ci.py"):
+        for name in ("chat.py", "workspace.py", "tart_ci.py", "packages.py"):
             source = (root / name).read_text()
             if name == "workspace.py":
                 source = source.replace('path = shutil.which(client, path=client_env()["PATH"])', 'path = ' + repr(str(fixture)))
@@ -129,12 +129,17 @@ class ChatTests(unittest.TestCase):
         bundle = ci.ROOT / "resources"
         template_root = Path(__file__).resolve().parents[1] / "skills"
         bundle.mkdir()
+        (bundle / "scan.md").write_bytes((template_root / "tart-scan/SKILL.md").read_bytes())
         (bundle / "command.md").write_bytes((template_root / "command.md").read_bytes())
         (bundle / "SKILL.md").write_bytes((template_root / "tart-studio/SKILL.md").read_bytes())
         with patch.object(connect, "HERE", bundle):
             for client in ("claude", "codex"):
                 entries = connect.files(client)
-                self.assertEqual(len(entries), 4)
+                self.assertEqual(len(entries), 5)
+                scan = entries[ci.HOME / ("." + client) / "skills/tart-scan/SKILL.md"].decode()
+                self.assertIn('run "$root" scan', scan)
+                self.assertNotIn('workspace_start', scan)
+                self.assertEqual("disable-model-invocation" in scan, client == "claude")
                 connect.install(entries)
                 connect.install(entries)
                 skill = ci.HOME / ("." + client) / "skills/tart-hybrid/SKILL.md"

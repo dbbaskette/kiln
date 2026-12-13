@@ -5,6 +5,8 @@ description: Use Tart Studio with Codex or Claude Code to run local CI, diagnose
 
 Use the official client on the Mac. Never copy credentials, the Keychain, home folders, or assistant session files to a guest. Leave sign-in, billing and the GitHub runner unchanged. Only send code to a provider authorized for this task.
 
+For a standalone security check, use `$tart-scan` in Codex or `/tart-scan` in Claude Code. This runs Trivy only. Report HIGH and CRITICAL totals even when the scan passes. Never share raw matches.
+
 ## Managed tasks from chat
 
 Use the current client's explicit shortcuts. Claude Code uses `/tart-hybrid`, `/tart-isolated` or `/tart-local`. Codex uses `$tart-hybrid`, `$tart-isolated` or `$tart-local`. Each submits a separate worker. Never invoke one from another worker.
@@ -23,7 +25,7 @@ If asked to install the chat integration, run `/usr/bin/python3 -I -B "/Applicat
 - **Local**. When explicitly selected, use the checkout and normal host tools within existing permissions. No implicit guest run. Preserve required project verification.
 - **Isolated**. Use the explicit tart-isolated shortcut in chat. If already inside that task, use only the tart guest MCP tool. Read project instructions, edit and test in the same guest. Each call starts in the project root. Files persist. Return a summary of tests, exit codes and unverified items. Leave changes in the working tree for patch collection. Never fall back to a host edit or apply a patch without explicit user review and authorization.
 
-Inside a managed Hybrid task use the tart files, read, edit and create tools. Read AGENTS.md or CLAUDE.md when present. The controller runs the selected checks after your turn. Do not start a nested task or claim those checks passed. In either managed mode, report missing tools or authentication instead of switching modes.
+Inside a managed Hybrid task use the tart files, read, edit, create and npm tools. For public npm packages, use npm check on each package.json before editing and npm lock afterward. Report unresolved packages or lockfile failures explicitly. Read AGENTS.md or CLAUDE.md when present. The controller runs the selected checks after your turn. Do not start a nested task or claim those checks passed. In either managed mode, report missing tools or authentication instead of switching modes.
 
 ## Existing chat and Terminal
 
