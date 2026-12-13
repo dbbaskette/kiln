@@ -1,4 +1,4 @@
-# Tart Library UX audit
+# Tart Studio UX audit
 
 Observed in the running macOS app on 2026-09-24, at its 940 px minimum width. Compared with the official UTM, VMware Fusion, and Parallels documentation linked below. This is a product and interaction audit, not a claim that Tart has every feature of those hypervisors.
 
@@ -21,7 +21,7 @@ Observed in the running macOS app on 2026-09-24, at its 940 px minimum width. Co
 ## Priority 2: make clone and registry behavior legible
 
 1. Show **Standalone copy** and **Stacked clone** as cards or radio rows with the actual storage relationship: a standalone clone has its own disk file (initial blocks may be shared by APFS); a stacked clone depends on an immutable OCI base and writes to an overlay. Display the selected source and destination names together in the final step.
-2. Before the first local stacked clone, show that Tart Library will publish the source, the approximate source size, the local registry destination, and available host space. Subsequent clones should say **Reuse published base** when the source fingerprint matches. The already published `golden-gate:base` image should be linkable to the existing base after a verified match, avoiding another large publication.
+2. Before the first local stacked clone, show that Tart Studio will publish the source, the approximate source size, the local registry destination, and available host space. Subsequent clones should say **Reuse published base** when the source fingerprint matches. The already published `golden-gate:base` image should be linkable to the existing base after a verified match, avoiding another large publication.
 3. Show a real operation panel for publish, pull, clone, import, and export: stage, bytes/progress where Tart reports them, elapsed time, cancel when safe, and retry. Keep the operation visible if the sheet closes. Current `TartProcess.run` only displays output after completion, so the static “may take a few minutes” message is weak for a large image.
 4. Registry image details should show the immutable digest, tag, cached status, source VM if known, clones using it, and a Copy reference action. A mutable tag selected for cloning should resolve to a digest and record that digest in clone metadata.
 5. The registry currently stops on app quit. Make that lifecycle explicit in the Registry view. If the intended product is a host for images, offer a managed background mode and explain whether other Tart processes can pull when the window is closed.

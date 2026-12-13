@@ -4,17 +4,17 @@ set -euo pipefail
 project_dir="${0:A:h:h}"
 cd "$project_dir"
 
-export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/tart-library-module-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/tart-studio-module-cache"
 export CLANG_MODULE_CACHE_PATH="$SWIFTPM_MODULECACHE_OVERRIDE"
 swift build --disable-sandbox --scratch-path .build -c release
 swift build --package-path ContainerEngine --disable-sandbox -c release --only-use-versions-from-resolved-file
 engine_bin="$(swift build --package-path ContainerEngine -c release --show-bin-path)"
 bin_dir="$(swift build --disable-sandbox --scratch-path .build -c release --show-bin-path)"
 
-app_dir="$project_dir/dist/Tart Library.app"
+app_dir="$project_dir/dist/Tart Studio.app"
 mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
-cp "$bin_dir/TartLibrary" "$app_dir/Contents/MacOS/TartLibrary"
+cp "$bin_dir/TartStudio" "$app_dir/Contents/MacOS/TartStudio"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
 bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
 cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
@@ -23,7 +23,7 @@ codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
 cp CI/tart_ci.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md "$ci_dir/"
-cp skills/tart-library/SKILL.md "$ci_dir/"
+cp skills/tart-studio/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
 cp -R CI/Runner/profiles "$ci_dir/Runner/"
 cp Resources/TartMascot.png "$app_dir/Contents/Resources/TartMascot.png"
@@ -40,18 +40,19 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleExecutable</key><string>TartLibrary</string>
+  <key>CFBundleExecutable</key><string>TartStudio</string>
   <key>CFBundleIdentifier</key><string>dev.local.tartlibrary</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Tart Library</string>
+  <key>CFBundleDisplayName</key><string>Tart Studio</string>
+  <key>CFBundleName</key><string>Tart Studio</string>
   <key>CFBundleIconFile</key><string>TartIcon</string>
   <key>CFBundleIconName</key><string>TartIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.11.0</string>
-  <key>CFBundleVersion</key><string>17</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>18</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSLocalNetworkUsageDescription</key><string>Tart Library connects to its local OCI registry for VM images.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Tart Studio connects to its local OCI registry for VM images.</string>
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsLocalNetworking</key><true/>
   </dict>

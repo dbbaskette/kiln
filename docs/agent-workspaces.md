@@ -5,14 +5,18 @@ Start with a command in the chat you already have open. The command loads a skil
 ## Set up once
 
 1. Install [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/overview) on your Mac. Sign in using `codex login` or `claude auth login`. The worker checks for subscription sign-in and leaves credentials with the official client. Provider policies, plan limits and extra usage settings apply. Prompts, code and tool results can reach the provider.
-2. With Tart Library installed in Applications, open **Local CI → Agent workspaces**. Select a client and choose **Connect**. You can also run the matching command below in Terminal. Each installs the three mode shortcuts and the general tart-library skill, then registers a user-level stdio MCP server through the official CLI. No listening network port or idle VM is needed.
+2. With Tart Studio installed in Applications, open **Local CI → Agent workspaces**. Select a client and choose **Connect**. You can also run the matching command below in Terminal. Each installs the three mode shortcuts and the general tart-studio skill, then registers a user-level stdio MCP server through the official CLI. No listening network port or idle VM is needed.
 3. Start a fresh chat in a trusted Git checkout with at least one commit. If the project is new, the shortcut guides the assistant to inspect its pipeline and ask before saving. You can also register through **Local CI → Add Project**. Review the [pipeline](local-ci.md) before running it. The chat server only starts tasks on registered projects.
 
 ```sh
-ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 "$ci" connect claude
 "$ci" connect codex
 ```
+
+## Moving from Tart Library
+
+Open **Studio → Agent workspaces** and select **Connect** for each previously configured client. Studio recognizes the standard user-level server at the old Applications path. It updates the managed commands, installs the new general skill and archives the original managed skill under `~/.claude/tart-backups/` or `~/.codex/tart-backups/`. A customized skill stays in place. If a registration conflicts, review your client configuration before changing it. Restart the client to reload the tools.
 
 ## What to type
 
@@ -22,7 +26,7 @@ ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
 | Isolated | `/tart-isolated` | `$tart-isolated` |
 | Local | `/tart-local` | `$tart-local` |
 
-Append your task on the same line. For example, `/tart-hybrid Fix the import bug and add a regression test`. Use a self-contained request because the new worker receives the task, not the whole parent conversation. The originating assistant retains its own tools and permissions. Use `/tart-library` or `$tart-library` for ordinary CI questions without launching another coding agent.
+Append your task on the same line. For example, `/tart-hybrid Fix the import bug and add a regression test`. Use a self-contained request because the new worker receives the task, not the whole parent conversation. The originating assistant retains its own tools and permissions. Use `/tart-studio` or `$tart-studio` for ordinary CI questions without launching another coding agent.
 
 The assistant previews mode and checks through `workspace_plan`, then submits the task once. Ask it to wait, check status, cancel, or inspect a patch by run ID. An active run can continue after disconnect. A new chat in the same client can use the same project and run ID. A plan expires in 15 minutes or when the connection closes. A new plan produces a new ID. Check the previous run before resubmitting. The client can prompt for permission to use MCP. The protocol exposes no tools to apply patches, administer host resources, register projects or change GitHub settings.
 
@@ -51,7 +55,7 @@ Open a recent task from **Agent workspaces** or select a run in project history.
 Run only for a task you want to submit to the signed-in client. Pass JSON on stdin from a registered project root.
 
 ```sh
-ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 "$ci" clients
 "$ci" plan "$PWD" full
 printf '%s\n' '{"client":"claude","prompt":"Add a regression test for empty projects.","mode":"hybrid","check":"full"}' | "$ci" workspace "$PWD"

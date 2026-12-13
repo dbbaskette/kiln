@@ -1,0 +1,210 @@
+import XCTest
+import SwiftUI
+@testable import TartStudio
+
+final class GalleryPreviewTests: XCTestCase {
+    @MainActor
+    func testRenderGallery() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["TART_GALLERY_RENDER"] else {
+            throw XCTSkip("Provide a preview output path to render")
+        }
+        _ = NSApplication.shared
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temporary))
+        let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let resources = LibraryResources(bundle: Bundle(url: project.appendingPathComponent("dist/Tart Studio.app")) ?? .main)
+        let names = ["Golden Gate", "Ubuntu 24.04", "Golden Gate • QA", "Harness Mac", "Linux CI", "Build Agent"]
+        store.preferences = LibraryPreferences()
+        let vms = names.enumerated().map { i, name in
+            VM(Source: "local", Name: name, Disk: [80, 64, 80, 120, 40, 64][i], Size: 23,
+               Accessed: "2026-12-12T18:30:00Z", Running: i == 1 || i == 3,
+               State: i == 1 || i == 3 ? "Running" : i == 5 ? "Suspended" : "Stopped")
+        }
+        var snapshot = InventorySnapshot(machines: vms)
+        let roles = ["macOS 27 base", "Development", "", "Coding workspace", "", "Release builds"]
+        for (i, vm) in vms.enumerated() {
+            let os = i == 1 || i == 4 ? "linux" : "darwin"
+            snapshot.details[vm.Name] = VMDetails(OS: os, CPU: i == 4 ? 2 : 4, Memory: i == 3 ? 8192 : 4096,
+                                                  Disk: vm.Disk, DiskFormat: "asif", Size: "23 GB", Display: "1920×1080",
+                                                  Running: vm.Running, State: vm.State)
+            snapshot.operatingSystems[vm.Name] = os
+            snapshot.diskLayouts[vm.Name] = i == 2 ? .stacked : .standalone
+            if vm.Running { snapshot.clipboardEnabled.insert(vm.Name) }
+            store.preferences.machines[vm.Name] = VMPreferences(
+                artwork: i == 5 ? GuestArtwork.harbor.rawValue : i == 4 ? GuestArtwork.aurora.rawValue : nil, favorite: i == 0 || i == 3,
+                cloneSource: i == 2 ? names[0] : i == 4 ? names[1] : nil, purpose: roles[i])
+        }
+        store.apply(snapshot)
+        store.selectedID = vms[3].id
+        let suiteName = "TartPreview-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        for mode in ["gallery", "list", "details", "narrow", "dark", "compact"] {
+            defaults.set((mode == "list" || mode == "compact") ? "list" : "gallery", forKey: "libraryLayout")
+            let size = mode == "narrow" || mode == "compact" ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(showGallery: mode != "details" && mode != "narrow", resources: resources)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            let file = URL(fileURLWithPath: destination)
+            let output = mode == "gallery" ? file : file.deletingPathExtension().appendingPathExtension(mode + ".png")
+            try await render(root, size: size, dark: mode == "dark", output: output)
+        }
+        let file = URL(fileURLWithPath: destination).deletingPathExtension()
+        let guide = StudioGuide(resources: resources, navigate: { _ in }).background(LibraryBackdrop())
+        try await render(guide, size: NSHostingView(rootView: guide).fittingSize, dark: true,
+                         output: file.appendingPathExtension("studio.png"))
+        let ci = CIDesk()
+        ci.preview = true
+        let ciConfig = #"{"security":"report","steps":[{"name":"Unit tests","image":"node:22","run":"npm ci && npm test"},{"name":"Mac installer","when":"full","platform":"macos","run":"bash scripts/test.sh"},{"name":"Package","when":"release","platform":"macos","run":"bash scripts/package.sh"}]}"#
+        let projects = ["Studio", "Atlas API", "Notes", "Beacon"].map {
+            CIProject(id: $0, name: $0, path: "/Users/demo/Projects/" + $0, text: ciConfig)
+        }
+        ci.snapshot.projects = projects
+        let checks = [CIStep(name: "Trivy security scan", platform: "arm64", status: "Passed", findings: 0),
+                      CIStep(name: "Unit tests", platform: "arm64", status: "Passed", cache: "Reused"),
+                      CIStep(name: "Redis integration", platform: "amd64", status: "Passed"),
+                      CIStep(name: "Mac installer", platform: "macos", status: "Passed")]
+        for i in 0..<12 {
+            let time = 1797000000.0 - Double(i * 3100)
+            let mode = ["full", "quick", "release", "scan"][i % 4]
+            let failed = i == 2 || i == 5
+            ci.snapshot.runs.append(CIRun(id: String(i), project: "Studio", name: "Studio", mode: mode,
+                status: failed ? "Failed" : "Passed", directory: "", started: time, finished: time + Double([93,13,107,22][i%4]),
+                cleaned: true, commit: "f1ab307c", fingerprint: "a28d3c7e91", steps: checks))
+        }
+        ci.select("Studio")
+        ci.logID = "0"
+        ci.log = """
+        ▶ Trivy security scan • arm64
+        0 high or critical findings.
+
+        ▶ Unit tests • arm64
+        Dependency cache • Reused
+        142 passed in 8.4s
+
+        ▶ Redis integration • amd64
+        Private service connections ready.
+        18 passed in 2.1s
+
+        ▶ Mac installer • macos
+        Install, launch and uninstall passed.
+
+        Cleanup verified.
+        """
+        for narrow in [false, true] {
+            let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(resources: resources, previewCI: ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "ci-small.png" : "ci.png"))
+        }
+        ci.snapshot.runs.insert(CIRun(id: "example", project: "Studio", name: "Studio", mode: "workspace",
+            status: "Passed", directory: "", started: 1797000001, finished: 1797000041, cleaned: true,
+            detail: "Check the import dialog on a clean Mac", execution: "isolated", client: "claude",
+            patch: "preview", steps: []), at: 0)
+        ci.select("skills")
+        for narrow in [false, true] {
+            let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(resources: resources, previewCI: ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "agents-small.png" : "agents.png"))
+        }
+        let ciEditor = PipelineEditor(desk: ci, project: projects[0]).tint(LibraryTheme.berry).background(LibraryBackdrop())
+        try await render(ciEditor, size: CGSize(width: 630, height: 628), dark: false, output: file.appendingPathExtension("pipeline.png"))
+
+        let desk = ContainerDesk()
+        var web = ContainerRecipe.web.spec
+        web.name = "studio-preview"
+        web.architecture = .amd64
+        web.mounts = [.init(host: "~/Projects/studio/public", guest: "/usr/share/nginx/html")]
+        desk.items = [.init(spec: web, status: .init(phase: .running, ip: "192.168.64.12", started: Date().addingTimeInterval(-194), used: 24 * 1048576), disk: .amd64),
+                      .init(spec: ContainerRecipe.redis.spec, status: .init(phase: .running), disk: .arm64),
+                      .init(spec: ContainerRecipe.shell.spec, status: .init(phase: .stopped))]
+        desk.selection = web.id
+        let sampleLog = """
+        Linux AMD64 · Rosetta
+        /docker-entrypoint.sh: Configuration complete; ready for start up
+        14:32:08  [notice] 1#1: using the "epoll" event method
+        14:32:08  [notice] 1#1: start worker processes
+        14:32:08  [notice] 1#1: start worker process 28
+        14:32:08  [notice] 1#1: start worker process 29
+
+        192.168.64.1  "GET / HTTP/1.1"                   200  1542
+        192.168.64.1  "GET /assets/theme.css HTTP/1.1"   200  3820
+        192.168.64.1  "GET /assets/hero.webp HTTP/1.1"   200  8182
+        192.168.64.1  "GET /about HTTP/1.1"              200  2140
+        """
+        desk.images = [
+            .init(reference: "docker.io/library/alpine:3.22", digest: "sha256:36185012b23f", bytes: 4180000, command: ["/bin/sh"]),
+            .init(reference: "docker.io/library/nginx:alpine", digest: "sha256:2399f2cc0852", bytes: 24800000, command: ["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"]),
+            .init(reference: "docker.io/library/nginx:alpine", digest: "sha256:08ea3b45a035", bytes: 25600000,
+                  command: ["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"], architecture: .amd64),
+            .init(reference: "docker.io/library/redis:7-alpine", digest: "sha256:e5279fcfc00b", bytes: 15400000, command: ["docker-entrypoint.sh", "redis-server"])
+        ]
+        store.registryContainers = [.init(repository: "studio/preview", tag: "dev", isContainer: true)]
+        for catalog in [false, true] {
+            desk.showImages = catalog
+            let root = LibraryView(resources: resources, previewContainers: desk, sampleLog: sampleLog).environmentObject(store).defaultAppStorage(defaults)
+                .tint(LibraryTheme.berry).frame(width: 1280, height: 820)
+            try await render(root, size: CGSize(width: 1280, height: 820), dark: catalog,
+                             output: file.appendingPathExtension(catalog ? "catalog.png" : "containers.png"))
+        }
+        var intel = ContainerRecipe.shell.spec
+        intel.architecture = .amd64
+        intel.name = "intel-shell"
+        let editor = ContainerEditor(desk: desk, initial: intel).tint(LibraryTheme.berry)
+        try await render(editor, size: CGSize(width: 630, height: 570), dark: false, output: file.appendingPathExtension("container-editor.png"))
+        let prepared = try ArtworkLibrary.prepare(project.appendingPathComponent("Resources/TartMascot.png"))
+        store.preferences = try store.artworkLibrary.replacing(name: names[0], in: store.preferences,
+            choice: .custom, image: prepared, fit: true, save: { _ in })
+        for (name, dark) in [("artwork", false), ("artwork-dark", true)] {
+            let picker = ArtworkPicker(vm: vms[0], preferences: store.preferences.machines[names[0]])
+                .environmentObject(store).tint(LibraryTheme.berry).background(LibraryBackdrop())
+            let size = NSHostingView(rootView: picker).fittingSize
+            try await render(picker, size: size, dark: dark, output: file.appendingPathExtension(name + ".png"))
+        }
+        for layout in ["gallery", "list"] {
+            defaults.set(layout, forKey: "libraryLayout")
+            let root = LibraryView(resources: resources).environmentObject(store).defaultAppStorage(defaults)
+                .tint(LibraryTheme.berry).frame(width: 1280, height: 820)
+            try await render(root, size: CGSize(width: 1280, height: 820), dark: false,
+                             output: file.appendingPathExtension("custom-\(layout).png"))
+        }
+        for emulate in [false, true] {
+            let sheet = CreateVMSheet(emulate: emulate).environmentObject(store).tint(LibraryTheme.berry)
+            try await render(sheet, size: CGSize(width: 680, height: 590), dark: emulate,
+                             output: file.appendingPathExtension(emulate ? "modes.png" : "virtualize.png"))
+        }
+        let pc = EmulatedPC(name: "Fedora Workstation")
+        let guest = VM(Source: "qemu", Name: pc.name, Disk: 64, Size: 1, Accessed: "", Running: false, State: "Stopped", pcID: pc.id)
+        store.pcs[pc.key] = pc
+        store.operatingSystems[pc.key] = "linux"
+        let detail = PCDetailView(vm: guest, pc: pc, stop: {}) { Text("Rename…") }
+            .environmentObject(store).tint(LibraryTheme.berry)
+        try await render(detail, size: CGSize(width: 720, height: 590), dark: false,
+                         output: file.appendingPathExtension("pc.png"))
+        let clone = CloneVMSheet(sourceVM: vms[0], preferStacked: true)
+            .environmentObject(store).tint(LibraryTheme.berry)
+            .frame(width: 590, height: 500).background(LibraryBackdrop())
+        try await render(clone, size: CGSize(width: 590, height: 500), dark: false,
+                         output: URL(fileURLWithPath: destination).deletingPathExtension().appendingPathExtension("clone.png"))
+    }
+
+    @MainActor
+    private func render(_ content: some View, size: CGSize, dark: Bool, output: URL) async throws {
+        let view = NSHostingView(rootView: content)
+        view.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 350_000_000)
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: output)
+        window.contentView = nil
+    }
+}

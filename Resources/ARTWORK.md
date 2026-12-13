@@ -1,8 +1,8 @@
-# Tart Library mascot
+# Tart Studio mascot
 
 `TartMascot.png` is the transparent sidebar mascot. The app icon is now
 `TartIcon.icon`, an editable Apple Icon Composer document with original SVG layers
-for pastry, frosting, and face/sprinkles, authored October 9, 2026. Layers are
+for pastry, frosting, and face/sprinkles. Studio 1.0 pairs a twilight violet background with two gold stars. Layers are
 listed front to back. System rendering supplies depth, lighting, dark and
 monochrome appearances; no raster shadow or glass effect is baked into the SVGs.
 
@@ -16,7 +16,7 @@ Generated with the built-in image generation tool on October 2, 2026.
 
 ## Generation prompt
 
-Use case: logo-brand. Asset type: macOS app icon and sidebar mascot for Tart Library, a local virtual machine manager. Create one delightful cartoon frosted toaster pastry character, golden baked rounded rectangular pastry with crimped edges, glossy berry-pink frosting, a few colorful sprinkles, two simple dark eyes and a small confident smile. Modern polished 3D clay illustration with crisp simplified silhouette, soft dimensional highlights, subtle plum outline/shadow for readability at small sizes. Slight jaunty tilt, face front facing, centered in a square canvas with generous 12 percent clear padding. No arms or legs. Transparent background. No text, no lettering, no packaging, no brand logo, no extra objects. Icon should be recognizable at 32 pixels and feel playful but suitable for a premium Mac developer app.
+Use case: logo-brand. Asset type: macOS app icon and sidebar mascot for Tart Studio, a local virtual machine manager. Create one delightful cartoon frosted toaster pastry character, golden baked rounded rectangular pastry with crimped edges, glossy berry-pink frosting, a few colorful sprinkles, two simple dark eyes and a small confident smile. Modern polished 3D clay illustration with crisp simplified silhouette, soft dimensional highlights, subtle plum outline/shadow for readability at small sizes. Slight jaunty tilt, face front facing, centered in a square canvas with generous 12 percent clear padding. No arms or legs. Transparent background. No text, no lettering, no packaging, no brand logo, no extra objects. Icon should be recognizable at 32 pixels and feel playful but suitable for a premium Mac developer app.
 
 ## UI direction
 

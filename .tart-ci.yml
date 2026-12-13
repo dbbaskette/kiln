@@ -1,4 +1,4 @@
-project: Tart Library
+project: Tart Studio
 cache: true
 steps:
   - name: Local pipeline tests
@@ -20,6 +20,6 @@ steps:
     when: release
     run: |
       ./scripts/build-app.sh
-      ditto -c -k --keepParent "dist/Tart Library.app" dist/TartLibrary.zip
+      ditto -c -k --keepParent "dist/Tart Studio.app" dist/TartStudio.zip
 artifacts:
-  - dist/TartLibrary.zip
+  - dist/TartStudio.zip

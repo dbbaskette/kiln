@@ -1,54 +1,32 @@
 <h1 align="center">
-  <img src="docs/images/tart-library.svg" alt="Tart Library — VMs and containers for Apple silicon" width="100%">
+  <img src="docs/images/tart-studio.svg" alt="Tart Studio 1.0 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
 </h1>
 
 <p align="center">
-  <strong>Give your code a clean Mac to break.</strong><br>
-  Try a fix from Claude Code or Codex, test it in disposable guests, and review the result before you push.
+  <strong>Give your coding agent a clean Mac to break.</strong><br>
+  Start in Claude Code or Codex. Test on macOS or Linux. Use Isolated mode to review a patch before it touches your checkout.
 </p>
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
-  <a href="#agent-workspaces">Claude Code &amp; Codex</a> &nbsp; · &nbsp;
+  <a href="#upgrading-from-tart-library">Upgrade</a> &nbsp; · &nbsp;
+  <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
   <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
   <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
   <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
   <a href="#reference">Reference</a>
 </p>
 
+**Tart Studio** brings agent workspaces, [Tart](https://tart.run/) virtual machines, Linux containers and local CI together in one native Mac app. Let an agent experiment on a disposable copy, or edit locally and run your saved checks in fresh guests. You can close Studio and follow the run from chat.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
   <img src="docs/images/gallery-light.png" alt="The VM gallery groups a QA clone under its macOS base and shows two running desktops with Connect buttons" width="100%">
 </picture>
 
-**Tart Library** is a native Mac app for [Tart](https://tart.run/) virtual machines, Linux containers and local CI. Test an installer on a fresh copy of macOS, run an Intel Linux tool alongside a Redis server, or reconnect to a desktop you started from Terminal.
-
-**New in 0.11.0** · [Start a workspace from chat](#agent-workspaces). Pick where your assistant edits, get a run ID back in the conversation, and follow the checks with Tart Library closed.
-
-## Get started
-
-For the full app, use an **Apple silicon Mac with macOS 26+ and Xcode 26+**. Build from the repository root. Skip the first line if you already have Tart.
-
-```sh
-brew install openai/tools/tart
-./scripts/build-app.sh
-open dist
-```
-
-Drag **Tart Library.app** into **Applications** and open it there. Connect your assistants after moving the app so their shortcuts point to the installed copy. The first build downloads Swift dependencies and [verifies the Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources).
-
-| Try this first | Where to go |
-| --- | --- |
-| 🖥️ Connect to an existing desktop | **Running → Connect**. Tart Library finds VMs started outside the app. |
-| 🌐 Preview a folder of HTML | **Containers → New… → Use preset → Web server**. [Mount the folder and open your site](#run-a-container). |
-| 🧪 Test uncommitted changes | **Local CI → Add Project**. Review the commands, save, then choose **Quick Test**. |
-| ✨ Ask for a fix in chat | **Local CI → Agent workspaces**. Connect your client once, then [try a command](#agent-workspaces). |
-
-The VM interface targets macOS 13+. Containers and the managed registry require macOS 26+. You can use the library and run local CI without a coding assistant or a GitHub runner.
-
 ## Agent workspaces
 
-Suppose your importer crashes on an empty file. You want the fix in your checkout and a clean environment for the tests. Open a chat in the project and send **one** of these commands.
+**Keep working in the chat you already use.** [Connect once](#connect-once), open a project and ask for a fix. These two shortcuts do the same job. Pick the one for your client.
 
 **Claude Code**
 
@@ -62,7 +40,7 @@ Suppose your importer crashes on an empty file. You want the fix in your checkou
 $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 ```
 
-**Look for a run ID.** The shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Library’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
+**Look for a run ID.** The shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Studio’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
 
 | Mode | Claude Code | Codex | What changes on your Mac |
 | --- | --- | --- | --- |
@@ -75,9 +53,21 @@ $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
   <img src="docs/images/agent-workspaces.png" width="100%" alt="Agent workspaces shows copyable commands, client sign-in status and an isolated task ready for review">
 </picture>
 
+### Try a change without touching your checkout
+
+Say you want to upgrade a dependency, but you’re unsure what will break. Choose an environment in your saved pipeline that has Git and the tools your project needs. In a Node project that uses lodash and has a lockfile, try this in Claude Code.
+
+```text
+/tart-isolated Upgrade lodash to the latest patch in its current minor version. Run npm ci and npm test. Return the patch and summarize any failures.
+```
+
+In Codex, start with `$tart-isolated`. The worker edits a disposable copy. Ask to see the diff in chat, then use **Review changes** in Studio to apply or discard it. Your checkout stays untouched until you choose **Apply changes**.
+
+**Just need the tests?** Use `/tart-studio` or `$tart-studio` followed by “Run Quick Test on my working files and explain the first failure.” The general skill uses the existing chat without starting another coding agent.
+
 ### Connect once
 
-1. Sign in to your preferred CLI on the Mac with `claude auth login` or `codex login`.
+1. [Install Tart Studio](#get-started), then sign in to [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://developers.openai.com/codex/cli/) with `claude auth login` or `codex login`.
 2. In **Local CI → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
 3. Start a fresh chat in a trusted Git checkout with at least one commit. On first use, review the proposed checks before approving the project. Include the details in your command because the worker receives the task text only.
 
@@ -85,6 +75,43 @@ Ask your assistant to check or cancel a run by ID, even after reopening the chat
 
 > [!NOTE]
 > The CLI stays signed in on your Mac. The worker may send prompts, code and tool output to your provider and uses your plan allowance. [How access, checks and cleanup work](docs/agent-workspaces.md)
+
+## Get started
+
+For the full app, use an **Apple silicon Mac with macOS 26+ and Xcode 26+**. Skip the Homebrew step if you already have Tart. If you have a checkout, run the last two commands from its root.
+
+```sh
+brew install openai/tools/tart
+git clone https://github.com/dbbaskette/tart-studio.git
+cd tart-studio
+./scripts/build-app.sh
+open dist
+```
+
+Drag **Tart Studio.app** into **Applications** and open it there. Connect your assistants after moving the app so their shortcuts point to the installed copy. The first build downloads Swift dependencies and [verifies the Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources).
+
+| Try this first | Where to go |
+| --- | --- |
+| 🖥️ Connect to an existing desktop | **Running → Connect**. Tart Studio finds VMs started outside the app. |
+| 🌐 Preview a folder of HTML | **Containers → New… → Use preset → Web server**. [Mount the folder and open your site](#run-a-container). |
+| 🧪 Test uncommitted changes | **Local CI → Add Project**. Review the commands, save, then choose **Quick Test**. |
+| ✨ Ask for a fix in chat | **Local CI → Agent workspaces**. Connect your client once, then [try a command](#agent-workspaces). |
+
+The VM interface targets macOS 13+. Containers and the managed registry require macOS 26+. You can use the library and run local CI without a coding assistant or a GitHub runner.
+
+**Find your way around Studio 1.0.** Click the pastry to open the Studio Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
+
+<p align="center">
+  <img src="docs/images/studio-guide.png" width="518" alt="The Studio Guide with the four destinations and their keyboard shortcuts">
+</p>
+
+## Upgrading from Tart Library
+
+1. Let active runs finish, quit Tart Library and install **Tart Studio.app** in Applications. Open Studio and check your machines and run history. Both apps share their data, so keep only one open at a time.
+2. Press **⌃⌘4**. For each assistant you use, choose **Connect** to update the installed path. Start a fresh chat. The general skill is now `/tart-studio` in Claude Code and `$tart-studio` in Codex. The three task commands stay the same.
+3. Update scripts that call the app to use `/Applications/Tart Studio.app`. For a clone of this repository, run `git remote set-url origin https://github.com/dbbaskette/tart-studio.git`.
+
+Studio keeps the original preferences, Keychain service, container disks and CI history in place. Leave the existing **Tart Library** support folder and registry images where they are. macOS may ask you to reapprove Accessibility for [guest sign-in](docs/connections-and-guest-login.md).
 
 ## Test before you push
 
@@ -119,7 +146,7 @@ steps:
 Quick Test runs the first step on ARM64. Full CI also builds on Linux AMD64 through Rosetta. To preview the saved plan and run a quick check from the project root, use the bundled CLI.
 
 ```sh
-ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 "$ci" plan "$PWD" full
 "$ci" run "$PWD" quick
 "$ci" latest "$PWD"
@@ -131,11 +158,11 @@ ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
 
 **When GitHub should start the job** · The optional [GitHub runner](docs/runner.md) handles approved Actions jobs on demand. It holds zero worker VMs while idle. A local run leaves GitHub’s required checks unchanged.
 
-[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/tart-library/SKILL.md)
+[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/tart-studio/SKILL.md)
 
 ## Run a container
 
-Preview a site and watch requests arrive in the same window. Tart Library bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple’s separate `container` CLI are optional.
+Preview a site and watch requests arrive in the same window. Tart Studio bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple’s separate `container` CLI are optional.
 
 1. Choose **Containers → New… → Use preset → Web server**.
 2. Drop in the folder containing `index.html`. Mount it read-only at `/usr/share/nginx/html` and keep the default port mapping.
@@ -165,6 +192,8 @@ Registry pulls support anonymous access. Forwarded ports use TCP on Mac loopback
 
 ## Choose a virtual machine
 
+Test an installer on a fresh copy of macOS, run Intel tools on ARM, or reconnect to a desktop you started from Terminal.
+
 <p align="center">
   <img src="docs/images/virtualize.png" width="49%" alt="Virtualize a Mac or ARM Linux guest, clone a base or use an OCI image">
   <img src="docs/images/emulate.png" width="49%" alt="Emulate a complete x86-64 PC from an installer">
@@ -185,7 +214,7 @@ Rosetta translates applications. [QEMU](https://www.qemu.org/) emulates the enti
   <img src="docs/images/artwork.png" width="44%" alt="Artwork picker with built-in landscapes and a custom image">
 </p>
 
-1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27+, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Tart Library can publish the base and pin its digest.
+1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27+, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Tart Studio can publish the base and pin its digest.
 2. **Make it recognizable.** Pick a landscape or drop in your own artwork. The sidebar groups clones under their base. Confirm inferred relationships marked **Likely clone** in Overview.
 3. **Bring in your build.** Use **Send File** with the Tart Guest Agent, or add a folder under **Sharing** and start the VM. [Guest login, clipboard and connections](docs/connections-and-guest-login.md)
 4. **Clean up.** Shut down the test guest and delete its clone. Keep the images backing your remaining stacked clones.
@@ -210,7 +239,9 @@ Published VM bases appear in **VM Images**. Linux container images appear in **C
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘ N | Create a container in Containers, or a VM elsewhere |
+| ⌃ ⌘ 1 / 2 | Virtual machines / Containers |
+| ⌃ ⌘ 3 / 4 | Local CI / Agent workspaces |
+| ⌘ N | Add a project in Local CI, create a container in Containers, or create a VM elsewhere |
 | ⇧ ⌘ I | Import a VM |
 | ⌘ F / ⌘ R | Search / refresh |
 | ⌘ 0 | Switch between the library and details |

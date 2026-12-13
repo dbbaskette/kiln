@@ -130,7 +130,7 @@ class ChatTests(unittest.TestCase):
         template_root = Path(__file__).resolve().parents[1] / "skills"
         bundle.mkdir()
         (bundle / "command.md").write_bytes((template_root / "command.md").read_bytes())
-        (bundle / "SKILL.md").write_bytes((template_root / "tart-library/SKILL.md").read_bytes())
+        (bundle / "SKILL.md").write_bytes((template_root / "tart-studio/SKILL.md").read_bytes())
         with patch.object(connect, "HERE", bundle):
             for client in ("claude", "codex"):
                 entries = connect.files(client)
@@ -144,3 +144,48 @@ class ChatTests(unittest.TestCase):
                 with self.assertRaises(ci.Issue):
                     connect.install(entries)
                 self.assertEqual(skill.read_text(), "custom")
+
+    def test_upgrade_only_managed_commands_and_archive_original(self):
+        for client in ("claude", "codex"):
+            entries = connect.files(client)
+            root = ci.HOME / ("." + client)
+            old = root / "skills/tart-library/SKILL.md"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"old fixture")
+            for path, content in entries.items():
+                if path.parent.name != "tart-studio":
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(content.replace(b"Tart Studio", b"Tart Library")
+                                     .replace(b"tart-studio", b"tart-library"))
+            with patch.object(connect, "registration", side_effect=["legacy", "connected"]), \
+                    patch.object(connect, "change_server") as change, \
+                    patch.object(connect, "LEGACY_SKILLS", {connect.hashlib.sha256(old.read_bytes()).hexdigest()}):
+                self.assertEqual(connect.setup(client, True), dict(server="connected", skills=True))
+                self.assertEqual([c.args for c in change.call_args_list], [(client, "remove"), (client, "add")])
+            self.assertFalse(old.exists())
+            self.assertEqual(next((root/"tart-backups").glob("*/tart-library.md")).read_bytes(), b"old fixture")
+            self.assertTrue(all(p.read_bytes() == value for p, value in entries.items()))
+            old.parent.mkdir(exist_ok=True)
+            old.write_text("my own skill")
+            connect.retire_legacy_skill(client)
+            self.assertEqual(old.read_text(), "my own skill")
+
+    def test_upgrade_recognizes_exact_old_server_only(self):
+        transport = dict(type="stdio", command="/usr/bin/python3", args=connect.command("codex", connect.LEGACY_SERVER)[1:])
+        for extra, expected in [({}, "legacy"), ({"enabled": False}, "conflict"), ({"disabled_tools": ["x"]}, "conflict")]:
+            result = sp.CompletedProcess([], 0, json.dumps(dict(transport=transport, **extra)))
+            with patch.object(connect, "cli", return_value=result):
+                self.assertEqual(connect.registration("codex"), expected)
+        for scope, expected in [("User config (available in all your projects)", "legacy"), ("Project", "conflict")]:
+            args = " ".join(connect.command("claude", connect.LEGACY_SERVER)[1:])
+            result = sp.CompletedProcess([], 0, f"Scope: {scope}\nCommand: /usr/bin/python3\nArgs: {args}\nEnvironment:\n")
+            with patch.object(connect, "cli", return_value=result):
+                self.assertEqual(connect.registration("claude"), expected)
+
+    def test_failed_registration_restores_legacy_server(self):
+        with patch.object(connect, "registration", side_effect=["legacy", "missing"]), \
+                patch.object(connect, "change_server", side_effect=[None, ci.Issue("failed"), None]) as change:
+            with self.assertRaises(ci.Issue):
+                connect.setup("codex", True)
+            change.assert_called_with("codex", "add", connect.LEGACY_SERVER)
+            self.assertFalse(any(p.exists() for p in connect.files("codex")))
