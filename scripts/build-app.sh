@@ -20,6 +20,12 @@ bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
 cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
 codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlements "$app_dir/Contents/MacOS/TartContainers"
 codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
+ci_dir="$app_dir/Contents/Resources/CI"
+mkdir -p "$ci_dir/Runner"
+cp CI/tart_ci.py "$ci_dir/"
+cp skills/tart-library/SKILL.md "$ci_dir/"
+cp CI/Runner/*.py "$ci_dir/Runner/"
+cp -R CI/Runner/profiles "$ci_dir/Runner/"
 cp Resources/TartMascot.png "$app_dir/Contents/Resources/TartMascot.png"
 # Icon Composer provides layered appearances plus an .icns fallback for older macOS.
 icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
@@ -41,8 +47,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>TartIcon</string>
   <key>CFBundleIconName</key><string>TartIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.8.0</string>
-  <key>CFBundleVersion</key><string>14</string>
+  <key>CFBundleShortVersionString</key><string>0.9.0</string>
+  <key>CFBundleVersion</key><string>15</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Tart Library connects to its local OCI registry for VM images.</string>

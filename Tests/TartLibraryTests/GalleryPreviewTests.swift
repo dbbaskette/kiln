@@ -52,6 +52,54 @@ final class GalleryPreviewTests: XCTestCase {
             try await render(root, size: size, dark: mode == "dark", output: output)
         }
         let file = URL(fileURLWithPath: destination).deletingPathExtension()
+        let ci = CIDesk()
+        ci.preview = true
+        let ciConfig = #"{"security":"report","steps":[{"name":"Unit tests","image":"node:22","run":"npm ci && npm test"},{"name":"Mac installer","when":"full","platform":"macos","run":"bash scripts/test.sh"},{"name":"Package","when":"release","platform":"macos","run":"bash scripts/package.sh"}]}"#
+        let projects = ["Studio", "Atlas API", "Notes", "Beacon"].map {
+            CIProject(id: $0, name: $0, path: "/Users/demo/Projects/" + $0, text: ciConfig)
+        }
+        ci.snapshot.projects = projects
+        let checks = [CIStep(name: "Trivy security scan", platform: "arm64", status: "Passed", findings: 0),
+                      CIStep(name: "Unit tests", platform: "arm64", status: "Passed", cache: "Reused"),
+                      CIStep(name: "Redis integration", platform: "amd64", status: "Passed"),
+                      CIStep(name: "Mac installer", platform: "macos", status: "Passed")]
+        for i in 0..<12 {
+            let time = 1797000000.0 - Double(i * 3100)
+            let mode = ["full", "quick", "release", "scan"][i % 4]
+            let failed = i == 2 || i == 5
+            ci.snapshot.runs.append(CIRun(id: String(i), project: "Studio", name: "Studio", mode: mode,
+                status: failed ? "Failed" : "Passed", directory: "", started: time, finished: time + Double([93,13,107,22][i%4]),
+                cleaned: true, commit: "f1ab307c", fingerprint: "a28d3c7e91", steps: checks))
+        }
+        ci.select("Studio")
+        ci.logID = "0"
+        ci.log = """
+        ▶ Trivy security scan • arm64
+        0 high or critical findings.
+
+        ▶ Unit tests • arm64
+        Dependency cache • Reused
+        142 passed in 8.4s
+
+        ▶ Redis integration • amd64
+        Private service connections ready.
+        18 passed in 2.1s
+
+        ▶ Mac installer • macos
+        Install, launch and uninstall passed.
+
+        Cleanup verified.
+        """
+        for narrow in [false, true] {
+            let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(resources: resources, previewCI: ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "ci-small.png" : "ci.png"))
+        }
+        let ciEditor = PipelineEditor(desk: ci, project: projects[0]).tint(LibraryTheme.berry).background(LibraryBackdrop())
+        try await render(ciEditor, size: CGSize(width: 630, height: 628), dark: false, output: file.appendingPathExtension("pipeline.png"))
+
         let desk = ContainerDesk()
         var web = ContainerRecipe.web.spec
         web.name = "studio-preview"

@@ -1,0 +1,96 @@
+# Local CI in Tart Library
+
+Use **Local CI → Add Project** to select the root of a trusted Git checkout. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
+
+![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
+
+## Which button should I use?
+
+| Action | Source | What runs |
+| --- | --- | --- |
+| Quick Test | Working files, including edits | Steps marked Quick + |
+| Full CI | Working files | Quick checks followed by Full + checks |
+| Release Test | Working files | Full CI followed by explicit release checks. No automatic publishing. |
+| Scan | Working files | A standalone Trivy filesystem scan |
+| GitHub runner | The workflow's checkout | Approved Actions jobs requesting a configured self-hosted label |
+
+Use Quick Test while editing. Use Full CI before pushing. A push or PR starts GitHub CI only if its workflow specifies that event. The Actions controller can be off for all four local actions. Passing locally never changes a PR check.
+
+New runs are manual, from the app or command line. The queue serializes local runs across windows. Each run takes its own copy when submitted. The copy includes Git-tracked files and non-ignored untracked files. It excludes Git metadata, rejects external symlinks and does not expand submodules. Avoid changing the checkout during capture. A commit plus a working-file fingerprint identifies what was tested. Rerunning tests takes a new snapshot.
+
+Choose **All runs** to search local jobs, previous Mac test suite runs, and GitHub worker records. **Issues** filters unsuccessful runs. The console shows the latest output. **Results** opens that run's folder. Recycled means the GitHub worker was removed. Check the workflow in GitHub for its test result. An old status file alone never counts as a live service.
+
+## Define a pipeline
+
+Tart Library recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
+
+```yaml
+base: tanzu-brand-golden-gate-base
+cache: true
+security: report
+timeout: 1800
+services:
+  postgres:
+    image: postgres:17
+    port: 5432
+  redis:
+    image: redis:8
+    port: 6379
+steps:
+  - name: Unit tests
+    platform: arm64
+    image: node:22-bookworm
+    services: false
+    run: npm ci && npm test
+  - name: API integration
+    platform: arm64
+    when: full
+    image: node:22-bookworm
+    memory: 2048
+    cpus: 2
+    run: npm ci && npm run integration
+  - name: Mac installer
+    platform: macos
+    when: release
+    run: bash scripts/check-installer.sh
+artifacts:
+  - reports/
+```
+
+Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 applications via Rosetta. A Mac step accepts either a shell command in `run` or a path in `guest`. A guest script uses the shared suite's read-only source and writable results mounts and writes PASS to `result.txt` on success. Mac resources come from the base. Each step gets a fresh guest and a fresh copy of source, so install dependencies in each step. For a build and test that need the same directory, use a single multiline shell command. Standard shell exit status applies. Use explicit checks for pipelines and background processes.
+
+- Linux checks require the bundled engine on Apple silicon, macOS 26+, an image with `/bin/sh`, and common shell utilities. Each has a disposable 4 GiB sparse disk. Use `$CI_RESULTS` for reports and large outputs. The sidebar hides CI-owned containers to prevent accidental edits.
+- Mac checks require Tart, Node, a stopped test base with Tart Guest Agent, and the shared runner at `~/Projects/macos-test-suite/scripts/tart-test-vm.sh` or `TART_CI_SUITE`. The project’s own Swift build needs a base with full Xcode. Installing Tart Library does not provision Xcode or modify bases.
+- Jobs have network access. Use trusted repositories and images, synthetic data, and bases without personal sign-ins. Services start on first use, persist through the run and stop during cleanup. Put `services: false` on steps that do not need them. A TCP listener must respond before the step starts. Check application-level readiness in your test if necessary.
+- Use `WEB_HOST` and `WEB_PORT` for a service named web, or the corresponding uppercase name for any other service. Each client gets a temporary port bound to its VM network bridge. The relay accepts traffic from that guest IP. No LAN port is published. This does not isolate a guest from the rest of your network.
+- The postgres preset supplies `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a generated `PGPASSWORD`. Redis uses `REDIS_HOST`, `REDIS_PORT` and a generated `REDIS_PASSWORD` with the default command. Service `env` accepts a string map and `command` accepts an argument array. Never save production credentials in pipeline files.
+- Linux dependency directories are scoped to the project, step settings and recognized root lockfiles. Use **Clear dependency cache** when needed. A reused directory does not guarantee a package cache hit. The scanner database is shared separately. Image tags can change. Pin immutable image references when reproducibility matters.
+- Local timeouts range from 10 to 7200 seconds. The underlying guest runner has its own limits. Cancel requests and failures stop subsequent steps. Cleanup removes owned disks and temporary source while keeping logs and reports. If interrupted, inspect the run and retry cleanup. Recovery refuses live jobs and unrelated containers. If a Mac clone remains, check its exact name and ownership in the runner log before removing it.
+
+## Trivy
+
+The default is **Off**. **Report** adds a scan before Full CI and Release Test. **Block** also fails the run on any high or critical finding. The separate Scan button works even with automatic scans off. A failed scanner or missing report fails the step.
+
+The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0) in its own Linux container. It downloads databases and checks the source tree for dependency vulnerabilities, secrets and misconfiguration. The saved findings summary lists file paths, rule IDs, severity, packages and fixes where available. It omits secret matches. This is a [filesystem scan](https://trivy.dev/docs/latest/target/filesystem/). It does not scan Git history, running hosts or arbitrary remote systems. Database and image downloads need network access. Logs and raw test outputs may contain sensitive material. Inspect them before sharing.
+
+## Coding assistants and Terminal
+
+**Local CI → Coding assistants** installs the bundled tart-library skill for Codex or Claude Code. Existing customized skills are preserved. Start a new assistant session. Ask it to inspect your project plan, run local checks and summarize failures and cleanup. See the [skill](../skills/tart-library/SKILL.md).
+
+```sh
+ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
+"$ci" detect "$PWD"
+"$ci" add "$PWD"
+"$ci" plan "$PWD" full
+"$ci" run "$PWD" quick
+"$ci" latest "$PWD"
+"$ci" status
+```
+
+Commands emit JSON. Use the ID returned by a run for `logs`, `artifacts`, `cancel` and `recover`. Use a project directory or ID for `plan`, `run`, `latest`, `clear-cache` and `forget`. Exit codes are 0 for success, 1 for a non-passing run and 2 for command errors. Local plans, logs and results live in `~/Library/Application Support/Tart Library/CI`. A report-only scan can succeed with findings. These local actions do not require GitHub credentials.
+
+## Optional GitHub runner service
+
+The app bundles the on-demand controller from local-ci-service revision `b407f0e` and recognizes the existing user LaunchAgent. There is one service, separate from the app window. Its lifecycle, repository list and history appear under **GitHub runner**. The agent continues to monitor when the app quits if enabled. It normally uses one VM at a time and none while idle. Both Linux and Mac Actions jobs continue to use ephemeral Tart VMs. Local Linux jobs can use containers without registering any runner.
+
+Use a reviewed machine-local allowlist at `~/.local/share/local-ci-service/config.json`. An update can reuse the previous installed allowlist in `app/config.json`. The file is never read from an incoming PR. Review the [configuration schema](../CI/Runner/configuration.py) and [service guide](runner.md). Stop an idle controller before updating. Installation stays disabled until you choose Start. Enabling it requires an existing authorized GitHub CLI login, Python 3.10+, appropriate test bases and dedicated workflow labels. No GitHub runner binaries, account tokens or personal allowlists ship in the app.

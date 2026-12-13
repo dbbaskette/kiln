@@ -3,12 +3,13 @@
 </h1>
 
 <p align="center">
-  <strong>Run a clean Mac, an Intel Linux tool and a local database from one window.</strong><br>
-  A native macOS library for Tart virtual machines, Linux containers and QEMU PCs.
+  <strong>Test your changes before you push. Run a clean Mac, an Intel Linux tool and a local database from one window.</strong><br>
+  A native workspace for local CI, Tart virtual machines, Linux containers and QEMU PCs.
 </p>
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
+  <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
   <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
   <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
   <a href="#clone-a-test-machine">Clones</a> &nbsp; · &nbsp;
@@ -20,7 +21,9 @@
   <img src="docs/images/gallery-light.png" alt="Tart Library showing running machines, clone families and resource totals" width="100%">
 </picture>
 
-**New in 0.8** · Run ARM64 and Intel AMD64 Linux containers side by side. Browse OCI tags, open a shell, watch live logs and share a project folder. The app bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple's separate `container` CLI are optional.
+**New in 0.9** · [Local CI](docs/local-ci.md) brings project pipelines, live logs, disposable test environments, optional Trivy scanning and GitHub runner history into the library. Ask Codex or Claude Code to run the same checks, then watch them here.
+
+Run ARM64 and Intel AMD64 Linux containers side by side. Browse OCI tags, open a shell, watch live logs and share a project folder. The app bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple's separate `container` CLI are optional.
 
 Already using [Tart](https://tart.run/)? Your VMs appear in **Local VMs**. Select **Running** to find a VM started from Terminal, then **Connect** to return to its desktop.
 
@@ -35,6 +38,35 @@ open "dist/Tart Library.app"
 ```
 
 The first build downloads the Swift dependencies and [verified runtime files](docs/containers.md#build-and-runtime-sources). Later builds reuse the cached kernel and init layer. The VM interface targets macOS 13 and later. Containers and the managed registry require macOS 26 or later.
+
+## Test before you push
+
+<img src="docs/images/local-ci.png" width="100%" alt="Tart Library Local CI showing a four-step pipeline, test logs and verified cleanup">
+
+Choose **Local CI → Add Project**, select a trusted Git checkout, review the detected checks and save. The app includes your uncommitted changes. You can work locally with GitHub monitoring switched off.
+
+| Choose | What happens |
+| --- | --- |
+| ⚡ **Quick Test** | Run the fast checks. Reuse dependency caches and get a fresh guest disk. |
+| 🧪 **Full CI** | Add integration and OS checks. Start disposable databases, run a Linux client or verify an installer on a clean Mac. |
+| 📦 **Release Test** | Run explicit packaging checks and collect their output. Publishing stays separate. |
+| 🛡️ **Scan** | Check the working files with Trivy. Choose Off, Report or Block for automatic scanning in Full CI and Release Test. |
+
+**One plan, two ways to run it.** Choose **Coding assistants** to install the bundled Codex or Claude Code skill. Or use the CLI from a registered project folder.
+
+```sh
+ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
+"$ci" plan "$PWD" full
+"$ci" run "$PWD" quick
+"$ci" latest "$PWD"
+```
+
+Keep the results and discard the test machines. The **Results** button opens logs and artifacts in Finder. For GitHub Actions, the optional **GitHub runner** panel manages a separate on-demand service for explicitly approved repositories. Idle monitoring needs zero service-owned VMs.
+
+[Build a pipeline](docs/local-ci.md) · [See this repository’s example](.tart-ci.yml) · [Configure GitHub workers](docs/runner.md) · [Read the assistant skill](skills/tart-library/SKILL.md)
+
+> [!NOTE]
+> Local CI uses Xcode’s Python 3 and system Ruby for YAML. Mac checks also need a stopped, clean base, Tart Guest Agent, Node.js and the shared macos-test-suite runner. Linux checks use the bundled engine. Screenshots use sample data.
 
 ## Run a container
 

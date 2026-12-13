@@ -2,3 +2,6 @@
 dist/
 .cache/
 .DS_Store
+
+__pycache__/
+CI/Runner/config.json

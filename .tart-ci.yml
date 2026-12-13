@@ -1,0 +1,25 @@
+project: Tart Library
+cache: true
+steps:
+  - name: Local pipeline tests
+    image: python:3.13-bookworm
+    run: |
+      apt-get update -qq
+      apt-get install -y ruby
+      cd CI
+      python -m unittest -v test_local
+  - name: GitHub runner lifecycle fixtures
+    image: python:3.13-bookworm
+    run: cd CI/Runner && python -m unittest discover -s tests -v
+  - name: Swift app tests (requires full Xcode)
+    platform: macos
+    when: full
+    run: swift test
+  - name: Verify release bundle
+    platform: macos
+    when: release
+    run: |
+      ./scripts/build-app.sh
+      ditto -c -k --keepParent "dist/Tart Library.app" dist/TartLibrary.zip
+artifacts:
+  - dist/TartLibrary.zip

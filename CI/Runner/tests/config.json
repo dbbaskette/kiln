@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "max_vms": 1,
+  "poll_seconds": 30,
+  "idle_seconds": 120,
+  "job_seconds": 2100,
+  "projects": [
+    {
+      "id": "blog-studio",
+      "repository": "dbbaskette/blog-studio",
+      "owner": "dbbaskette",
+      "workflows": [
+        "verify-tart.yml"
+      ],
+      "events": [
+        "pull_request_target"
+      ],
+      "platforms": {
+        "macos": {
+          "base": "tanzu-brand-golden-gate-base",
+          "label": "blog-studio-tart-macos",
+          "profile": "blog-studio",
+          "python": "/opt/homebrew/bin/python3.13"
+        },
+        "linux": {
+          "base": "saypipe-ubuntu-24.04-base",
+          "label": "blog-studio-tart-linux",
+          "profile": "blog-studio",
+          "python": "/usr/bin/python3",
+          "rosetta": true
+        }
+      },
+      "public_owner_prs": {
+        "base_branch": "main",
+        "workflow_sha256": {
+          "verify-tart.yml": "fff1375fd5127811ce6117bac5b527ef0c2f23f684d7c120a9d94b2642e52bc5"
+        }
+      }
+    }
+  ]
+}
