@@ -28,6 +28,8 @@ final class RegistryCatalogTests: XCTestCase {
         StubProtocol.responses = [
             "/v2/_catalog": #"{"repositories":["golden-gate","team/other"]}"#,
             "/v2/golden-gate/tags/list": #"{"name":"golden-gate","tags":["base","v2"]}"#,
+            "/v2/golden-gate/manifests/base": #"{"layers":[{"mediaType":"application/vnd.cirruslabs.tart.disk.v2"}]}"#,
+            "/v2/golden-gate/manifests/v2": #"{"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip"}]}"#,
             "/v2/team/other/tags/list": #"{"name":"team/other","tags":null}"#
         ]
         let configuration = URLSessionConfiguration.ephemeral
@@ -36,6 +38,8 @@ final class RegistryCatalogTests: XCTestCase {
         defer { session.invalidateAndCancel() }
 
         let images = try await RegistryCatalog.list(session: session)
+        XCTAssertEqual(images.map(\.isContainer), [false, true])
+        XCTAssertEqual(ImageLibrary.group(cachedVMs: [], registryImages: images).first?.registryTags, ["base"])
         XCTAssertEqual(images.map(\.reference), [
             "localhost:5001/golden-gate:base",
             "localhost:5001/golden-gate:v2"

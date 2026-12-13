@@ -1,4 +1,6 @@
-# Tart Library 0.6
+# Tart Library 0.8
+
+Open **Containers** for Linux services and **VM Images** for the managed registry and Tart bases. For x86-64 Linux tools, choose [AMD64 (Intel)](containers.md#run-an-intel-container) in the container editor. The [container guide](containers.md) covers presets, tag browsing, local ports, mounts, logs, terminals and the bundled runtime.
 
 ## Choosing an execution mode
 

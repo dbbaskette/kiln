@@ -54,6 +54,7 @@ final class LibraryStore: ObservableObject {
     @Published var preferences = PreferenceFile.load()
     @Published var inferredCloneSources: [String: String] = [:]
     @Published var diskLayouts: [String: VMDiskLayout] = [:]
+    @Published var registryContainers: [RegistryImage] = []
     @Published var registryImages: [RegistryImage] = []
     @Published var libraryImages: [LibraryImage] = []
     @Published var allocatedStorage: [String: Int64] = [:]
@@ -482,6 +483,8 @@ final class LibraryStore: ObservableObject {
         if registryRuntime != status { registryRuntime = status }
         if registryRuntimeBusy { registryRuntimeBusy = false }
         if status.state == .running {
+            registryError = status.message
+            if status.message != nil { return }
             do {
                 if preferences.keepRegistryRunning == true { registryProxy.stop() }
                 else { try registryProxy.start(socketPath: NativeRegistry.socketPath) }
@@ -496,6 +499,7 @@ final class LibraryStore: ObservableObject {
             if refreshingRegistry { refreshingRegistry = false }
             let message = status.message.flatMap { $0.isEmpty ? nil : $0 } ?? "Registry is stopped."
             if registryError != message { registryError = message }
+            if !registryContainers.isEmpty { registryContainers = [] }
             if !registryImages.isEmpty {
                 registryImages = []
                 rebuildImages()
@@ -510,8 +514,11 @@ final class LibraryStore: ObservableObject {
         let requestID = registryRequestID
         Task {
             do {
-                let images = try await RegistryCatalog.list(session: registrySession)
+                let catalog = try await RegistryCatalog.list(session: registrySession)
                 guard requestID == registryRequestID else { return }
+                let containers = catalog.filter(\.isContainer)
+                if containers != registryContainers { registryContainers = containers }
+                let images = catalog.filter { !$0.isContainer }
                 if registryImages != images {
                     registryImages = images
                     rebuildImages()
@@ -519,6 +526,7 @@ final class LibraryStore: ObservableObject {
                 if registryError != nil { registryError = nil }
             } catch {
                 guard requestID == registryRequestID else { return }
+                if !registryContainers.isEmpty { registryContainers = [] }
                 if !registryImages.isEmpty {
                     registryImages = []
                     rebuildImages()

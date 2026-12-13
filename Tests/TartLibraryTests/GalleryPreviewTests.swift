@@ -52,6 +52,48 @@ final class GalleryPreviewTests: XCTestCase {
             try await render(root, size: size, dark: mode == "dark", output: output)
         }
         let file = URL(fileURLWithPath: destination).deletingPathExtension()
+        let desk = ContainerDesk()
+        var web = ContainerRecipe.web.spec
+        web.name = "studio-preview"
+        web.architecture = .amd64
+        web.mounts = [.init(host: "~/Projects/studio/public", guest: "/usr/share/nginx/html")]
+        desk.items = [.init(spec: web, status: .init(phase: .running, ip: "192.168.64.12", started: Date().addingTimeInterval(-194), used: 24 * 1048576), disk: .amd64),
+                      .init(spec: ContainerRecipe.redis.spec, status: .init(phase: .running), disk: .arm64),
+                      .init(spec: ContainerRecipe.shell.spec, status: .init(phase: .stopped))]
+        desk.selection = web.id
+        let sampleLog = """
+        Linux AMD64 · Rosetta
+        /docker-entrypoint.sh: Configuration complete; ready for start up
+        14:32:08  [notice] 1#1: using the "epoll" event method
+        14:32:08  [notice] 1#1: start worker processes
+        14:32:08  [notice] 1#1: start worker process 28
+        14:32:08  [notice] 1#1: start worker process 29
+
+        192.168.64.1  "GET / HTTP/1.1"                   200  1542
+        192.168.64.1  "GET /assets/theme.css HTTP/1.1"   200  3820
+        192.168.64.1  "GET /assets/hero.webp HTTP/1.1"   200  8182
+        192.168.64.1  "GET /about HTTP/1.1"              200  2140
+        """
+        desk.images = [
+            .init(reference: "docker.io/library/alpine:3.22", digest: "sha256:36185012b23f", bytes: 4180000, command: ["/bin/sh"]),
+            .init(reference: "docker.io/library/nginx:alpine", digest: "sha256:2399f2cc0852", bytes: 24800000, command: ["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"]),
+            .init(reference: "docker.io/library/nginx:alpine", digest: "sha256:08ea3b45a035", bytes: 25600000,
+                  command: ["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"], architecture: .amd64),
+            .init(reference: "docker.io/library/redis:7-alpine", digest: "sha256:e5279fcfc00b", bytes: 15400000, command: ["docker-entrypoint.sh", "redis-server"])
+        ]
+        store.registryContainers = [.init(repository: "studio/preview", tag: "dev", isContainer: true)]
+        for catalog in [false, true] {
+            desk.showImages = catalog
+            let root = LibraryView(resources: resources, previewContainers: desk, sampleLog: sampleLog).environmentObject(store).defaultAppStorage(defaults)
+                .tint(LibraryTheme.berry).frame(width: 1280, height: 820)
+            try await render(root, size: CGSize(width: 1280, height: 820), dark: catalog,
+                             output: file.appendingPathExtension(catalog ? "catalog.png" : "containers.png"))
+        }
+        var intel = ContainerRecipe.shell.spec
+        intel.architecture = .amd64
+        intel.name = "intel-shell"
+        let editor = ContainerEditor(desk: desk, initial: intel).tint(LibraryTheme.berry)
+        try await render(editor, size: CGSize(width: 630, height: 570), dark: false, output: file.appendingPathExtension("container-editor.png"))
         let prepared = try ArtworkLibrary.prepare(project.appendingPathComponent("Resources/TartMascot.png"))
         store.preferences = try store.artworkLibrary.replacing(name: names[0], in: store.preferences,
             choice: .custom, image: prepared, fit: true, save: { _ in })

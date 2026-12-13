@@ -7,6 +7,8 @@ cd "$project_dir"
 export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/tart-library-module-cache"
 export CLANG_MODULE_CACHE_PATH="$SWIFTPM_MODULECACHE_OVERRIDE"
 swift build --disable-sandbox --scratch-path .build -c release
+swift build --package-path ContainerEngine --disable-sandbox -c release --only-use-versions-from-resolved-file
+engine_bin="$(swift build --package-path ContainerEngine -c release --show-bin-path)"
 bin_dir="$(swift build --disable-sandbox --scratch-path .build -c release --show-bin-path)"
 
 app_dir="$project_dir/dist/Tart Library.app"
@@ -14,6 +16,10 @@ mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
 cp "$bin_dir/TartLibrary" "$app_dir/Contents/MacOS/TartLibrary"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
+bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
+cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
+codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlements "$app_dir/Contents/MacOS/TartContainers"
+codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 cp Resources/TartMascot.png "$app_dir/Contents/Resources/TartMascot.png"
 # Icon Composer provides layered appearances plus an .icns fallback for older macOS.
 icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
@@ -35,8 +41,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>TartIcon</string>
   <key>CFBundleIconName</key><string>TartIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.6.0</string>
-  <key>CFBundleVersion</key><string>12</string>
+  <key>CFBundleShortVersionString</key><string>0.8.0</string>
+  <key>CFBundleVersion</key><string>14</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Tart Library connects to its local OCI registry for VM images.</string>
@@ -45,5 +51,6 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   </dict>
 </dict></plist>
 PLIST
-codesign --force --deep --sign - "$app_dir"
+codesign --force --sign - "$app_dir"
+codesign --verify --deep --strict "$app_dir"
 echo "$app_dir"

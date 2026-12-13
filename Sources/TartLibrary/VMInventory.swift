@@ -82,6 +82,7 @@ enum VMInventory {
         let keys: [URLResourceKey] = [.isDirectoryKey, .contentAccessDateKey, .creationDateKey]
         guard let entries = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: keys) else { return inventory }
         let formatter = ISO8601DateFormatter()
+        let calendar = Calendar.current
         for directory in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard let values = try? directory.resourceValues(forKeys: Set(keys)), values.isDirectory == true else { continue }
             let name = directory.lastPathComponent
@@ -98,9 +99,12 @@ enum VMInventory {
             let allocated = known?[name] ?? VMStorageUsage.allocatedBytes(at: directory)
             guard let info = try? metadata(at: directory, allocated: allocated, capacity: fileCapacityGB,
                                            data: data, layout: layout) else { continue }
+            // A directory walk can update atime. Match the day shown in Overview
+            // so our own disk measurements do not publish a second snapshot.
+            let accessed = values.contentAccessDate.map { formatter.string(from: calendar.startOfDay(for: $0)) }
             inventory.machines.append(VM(Source: "local", Name: name, Disk: info.Disk,
                                          Size: Int((allocated ?? 0) / 1_000_000_000),
-                                         Accessed: values.contentAccessDate.map(formatter.string(from:)) ?? "Unknown",
+                                         Accessed: accessed ?? "Unknown",
                                          Running: info.Running, State: info.State))
             inventory.details[name] = info
             if let allocated { inventory.allocatedStorage[name] = allocated }

@@ -1,29 +1,32 @@
 <h1 align="center">
-  <img src="docs/images/tart-library.svg" alt="Tart Library — Virtual machines for Apple silicon" width="100%">
+  <img src="docs/images/tart-library.svg" alt="Tart Library — VMs and containers for Apple silicon" width="100%">
 </h1>
 
 <p align="center">
-  <strong>Start a Mac. Clone a test lab. Boot an Intel PC.</strong><br>
-  One native macOS app for your <a href="https://tart.run/">Tart</a> VMs and <a href="https://www.qemu.org/">QEMU</a> PCs.
+  <strong>Run a clean Mac, an Intel Linux tool and a local database from one window.</strong><br>
+  A native macOS library for Tart virtual machines, Linux containers and QEMU PCs.
 </p>
 
 <p align="center">
-  <a href="#quick-start"><strong>Quick start</strong></a> &nbsp;·&nbsp;
-  <a href="#pick-your-machine">Choose a VM</a> &nbsp;·&nbsp;
-  <a href="#try-a-clean-build">Clone a base</a> &nbsp;·&nbsp;
+  <a href="#get-started">Get started</a> &nbsp; · &nbsp;
+  <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
+  <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
+  <a href="#clone-a-test-machine">Clones</a> &nbsp; · &nbsp;
   <a href="docs/workspace.md">User guide</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
-  <img src="docs/images/gallery-light.png" alt="Tart Library gallery with six sample machines, two running guests, resource totals and clones grouped beneath their bases" width="100%">
+  <img src="docs/images/gallery-light.png" alt="Tart Library showing running machines, clone families and resource totals" width="100%">
 </picture>
 
-Already using Tart? **Your machines are already here.** Open the library and see which VMs are running, how much memory they have, and which base each clone came from. Start a VM in Terminal and watch it appear in **Running**. Click **Connect** to get back to its desktop.
+**New in 0.8** · Run ARM64 and Intel AMD64 Linux containers side by side. Browse OCI tags, open a shell, watch live logs and share a project folder. The app bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple's separate `container` CLI are optional.
 
-## Quick start
+Already using [Tart](https://tart.run/)? Your VMs appear in **Local VMs**. Select **Running** to find a VM started from Terminal, then **Connect** to return to its desktop.
 
-Use an Apple silicon Mac with Xcode 26 or later. From the repository root, install [Tart](https://tart.run/quick-start/) if you need it, then build and open the app.
+## Get started
+
+For the full app, use an Apple silicon Mac with macOS 26 or later and Xcode 26 or later. From the repository root, run the following commands. Skip the Homebrew step if Tart is already installed.
 
 ```sh
 brew install openai/tools/tart
@@ -31,122 +34,107 @@ brew install openai/tools/tart
 open "dist/Tart Library.app"
 ```
 
-Press <kbd>⌘</kbd> <kbd>N</kbd> for **New VM**, or choose a machine from **Local VMs**. Tart Library reads your existing Tart disks in place. QEMU and the local registry are optional.
+The first build downloads the Swift dependencies and [verified runtime files](docs/containers.md#build-and-runtime-sources). Later builds reuse the cached kernel and init layer. The VM interface targets macOS 13 and later. Containers and the managed registry require macOS 26 or later.
 
-## Pick your machine
+## Run a container
 
-<p align="center">
-  <img src="docs/images/virtualize.png" width="49%" alt="Virtualize offers macOS, ARM Linux, a local clone or an OCI image">
-  <img src="docs/images/emulate.png" width="49%" alt="Emulate offers Linux, Windows and other x86-64 PC installers">
-</p>
+<img src="docs/images/containers.png" width="100%" alt="Running Nginx container with an AMD64 Rosetta badge, a forwarded port, read-only project mount and live request log">
 
-| What you want to run | Choose in **New VM** | Bring |
-| --- | --- | --- |
-| 🍎 macOS or Linux at native ARM speed | **Virtualize** and clear **Enable Intel apps** | A macOS IPSW or ARM64 Linux ISO |
-| 🧩 An Intel app inside an ARM guest | **Virtualize** and leave **Enable Intel apps** on | The same ARM installer |
-| 💿 An entire Intel operating system | **Emulate** and drop in your ISO | An x86-64 installer and `brew install qemu` |
+Choose **Containers → New… → Use preset**. Set a name, review the settings and click **Create & Start**. The first start downloads any missing image.
 
-**Need just one Intel app?** Keep the ARM guest and check **Overview** for Rosetta status. On Linux, the guest agent can register translation at startup with administrator access. In macOS, the app checks for Rosetta and guides you through installation inside the guest. [See setup and limitations](docs/workspace.md#choosing-an-execution-mode).
-
-**Need the whole PC?** QEMU emulates the processor, so expect longer boot times. Choose UEFI or legacy BIOS, allocate a disk that grows as you use it, and eject the ISO after installation. We [booted Alpine Linux](docs/images/alpine-boot.png) this way. Windows installers must work without TPM or Secure Boot. Windows installation hasn't been verified.
-
-## Try a clean build
+| Try | What to do next |
+| --- | --- |
+| 🌐 Web server | Click **Open in Browser** to see Nginx at `http://127.0.0.1:8080`. To preview your site, mount its folder at `/usr/share/nginx/html` before starting. |
+| 🐚 Linux shell | Choose **AMD64 (Intel)**, open **Terminal** and run `uname -m`. Alpine should print `x86_64`. |
+| 🔴 Redis | Connect your Mac app to `127.0.0.1:6379`. Keep database files on the persistent Linux disk. |
+| 📦 Custom image | Enter a public Linux OCI reference, or choose a downloaded image. Configure the command, environment, ports and folders. |
 
 <p align="center">
-  <img src="docs/images/clone.png" width="49%" alt="Clone VM with a choice between a standalone copy and a stacked clone">
-  <img src="docs/images/artwork.png" width="44%" alt="Artwork picker with twelve original landscapes and a custom pastry image">
+  <img src="docs/images/container-catalog.png" width="61%" alt="Image catalog with ARM64 and AMD64 copies of the same Nginx tag">
+  <img src="docs/images/container-editor.png" width="37%" alt="Container editor with AMD64 selected for an Alpine shell">
 </p>
 
-Imagine you need to test an installer on a clean Mac. Keep a **Golden Gate** base ready, then give each experiment its own machine.
+### Which architecture should I choose?
 
-1. **Clone the stopped base.** Choose **Standalone** for an independent disk. On macOS 27 or later, choose **Stacked** for a writable overlay backed by an immutable macOS OCI image. Tart Library can publish the local base and pin its digest for you.
-2. **Make the clone easy to spot.** Name it `Golden Gate QA`, pick one of 12 landscapes or drop in your own artwork. The sidebar nests it under its base. **Likely clone** marks an inferred relationship you can confirm in Overview.
-3. **Bring in your build.** Choose **Send File** for a running Tart VM with the guest agent. For a project folder, drag it into **Sharing**, choose read-only or writable access, save, and start the VM. Files stay live once mounted.
-4. **Run the test and throw away the clone.** Shut down inside the guest, then delete the clone. Your base is ready for the next run. Keep any OCI image that still backs other clones.
+- **Automatic** prefers downloaded variants on first start. When choosing between both architectures, it picks native ARM64. An Intel-only image uses Rosetta.
+- **ARM64** requires an Apple silicon compatible Linux image.
+- **AMD64 (Intel)** runs x86-64 Linux programs through Rosetta on an ARM64 kernel. Choose this to test Intel builds. Translation can be slower and some programs may be incompatible.
+
+Use **Containers → Images** to browse tags and pull either architecture. Both copies can coexist. **Run…** selects the matching architecture. **Duplicate Settings…** creates a separate disk so you can try the other one. [Architecture and Rosetta setup](docs/containers.md#run-an-intel-container)
 
 > [!TIP]
-> A clone inherits the contents of the base disk, including signed-in sessions. For repeatable tests, start with a base that has no personal accounts. Changes to writable shared folders persist on your Mac even after you delete a VM.
+> **Stop** releases memory and keeps your disk. Running containers stay available after you quit the app. Shared folders default to read-only. Changes to writable Mac folders survive container deletion.
 
-## A few Mac touches
+The current release supports anonymous registry access and TCP forwarding on Mac loopback. Interactive terminals use Terminal.app and require `/bin/sh` in the image. [Ports, mounts, storage and logs](docs/containers.md)
 
-- **Find the right desktop.** Star favorites, switch between Gallery and List, or search for a name, note, clone source, `ARM64`, `Intel` or `QEMU`. The header totals CPU and memory across all running VMs.
-- **Skip repetitive setup.** Choose a Light, Developer or Build preset. On compatible macOS 27 installations, create the first administrator and save its login in Keychain. [Guest login, clipboard, SSH and Screen Sharing](docs/connections-and-guest-login.md)
-- **Tune a Tart VM.** Adjust display, CPU, memory, networking, disks and boot options. Save or revert changes by section. The app keeps unfinished drafts while you switch machines during a session.
-- **Keep the CLI close.** Open **Tart commands** for advanced options. Watch output and progress in Activity. Drop a `.tvm` onto the library to review an import.
+## Choose a virtual machine
 
-| Shortcut | Action | Shortcut | Action |
-| --- | --- | --- | --- |
-| ⌘ N | New VM | ⇧ ⌘ I | Import a VM |
-| ⌘ F | Search | ⌘ R | Refresh |
-| ⌘ 0 | Switch library and detail views | ⌘ 1–7 | Jump to a Tart detail page |
+<p align="center">
+  <img src="docs/images/virtualize.png" width="49%" alt="Virtualize a Mac or ARM Linux guest, clone a base or use an OCI image">
+  <img src="docs/images/emulate.png" width="49%" alt="Emulate a complete x86-64 PC from an installer">
+</p>
 
-## Under the hood
+| Goal | Choose in **New VM** | What you need |
+| --- | --- | --- |
+| 🍎 A macOS or ARM Linux desktop | **Virtualize** | A macOS IPSW or ARM64 Linux ISO |
+| 🧩 Intel apps in an ARM guest | **Virtualize → Enable Intel apps** | A compatible guest and Rosetta setup |
+| 💿 An entire x86-64 PC | **Emulate** | An x86-64 ISO and `brew install qemu` |
+
+Rosetta translates applications. [QEMU](https://www.qemu.org/) emulates a complete PC, including the processor. Expect slower boot times. [Alpine Linux booted successfully](docs/images/alpine-boot.png). Windows installation is unverified, and the emulated PC lacks TPM and Secure Boot. [Choosing an execution mode](docs/workspace.md#choosing-an-execution-mode)
+
+## Clone a test machine
+
+<p align="center">
+  <img src="docs/images/clone.png" width="49%" alt="Clone sheet with standalone and stacked disk options">
+  <img src="docs/images/artwork.png" width="44%" alt="Artwork picker with built-in landscapes and a custom image">
+</p>
+
+1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27 or later, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Tart Library can publish the base and pin its digest.
+2. **Make it recognizable.** Pick a landscape or drop in your own artwork. The sidebar groups clones under their base. Confirm inferred relationships marked **Likely clone** in Overview.
+3. **Bring in your build.** Use **Send File** with the Tart Guest Agent, or add a folder under **Sharing** and start the VM. [Guest login, clipboard and connections](docs/connections-and-guest-login.md)
+4. **Clean up.** Shut down the test guest and delete its clone. Keep the images backing your remaining stacked clones.
+
+Clones inherit signed-in sessions. For repeatable tests, use a base without personal accounts.
+
+## Reference
 
 <details>
-<summary><strong>Run a local OCI registry for stacked clones</strong></summary>
+<summary><strong>Local OCI registry</strong></summary>
 
-Install [Apple container](https://github.com/apple/container) and its kernel once. Docker is optional.
+Choose **VM Images → Start** to launch Distribution 3.1.4 with the bundled engine. The registry uses `127.0.0.1:5001` and keeps data in `~/TartRegistry/data`. Stop any older registry using that folder or port first.
 
-```sh
-brew install container
-container system start --enable-kernel-install
-```
+Published VM bases appear in **VM Images**. Linux container images appear in **Containers → Images**. The registry stops when you quit unless you select **Keep registry available after quitting**, which installs a user LaunchAgent for its relay.
 
-Open **Images → Start**. Tart Library manages the Distribution registry in `tart-registry`. Publish a stopped VM from its detail view. **Images** groups cached and published references to the same manifest together. **Image tools** handles pulls, cache inspection, pruning and registry logout.
-
-The relay connects `127.0.0.1:5001` to `~/TartRegistry/registry.sock`. Images stay in `~/TartRegistry/data` when the container stops. Quitting normally stops the registry. **Keep registry available after quitting** installs a user LaunchAgent for the relay and keeps the container running.
-
-For the equivalent CLI workflow, replace `my-mac-base` with your stopped macOS VM name. These HTTP options are for the local loopback registry.
-
-```sh
-tart push --insecure --concurrency 1 --chunk-size 4 --populate-cache \
-  my-mac-base localhost:5001/golden-gate:base
-tart clone --stacked --insecure localhost:5001/golden-gate:base test-vm
-```
-
-The [Docker Compose fallback](registry.compose.yaml) shares the same port and data directory. Run only one registry at a time. [Registry design and native fallback](docs/builtin-registry.md)
+[Registry setup and migration](docs/containers.md#one-registry-for-two-kinds-of-image) · [Design history](docs/builtin-registry.md) · [Optional Compose fallback](registry.compose.yaml)
 
 </details>
 
 <details>
-<summary><strong>Find disks, settings and command options</strong></summary>
+<summary><strong>Keyboard shortcuts and files</strong></summary>
 
-| Item | Location |
+| Shortcut | Action |
 | --- | --- |
-| Tart executable | `/opt/homebrew/bin/tart` or `/usr/local/bin/tart`. Override with an absolute `TART_BINARY` path. |
-| Tart VMs | `~/.tart/vms` or `$TART_HOME/vms` |
-| Emulated PCs | `~/Library/Application Support/Tart Library/Emulated` or `$TART_HOME/Emulated` |
-| Preferences and custom artwork | `library.json` and `Artwork/` inside `~/Library/Application Support/Tart Library/` |
+| ⌘ N | Create a container in Containers, or a VM elsewhere |
+| ⇧ ⌘ I | Import a VM |
+| ⌘ F / ⌘ R | Search / refresh |
+| ⌘ 0 | Switch between the library and details |
+| ⌘ 1–7 | Jump to a Tart detail page |
 
-**Show in Finder** reveals the selected machine. QEMU PCs have separate QCOW2 disks. Deleting a PC moves its folder to the Trash and leaves the installer in place. Cloning, OCI publishing, folder sharing and guest-agent actions belong to Tart VMs.
-
-The app reads Tart's VM folder while visible and refreshes cached images and disk capacity separately. Shared folders are passed as `--dir` arguments on the next launch from the app. **Tart commands** parses arguments without starting a shell. Use the separate registry login form for passwords and Terminal for interactive commands such as `tart exec -i`.
+Tart disks live under `~/.tart/vms` or `$TART_HOME/vms`. Preferences, artwork, container storage and emulated PCs live under `~/Library/Application Support/Tart Library/` by default. **Show in Finder** opens the relevant folder. Use an absolute `TART_BINARY` path to override the Tart executable.
 
 </details>
 
 <details>
-<summary><strong>Build, test and refresh screenshots</strong></summary>
+<summary><strong>Tests and development</strong></summary>
 
-The Swift package targets macOS 13 and later. The app build uses Xcode 26 or later for native Liquid Glass controls and the layered [Icon Composer artwork](Resources/ARTWORK.md). Older systems use standard controls.
+Run `swift test` for the app suite. The release build also compiles the pinned [container helper](ContainerEngine/Package.swift) and verifies the signed bundle. Use [disposable container integration tests](docs/containers.md#test-with-disposable-data) for real image pulls, Intel translation, storage, networking and registry checks.
 
-```sh
-swift test
-```
-
-In a sandboxed development session, use a writable module cache if needed.
-
-```sh
-SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/tart-library-module-cache \
-CLANG_MODULE_CACHE_PATH=/private/tmp/tart-library-module-cache \
-swift test --disable-sandbox --scratch-path .build
-```
-
-The screenshots use sample data. Build the app first so the previews pick up its version and icon. Run the preview test in a graphical session.
+The screenshots use sample data. Build the app first, then render them from a graphical session.
 
 ```sh
 TART_GALLERY_RENDER="$TMPDIR/gallery.png" swift test --filter GalleryPreviewTests
 ```
 
-[Verification options](docs/workspace.md#verification) · [Interface design notes](docs/design/2026-10-07-library-redesign.md)
+[Verification options](docs/workspace.md#verification) · [Artwork](Resources/ARTWORK.md) · [Design notes](docs/design/2026-10-07-library-redesign.md)
 
 </details>

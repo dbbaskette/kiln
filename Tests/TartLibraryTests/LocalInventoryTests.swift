@@ -188,6 +188,10 @@ final class LocalInventoryTests: XCTestCase {
         let second = InventorySnapshot.capture(root: root, storage: first.allocatedStorage)
 
         XCTAssertEqual(first, second)
+        for machine in first.machines {
+            let accessed = try XCTUnwrap(ISO8601DateFormatter().date(from: machine.Accessed))
+            XCTAssertEqual(accessed, Calendar.current.startOfDay(for: accessed))
+        }
     }
 
     /// Read-only comparison against this Mac's real library and installed Tart.

@@ -3,8 +3,8 @@ import Foundation
 import XCTest
 @testable import TartLibrary
 
-/// Drives the real store against a throwaway Tart home and stub `tart` and
-/// `container` binaries, so nothing here touches this Mac's VMs or registry.
+/// Drives the real store against a throwaway Tart home and a stub `tart`
+/// binary, so nothing here touches this Mac's VMs or registry.
 @MainActor
 final class StorePipelineTests: XCTestCase {
     private var home: URL!
@@ -30,10 +30,8 @@ final class StorePipelineTests: XCTestCase {
           chatter) i=0; while [ $i -lt 60 ]; do i=$((i+1)); echo "pushing disk… $((i*100/60))%"; sleep 0.01; done ;;
         esac
         """)
-        let container = try script("container", "#!/bin/sh\necho 'container not found'\nexit 1\n")
         setenv("TART_HOME", home.path, 1)
         setenv("TART_BINARY", tart.path, 1)
-        setenv("CONTAINER_BINARY", container.path, 1)
         setenv("TART_STUB_LOG", log.path, 1)
         setenv("TART_STUB_LIST", listing.path, 1)
         try fixture("ci-asif", format: "asif")
@@ -42,7 +40,7 @@ final class StorePipelineTests: XCTestCase {
 
     override func tearDownWithError() throws {
         cancellables.removeAll()
-        for name in ["TART_HOME", "TART_BINARY", "CONTAINER_BINARY", "TART_STUB_LOG", "TART_STUB_LIST"] { unsetenv(name) }
+        for name in ["TART_HOME", "TART_BINARY", "TART_STUB_LOG", "TART_STUB_LIST"] { unsetenv(name) }
         try FileManager.default.removeItem(at: home)
     }
 
