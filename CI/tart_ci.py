@@ -129,7 +129,7 @@ def relative(path):
 
 def validate(config):
     keys(config, "project base steps services artifacts cache timeout security")
-    check(config.get("security", "off") in ("off", "report", "block"), "Security must be off, report or block.")
+    check(config.get("security", "off") in ("off", "report", "block", "block-new"), "Security must be off, report, block or block-new.")
     steps = config.get("steps")
     check(isinstance(steps, list) and 1 <= len(steps) <= 24, "Define 1–24 steps.")
     check(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,90}", string(config.get("base", BASE))), "Invalid base name.")
@@ -267,18 +267,32 @@ def scan_step():
                 "--output /results/trivy.json /source")
 
 
-def read_findings(path):
+def security_tool():
+    sys.dont_write_bytecode = True
+    if __name__ == "__main__":
+        sys.modules["tart_ci"] = sys.modules[__name__]
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import security
+    return security
+
+
+def read_findings(path, bom=None):
     check(not path.is_symlink() and path.is_file() and path.stat().st_size < 64*1024*1024,
           "Trivy report missing or too large.")
     report = load(path)
-    check(isinstance(report, dict) and report.get("ArtifactType") == "filesystem", "Unexpected Trivy report.")
+    check(isinstance(report, dict) and report.get("ArtifactType") == ("cyclonedx" if bom else "filesystem"),
+          "Unexpected Trivy report.")
+    if bom:
+        security_tool().verify_coverage(report, bom)
     findings = []
     for target in report.get("Results", []):
         for group, key in [("Vulnerabilities","VulnerabilityID"), ("Secrets","RuleID"), ("Misconfigurations","ID")]:
             for item in target.get(group, []):
+                line = item.get("StartLine") if group == "Secrets" else None
                 findings.append(dict(rule=item[key], severity=item["Severity"], target=target.get("Target",""),
                                      package=item.get("PkgName",""), installed=item.get("InstalledVersion",""),
-                                     fixed=item.get("FixedVersion","")))
+                                     fixed=item.get("FixedVersion",""), **({"line": line} if line else {})))
     return findings
 
 
@@ -317,7 +331,11 @@ def snapshot(repo, dest):
 def cache_key(source, project, step):
     if step.get("scan"):
         return "trivy-" + hashlib.sha256(step["image"].encode()).hexdigest()[:16]
-    key = hashlib.sha256(json.dumps([project, step], sort_keys=True).encode())
+    # Reuse npm's content-addressed store across commands using the same image, architecture and lockfile.
+    identity = step
+    if (source/"package-lock.json").is_file() and re.fullmatch(r"(?:docker.io/library/)?node:[\w.-]+",step["image"]):
+        identity = [step["image"],step.get("platform","arm64")]
+    key = hashlib.sha256(json.dumps([project, identity], sort_keys=True).encode())
     for name in LOCKS:
         if (source / name).is_file():
             key.update(name.encode() + b"\0" + (source / name).read_bytes())
@@ -661,15 +679,15 @@ class Pipeline:
         report = output / "trivy.json"
         try:
             self.run_container(spec, output, state)
-            findings = read_findings(report)
+            bom = load(self.source / "bom.json") if self.record.get("packageCount") else None
+            findings = read_findings(report, bom)
         finally:
             report.unlink(missing_ok=True)
         write(output / "findings.json", findings)
-        state["findings"] = len(findings)
         self.log(f"{len(findings)} high or critical findings.\n")
         for row in findings[:80]:
             self.log("{severity}  {rule}  {target}  {package}  {fixed}\n".format(**row))
-        check(not findings or self.config.get("security") != "block", "Blocked by security policy.")
+        security_tool().record(self, findings, state)
 
     def run_container(self, spec, output, state, *, auxiliary=None, on_peer=None):
         uid = self.launch(spec)
@@ -792,6 +810,13 @@ class Pipeline:
     def capture(self):
         commit, fingerprint = snapshot(self.repo, self.source)
         self.record.update(commit=commit, fingerprint=fingerprint)
+        if self.record.get("mode") in SLOTS:
+            sys.dont_write_bytecode = True
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            if __name__ == "__main__":
+                sys.modules["tart_ci"] = sys.modules[__name__]
+            import studio
+            studio.prepare_replay(self)
         self.save()
         self.log(f"Source {commit} • worktree {fingerprint[:12]}\n")
 
@@ -812,6 +837,16 @@ class Pipeline:
                     record = load(previous)
                     check(record.get("cleaned") or leased(previous.parent),
                           f"Recover interrupted run {previous.parent.name} before allocating another guest.")
+            if self.record.get("mode") != "workspace" or self.record.get("execution") != "local":
+                sys.dont_write_bytecode = True
+                sys.path.insert(0, str(Path(__file__).resolve().parent))
+                if __name__ == "__main__":
+                    sys.modules["tart_ci"] = sys.modules[__name__]
+                import studio
+                with (ROOT/"environment.lock").open("a") as guard:
+                    fcntl.flock(guard,fcntl.LOCK_EX)
+                    studio.admit(self)
+                    self.save()
             self.execute()
             outcome = "Passed"
         except Exception as exc:
@@ -834,6 +869,9 @@ class Pipeline:
                 except OSError as exc:
                     self.log(f"Source cleanup failed: {exc}\n")
             clean = not (self.source.exists() or self.record["owned"] or self.record.get("remainingVM"))
+            if self.record.get("replay") and outcome != "Failed":
+                shutil.rmtree(self.dir / "replay", ignore_errors=True)
+                self.record.pop("replay", None)
             self.record.update(status=outcome if clean else "Cleanup failed", cleaned=clean, finished=time.time())
             self.log("\nCleanup verified.\n" if clean else "\nInspect remaining resources.\n")
             self.save()
@@ -963,6 +1001,9 @@ def recover(directory):
             raise Issue(f"Check the Mac runner before recovering {vm.name}. No VMs were deleted.")
         if (directory / "source").exists():
             shutil.rmtree(directory / "source")
+        (directory/"server.key").unlink(missing_ok=True)
+        record.pop("endpoint",None)
+        record.pop("route",None)
         record.update(cleaned=True, finished=time.time(), status="Interrupted")
         write(directory / "run.json", record)
         return record
@@ -983,6 +1024,20 @@ def dispatch(command, value, mode):
             check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
             value = project_id(Path(value))
         return workspace.dispatch(command, value)
+    if command in ("verify", "verify-settings", "verify-policy", "merge-check", "studio"):
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        if __name__ == "__main__":
+            sys.modules["tart_ci"] = sys.modules[__name__]
+        if command == "studio":
+            import studio
+            return studio.dispatch(value, json.load(sys.stdin))
+        import verify
+        return verify.dispatch(command, value)
+    if command == "security":
+        return security_tool().review(value)
+    if command == "risk":
+        return security_tool().change(value, json.loads(sys.stdin.read(8192)))
     if command == "packages":
         return package_library().inventory(ROOT)
     if command == "clear-packages":
@@ -1042,15 +1097,21 @@ def dispatch(command, value, mode):
         if command == "cancel":
             check(leased(directory), "Run has already ended.")
             (directory / "cancel").touch()
+            child = load(directory/"run.json",{}).get("verifyID")
+            if child:
+                (ROOT/"runs"/identifier(child)/"cancel").touch()
         if command == "logs":
             return dict(log=redact(tail(directory / "console.log")))
         return dict(path=str(directory / "results"))
+    cache_scan = command == "scan-cache"
+    if cache_scan:
+        command, value, mode = "run", security_tool().CACHE_ID, "scan"
     root = None
     if not re.fullmatch("[a-f0-9]{32}", value):
         check(value and Path(value).is_dir(), "Pass a registered project ID or directory.")
         root = Path(value).resolve()
         value = project_id(root)
-    project = load(project_file(value))
+    project = dict(path=str(ROOT), config={}) if cache_scan else load(project_file(value))
     if command in ("run", "plan") and mode == "scan" and root is not None:
         project_root(root)
         if not project:
@@ -1081,12 +1142,17 @@ def dispatch(command, value, mode):
         check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
         plan(project["config"], mode)
         repo = Path(project["path"])
-        check(repo.resolve() == repo and project_id(repo) == value, "Project moved. Register it again.")
+        check(cache_scan or (repo.resolve() == repo and project_id(repo) == value), "Project moved. Register it again.")
         directory = ROOT / "runs" / uuid.uuid4().hex
         directory.mkdir(parents=True)
         with (directory / "lease").open("a") as lease:
             fcntl.flock(lease, fcntl.LOCK_EX)
-            pipeline = Pipeline(repo, project["config"], mode, directory, value)
+            if cache_scan:
+                pipeline = security_tool().CacheScan(repo, {}, mode, directory, value)
+                pipeline.record.update(name="Package Library", cacheScan=True)
+                pipeline.save()
+            else:
+                pipeline = Pipeline(repo, project["config"], mode, directory, value)
             def stop(*_):
                 (directory / "cancel").touch()
             if threading.current_thread() == threading.main_thread():
@@ -1097,7 +1163,8 @@ def dispatch(command, value, mode):
             if mode == "scan" and "findings" in record["steps"][0]:
                 report = directory / "results/01/findings.json"
                 rows = load(report)
-                result["scan"] = dict(report=str(report), policy=project["config"].get("security", "off"),
+                result["scan"] = dict(report=str(report), changes=record["steps"][0]["changes"],
+                                      blocked=record["steps"][0]["blocked"], policy=project["config"].get("security", "off"),
                                       totals={level: sum(r["severity"] == level for r in rows)
                                               for level in ("CRITICAL", "HIGH")},
                                       findings=sorted(rows, key=lambda r: r["severity"])[:50])
@@ -1107,7 +1174,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status packages clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check studio security risk scan-cache packages clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()
@@ -1116,7 +1183,7 @@ def main():
         check(args.mode != "stdin" or args.command == "add", "Use stdin only with add.")
         result = dispatch(args.command, args.value, args.mode)
         print(json.dumps(result, ensure_ascii=False))
-        return int(args.command in ("workspace", "run") and result["status"] != "Passed")
+        return int(args.command in ("workspace", "run", "scan-cache", "verify", "merge-check") and result["status"] != "Passed")
     except Exception as exc:
         message = exc.stderr if isinstance(exc, sp.CalledProcessError) and exc.stderr else str(exc)
         print(redact(str(message))[:1000], file=sys.stderr)

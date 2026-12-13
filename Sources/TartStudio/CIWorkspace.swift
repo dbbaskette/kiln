@@ -45,7 +45,23 @@ struct CISidebar: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 4) {
+                item("Dashboard", "rectangle.3.group", "Dashboard")
+                item("Studio Verify", "checkmark.seal.fill", "verify")
                 item("All runs", "clock.arrow.circlepath", nil)
+                item("Environments", "square.stack.3d.up", "Environments")
+                item("Data services", "cylinder.split.1x2", "Data services")
+                item("Checkpoints", "clock.arrow.2.circlepath", "Checkpoints")
+                Divider()
+                item("Agent workspaces", "sparkles", "skills")
+                item("Security", "shield.lefthalf.filled", "security")
+                item("Performance", "chart.xyaxis.line", "Performance")
+                item("Dependencies", "point.3.connected.trianglepath.dotted", "Dependencies")
+                item("Package Library", "shippingbox.fill", "packages")
+                item("Artifacts", "archivebox", "Artifacts")
+                item("Resources", "memorychip", "Resources")
+                item("GitHub runner", "point.3.connected.trianglepath.dotted", "github")
+                Divider()
+                Text("Projects").font(.caption.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.leading,10)
                 ForEach(desk.snapshot.projects) { project in
                     item(project.name, "folder", project.id)
                 }
@@ -53,16 +69,15 @@ struct CISidebar: View {
                     Text("Add a Git folder to test your changes before you push.")
                         .font(.callout).foregroundStyle(.secondary).padding(10)
                 }
-                Divider().padding(.vertical, 6)
-                item("GitHub runner", "point.3.connected.trianglepath.dotted", "github")
-                item("Package Library", "shippingbox.fill", "packages")
-                item("Agent workspaces", "sparkles", "skills")
             }.padding(.horizontal, 10)
         }
     }
 
     private func item(_ name: String, _ icon: String, _ id: String?) -> some View {
-        Button { desk.select(id) } label: {
+        Button {
+            if id == "security", let project = desk.project { desk.security(project: project.id) }
+            else { desk.select(id) }
+        } label: {
             HStack {
                 Image(systemName: icon).frame(width: 18).foregroundStyle(LibraryTheme.berry)
                 Text(name).lineLimit(1)
@@ -91,7 +106,13 @@ struct CIWorkspace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if desk.selection == "packages" {
+            if desk.selection == "verify" {
+                StudioVerify(desk:desk,query:query)
+            } else if ["Dashboard","Environments","Checkpoints","Data services","Performance","Dependencies","Artifacts","Resources"].contains(desk.selection ?? "") {
+                ProjectHub(desk:desk,query:query)
+            } else if desk.selection == "security" {
+                SecurityCenter(desk: desk, query: query)
+            } else if desk.selection == "packages" {
                 PackageLibrary(desk: desk, query: query)
             } else if desk.selection == "skills" {
                 AgentWorkspace(desk: desk, query: query)
@@ -202,11 +223,13 @@ struct CIWorkspace: View {
             }.help("Run quick and full steps, including any configured Mac checks.")
             Button("Release Test") { desk.command(["run", project.id, "release"]) }
                 .disabled(!project.supports("release")).help("Add a release step in Pipeline to enable packaging tests.")
-            Button { desk.command(["run", project.id, "scan"]) } label: {
+            Button { desk.startScan(project.id) } label: {
                 Label("Scan", systemImage: "shield.lefthalf.filled")
-            }.help("Run only Trivy on the working copy.")
+            }.disabled(desk.scanning).help("Run Trivy and review changes in Security.")
             Spacer()
             Menu {
+                Button("Studio Verify") { desk.visit("verify",project:project.id) }
+                Button("Dashboard") { desk.visit("Dashboard",project:project.id) }
                 Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
                 Button("Import current settings from disk…") {
                     Task {
@@ -284,6 +307,17 @@ struct CIWorkspace: View {
                     Label("Results", systemImage: "folder")
                 }.help("Open logs and artifacts in Finder")
             }.lineLimit(1)
+            if run.mode == "verify" || run.verifyID != nil {
+                Button("Verification report") { desk.visit("verify",project:run.project,run:run.verifyID ?? run.id) }
+            }
+            if run.replay == true && run.cleaned == true {
+                Button("Reproduce failure") { desk.studio("replay",["project":run.project,"run":run.id]) }
+            }
+            if run.hasScan {
+                Button { desk.security(project: run.project, run: run.id) } label: {
+                    Label("Review findings", systemImage: "shield.lefthalf.filled")
+                }
+            }
             if run.patch != nil {
                 Button { reviewing = run } label: {
                     Label("Review changes…", systemImage: "doc.text.magnifyingglass")

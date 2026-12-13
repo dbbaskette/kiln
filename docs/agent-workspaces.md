@@ -35,6 +35,18 @@ The assistant previews mode and checks through `workspace_plan`, then submits th
 
 If commands are missing, restart your client and check `claude mcp get tart-workspaces` or `codex mcp get tart-workspaces`. Use **Recheck** to refresh the status. To disconnect use `claude mcp remove tart-workspaces -s user` or `codex mcp remove tart-workspaces`. This leaves personal skills and existing runs intact.
 
+### Studio Verify
+
+Connect again after upgrading and start a fresh chat. The seven skills include the general `tart-studio` guide, three workspace commands, `tart-scan` and two new commands.
+
+| Goal | Claude Code | Codex |
+| --- | --- | --- |
+| Fresh read-only review | `/tart-review --reviewer same` | `$tart-review --reviewer same` |
+| Checks and optional review | `/tart-verify` | `$tart-verify` |
+| Checks without a reviewer | `/tart-verify --no-agent` | `$tart-verify --no-agent` |
+
+These two shortcuts use the installed CLI directly. Include requirements and specify the original author if needed. A managed task can return a separate `verifyID` and `verifyStatus` when automatic verification is enabled. Read the child report before starting another job. [Settings, data sharing and limitations](studio-verify.md).
+
 ### Standalone scan
 
 Use `$tart-scan` or `/tart-scan` on its own. The assistant runs the [local Trivy scan](local-ci.md#trivy) directly. This needs no additional CLI worker and saves no project settings. For existing projects the saved security policy applies. Otherwise Studio uses the checkout’s pipeline policy if present. The command prints counts and up to 50 findings with the path to the full filtered report.

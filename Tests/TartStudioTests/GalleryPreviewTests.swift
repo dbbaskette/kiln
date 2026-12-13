@@ -104,6 +104,43 @@ final class GalleryPreviewTests: XCTestCase {
             status: "Passed", directory: "", started: 1797000001, finished: 1797000041, cleaned: true,
             detail: "Check the import dialog on a clean Mac", execution: "isolated", client: "claude",
             patch: "preview", steps: []), at: 0)
+        let evidence = Verification(base:"7b24cda",reviewer:"claude",author:"codex",verdict:"revise",
+            summary:"The new import flow preserves file names. A cancelled transfer can still leave a partial file.",
+            findings:["Transfer.swift · 82   Delete the staging file on cancellation and cover the retry path."],
+            checks:["Unit tests · Passed","Security · Passed"], files:["Transfer.swift","TransferTests.swift"],
+            omitted:[], dependencies:[],attempt:1,proposal:false,reviewOnly:false,isolated:false,metrics:[],visual:[])
+        ci.snapshot.runs.insert(CIRun(id:"3a5f39",project:"Studio",name:"Studio",mode:"verify",status:"Failed",
+            directory:"",started:1797000010,finished:1797000088,cleaned:true,commit:"f1ab307c",
+            fingerprint:"d8379f2a41667",verification:evidence,steps:checks),at:0)
+        for page in ["verify","Dashboard"] {
+            ci.visit(page,project:"Studio")
+            for narrow in [false,true] {
+                let size = narrow ? CGSize(width:960,height:640) : CGSize(width:1280,height:820)
+                let root = LibraryView(resources:resources,previewCI:ci).environmentObject(store)
+                    .defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width:size.width,height:size.height)
+                try await render(root,size:size,dark:narrow,output:file.appendingPathExtension(page.lowercased()+(narrow ? "-dark.png" : ".png")))
+            }
+        }
+        ci.snapshot.runs.removeFirst()
+        ci.security(project: "Studio")
+        ci.previewSecurity = SecurityReport(latest: true, previous: "1", policy: "report", blocked: 0, rows: [
+            .init(id: "a", rule: "DS-0002", severity: "HIGH", target: "console/Dockerfile",
+                  package: "", installed: "", fixed: "", change: "new"),
+            .init(id: "b", rule: "CVE-2021-44228", severity: "CRITICAL", target: "api/pom.xml",
+                  package: "org.apache.logging.log4j:log4j-core", installed: "2.14.1", fixed: "", change: "existing"),
+            .init(id: "c", rule: "CVE-2021-23337", severity: "HIGH", target: "package-lock.json",
+                  package: "lodash", installed: "4.17.12", fixed: "4.17.21", change: "resolved"),
+            .init(id: "d", rule: "DS-0002", severity: "HIGH", target: "test/fixture/Dockerfile",
+                  package: "", installed: "", fixed: "", change: "accepted",
+                  risk: .init(reason: "Disposable integration fixture", expires: 1799625600))
+        ])
+        for narrow in [false, true] {
+            let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(resources: resources, previewCI: ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "security-small.png" : "security.png"))
+        }
         ci.select("packages")
         let downloads: [(String, String, String, Int64)] = [
             ("npm", "typescript", "5.9.3", 4_589_310),

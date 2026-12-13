@@ -416,6 +416,40 @@ class Workspace(ci.Pipeline):
             self.record["steps"].insert(0, dict(name=CLIENTS[self.client], platform="host", status="Waiting"))
         self.save()
 
+    def save(self):
+        # Pollers must not observe a terminal success between the author and the reviewer.
+        if getattr(self, "followup", False) and self.record["status"] == "Passed":
+            pending = dict(self.record, status="Running", detail="Starting verification")
+            pending.pop("finished", None)
+            ci.write(self.dir / "run.json", pending)
+        else:
+            super().save()
+
+    def run(self):
+        import verify
+        self.followup = verify.policies(self.record["project"])["settings"]["trigger"] == "after-task"
+        result = super().run()
+        followup, self.followup = self.followup, False
+        if result["status"] == "Passed":
+            if followup:
+                try:
+                    ci.check(not (self.dir / "cancel").exists(), "Verification cancelled.")
+                    request = dict(author=self.client, requirements=self.task)
+                    if self.mode == "isolated":
+                        ci.check(result.get("patch"), "No isolated proposal to verify.")
+                        request["patch"] = result["id"]
+                    project = project_for(result["project"])
+                    self.record.update(status="Running")
+                    self.record.pop("finished",None)
+                    self.save()
+                    review = verify.run(project, request, self)
+                    self.record.update(verifyStatus=review["status"],status=review["status"],finished=time.time())
+                except Exception as exc:
+                    self.record.update(status="Failed",finished=time.time())
+                    self.log("Verification failed • "+str(exc)+"\n")
+                self.save()
+        return self.record
+
     def planned_steps(self):
         return ci.plan(self.config, self.slot)
 

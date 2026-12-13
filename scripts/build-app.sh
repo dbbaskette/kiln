@@ -22,7 +22,7 @@ codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlem
 codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
-cp CI/tart_ci.py CI/packages.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md "$ci_dir/"
+cp CI/tart_ci.py CI/packages.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
 cp skills/tart-scan/SKILL.md "$ci_dir/scan.md"
 cp skills/tart-studio/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
@@ -48,9 +48,13 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Tart Studio</string>
   <key>CFBundleIconFile</key><string>TartIcon</string>
   <key>CFBundleIconName</key><string>TartIcon</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>dev.local.tartlibrary.navigation</string>
+    <key>CFBundleURLSchemes</key><array><string>tart-studio</string></array>
+  </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.2.0</string>
-  <key>CFBundleVersion</key><string>22</string>
+  <key>CFBundleShortVersionString</key><string>1.4.0</string>
+  <key>CFBundleVersion</key><string>24</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Tart Studio connects to its local OCI registry for VM images.</string>

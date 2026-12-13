@@ -6,16 +6,18 @@ import UniformTypeIdentifiers
 struct TartStudioApp: App {
     @NSApplicationDelegateAdaptor(RegistryAppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore()
+    @StateObject private var monitor = ActivityMonitor()
     @FocusedValue(\.libraryActions) private var libraryActions
 
     var body: some Scene {
-        WindowGroup("Tart Studio") {
+        WindowGroup("Tart Studio", id:"library") {
             LibraryView()
                 .environmentObject(store)
                 .tint(LibraryTheme.berry)
                 .accentColor(LibraryTheme.berry)
                 .frame(minWidth: 960, minHeight: 640)
                 .onAppear { store.startMonitoring() }
+                .task { await monitor.poll() }
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
@@ -30,6 +32,9 @@ struct TartStudioApp: App {
                     .disabled(libraryActions == nil)
                 }
                 Divider()
+                Button("Project command palette…") {
+                    NotificationCenter.default.post(name:.studioPalette,object:nil)
+                }.keyboardShortcut("k",modifiers:[.command])
                 Button("Studio Guide…") { libraryActions?.guide() }
                     .disabled(libraryActions == nil)
             }
@@ -49,6 +54,9 @@ struct TartStudioApp: App {
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(libraryActions == nil)
             }
+        }
+        MenuBarExtra("Tart Studio", systemImage: "checkmark.seal") {
+            StudioMenu(desk:monitor.desk)
         }
     }
 }
@@ -156,6 +164,7 @@ struct LibraryView: View {
     @State private var renameVM: VM?
     @State private var showAdvanced = false
     @State private var showGuide = false
+    @State private var palette = false
     @State private var showActivity = false
     @State private var dismissedOperation: Date?
     @State private var showImageTools = false
@@ -261,7 +270,7 @@ struct LibraryView: View {
                 }.padding(.horizontal, 15).padding(.vertical, 12)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(filter == .ci ? (ci.selection == "packages" ? "Search packages" : "Search CI runs") : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
+                    TextField(filter == .ci ? (ci.selection == "packages" ? "Search packages" : ci.selection == "security" ? "Search findings" : "Search project tools") : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
                         .onSubmit {
@@ -274,7 +283,7 @@ struct LibraryView: View {
                             }
                         }
                         .onExitCommand { search = ""; searchFocused = false }
-                        .accessibilityLabel(filter == .ci ? (ci.selection == "packages" ? "Search packages" : "Search CI runs") : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
+                        .accessibilityLabel(filter == .ci ? (ci.selection == "packages" ? "Search packages" : ci.selection == "security" ? "Search findings" : "Search project tools") : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
@@ -312,7 +321,7 @@ struct LibraryView: View {
                 .padding(.bottom, 8)
                 Divider()
                 HStack {
-                    Text(filter == .ci ? "Projects" : filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(filter == .ci ? "Project tools" : filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
                     if filter == .ci {
                         Button("Add…") { ci.add() }.font(.caption)
@@ -516,6 +525,22 @@ struct LibraryView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onOpenURL { url in
+            guard let page = StudioPalette.destination(url) else { return }
+            filter = .ci
+            search = ""
+            ci.select(page)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .studioRoute)) { event in
+            guard let page = event.object as? String else { return }
+            filter = .ci
+            search = ""
+            ci.select(page)
+        }
+        .onChange(of: ci.selection) { _ in if filter == .ci { search = "" } }
+
+        .onReceive(NotificationCenter.default.publisher(for:.studioPalette)) { _ in palette = true }
+        .sheet(isPresented:$palette) { StudioPalette { page in filter = .ci; search = ""; ci.select(page) } }
         .focusedSceneValue(\.libraryActions, LibraryActions(
             ci: filter == .ci, containers: filter == .containers, refresh: refreshLibrary,
             create: {

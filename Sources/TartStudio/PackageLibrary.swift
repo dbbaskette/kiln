@@ -112,6 +112,10 @@ struct PackageLibrary: View {
                 Button { Task { await refresh() } } label: {
                     Image(systemName: "arrow.clockwise")
                 }.disabled(busy).help("Refresh packages")
+                Button { desk.startScan(CIDesk.cacheProject) } label: {
+                    Label("Scan Cache", systemImage: "shield.lefthalf.filled")
+                }.buttonStyle(CIActionStyle()).disabled(desk.scanning || inventory?.packages.isEmpty != false)
+                    .help("Check all cached package versions for known vulnerabilities with Trivy")
                 Menu {
                     ForEach(["npm", "Maven"], id: \.self) { kind in
                         Button("Clear \(kind) downloads…", role: .destructive) { clearing = kind }
@@ -158,7 +162,7 @@ struct PackageLibrary: View {
             Text("Shared across projects").font(.headline)
             Text("Hybrid’s npm lockfile tool keeps public tarballs. Local CI’s Maven 3.9 image reuses Maven Central releases. Enable dependency caching in Pipeline to collect downloads.")
             Text("The storage total includes metadata. Private project caches stay separate. Versions are listed by download date.")
-            Text("Findings match exact versions from each project’s latest Trivy report. An empty list does not mean a package was scanned or is safe.")
+            Text("Scan Cache checks the shared inventory for known vulnerabilities. Findings match exact versions from the latest cache and project reports. An empty list does not mean a package was scanned or is safe.")
         }.fixedSize(horizontal: false, vertical: true).frame(width: 310).padding(18)
     }
 
@@ -215,7 +219,7 @@ struct PackageLibrary: View {
                 Text(data.packages.isEmpty ? "Ready for your first download" :
                     (scope == "Findings" ? "No matching scan findings" : "No matching packages")).font(.headline)
                 Text(data.packages.isEmpty ? "Run a Maven 3.9 pipeline or update a lockfile with Tart Hybrid." :
-                    (scope == "Findings" ? "Scan a project with Trivy to match high and critical findings by version." :
+                    (scope == "Findings" ? "Use Scan Cache to check all cached versions for high and critical vulnerabilities." :
                     "Try a different search or source.")).foregroundStyle(.secondary)
             }.multilineTextAlignment(.center).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

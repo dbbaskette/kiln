@@ -134,7 +134,7 @@ def workspace_result(directory, project, client, wait=0):
             break
         time.sleep(.25)
     result = {k: record[k] for k in ("client", "execution", "status", "steps", "cleaned",
-                                      "commit", "fingerprint", "patch", "finished") if k in record}
+                                      "commit", "fingerprint", "patch", "finished", "verifyID", "verifyStatus") if k in record}
     result.update(run_id=directory.name, directory=str(directory),
                   output=ci.redact(ci.tail(directory / "console.log", 10000)))
     if result.get("finished"):
