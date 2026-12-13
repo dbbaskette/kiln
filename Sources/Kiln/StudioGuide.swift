@@ -11,7 +11,7 @@ extension StudioArea {
         case .agents: return "Connect Codex, Claude Code and MCP tools."
         case .develop: return "Launch apps, inspect traces and mock APIs."
         case .quality: return "Verify changes, scan and compare performance."
-        case .manage: return "Set memory limits, share packages and grant secrets."
+        case .manage: return "Check ports, set memory limits and manage secrets."
         }
     }
 }

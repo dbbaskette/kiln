@@ -16,6 +16,7 @@ struct EmulatedPC: Codable, Equatable, Identifiable {
     var diskGB = 64
     var iso: String?
     var network = true
+    var forwards: [ContainerPort]?
 
     var key: String { "qemu:\(id.uuidString)" }
 
@@ -24,6 +25,10 @@ struct EmulatedPC: Codable, Equatable, Identifiable {
         guard (1...16).contains(cpu) else { return "Choose 1 to 16 processors." }
         guard (512...131072).contains(memory) else { return "Choose 512 to 131072 MB of memory." }
         guard (1...2048).contains(diskGB) else { return "Choose 1 to 2048 GB of disk space." }
+        if let ports = forwards, !ports.isEmpty {
+            guard network else { return "Enable networking or remove the forwarded ports." }
+            if let problem = ContainerPort.problem(ports) { return problem }
+        }
         if let iso {
             let url = URL(fileURLWithPath: iso)
             if ["arm64", "aarch64"].contains(where: url.lastPathComponent.lowercased().contains) {
@@ -148,13 +153,18 @@ struct PCStorage {
     }
 
     func arguments(_ pc: EmulatedPC, display: Bool = true) throws -> [String] {
+        try arguments(pc, display: display, bindings: PortBinding.plan(pc.forwards ?? []))
+    }
+
+    private func arguments(_ pc: EmulatedPC, display: Bool, bindings: [PortBinding]) throws -> [String] {
+        let forwards = bindings.map { ",hostfwd=tcp:\($0.id)-:\($0.guest)" }.joined()
         guard let prefix else { throw PCError("QEMU is unavailable. Run brew install qemu.") }
         if let problem = pc.problem { throw PCError(problem) }
         var args = ["-name", "guest=" + pc.name.replacingOccurrences(of: ",", with: ",,"), "-uuid", pc.id.uuidString,
                     "-pidfile", "qemu.pid", "-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max",
                     "-smp", String(pc.cpu), "-m", String(pc.memory), "-display", display ? "cocoa" : "none",
                     "-vga", "std", "-device", "qemu-xhci", "-device", "usb-tablet",
-                    "-monitor", "none", "-serial", "none", "-nic", pc.network ? "user,model=e1000" : "none"]
+                    "-monitor", "none", "-serial", "none", "-nic", pc.network ? "user,model=e1000" + forwards : "none"]
         if pc.firmware == .uefi {
             let rom = prefix.appendingPathComponent("share/qemu/edk2-x86_64-code.fd").path
             args += ["-drive", "if=pflash,format=raw,readonly=on,file=\(rom)",
@@ -179,7 +189,9 @@ struct PCStorage {
         let process = Process()
         process.executableURL = prefix.appendingPathComponent("bin/qemu-system-x86_64")
         process.currentDirectoryURL = folder
-        process.arguments = try arguments(pc, display: display)
+        let bindings = try PortBinding.plan(pc.forwards ?? [])
+        try PortBinding.checkAvailable(bindings)
+        process.arguments = try arguments(pc, display: display, bindings: bindings)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = output

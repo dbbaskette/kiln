@@ -15,7 +15,7 @@ Open **Develop** or use **⌘K** and type the task you want. Searches such as `t
 
 ### What Kiln records
 
-Gateway binds to IPv4 loopback. It provides HTTP/1.1 routing and passes through WebSocket upgrades. HTTPS uses a temporary self-signed certificate. Kiln never changes system trust. If your browser cannot resolve `storefront.localhost`, use the displayed 127.0.0.1 address. Choose a different port if another service has claimed yours. Changes to routing and telemetry take effect on the next launch.
+Gateway defaults to IPv4 loopback. To test from another device, choose **Network access** in **Environments** before launch and use the [shared IP link or QR code](network-ports.md). Only the app gateway is shared for that launch. The next launch defaults to **This Mac only**. It provides HTTP/1.1 routing and passes through WebSocket upgrades. HTTPS uses a temporary self-signed certificate. Kiln never changes system trust. If your browser cannot resolve `storefront.localhost`, use the displayed 127.0.0.1 address. Choose a different port if another service has claimed yours. Changes to routing and telemetry take effect on the next launch.
 
 Gateway adds a fresh W3C `traceparent` to each request. Propagate it on calls to Mock and use a compatible instrumented app for nested spans. When tracing is on, Kiln supplies `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and sets `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/json`. The receiver accepts OTLP HTTP/JSON trace batches up to 256 KiB and 100 spans. It does not collect OTLP metrics, gRPC or protobuf. Request counts, time to first byte and HTTP errors are calculated from Gateway events in the latest 100 entries. Guest memory sums the latest usage samples for the stack.
 

@@ -404,7 +404,7 @@ private struct LabPage: View {
         ).foregroundStyle(.secondary)
         Divider()
         Text(
-            "Launch in Environments to choose HTTP or temporary self-signed HTTPS. Changes to routing and tracing apply on restart. No local certificate trust settings are changed."
+            "Choose network access and HTTP or temporary self-signed HTTPS in Environments at launch. Changes to routing and tracing apply on restart. No local certificate trust settings are changed."
         )
     }
     private func save() {

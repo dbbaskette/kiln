@@ -103,6 +103,7 @@ struct VMRunOptions: Codable, Equatable {
     var network: Network = .shared
     var bridgedInterface: String = ""
     var exposedPorts: String = ""
+    var forwards: [ContainerPort] = []
     var disks: [VMDiskAttachment] = []
     var noClipboard = false
     var noAudio = false
@@ -123,7 +124,7 @@ struct VMRunOptions: Codable, Equatable {
     var rootDiskOptions = ""
 
     private enum CodingKeys: String, CodingKey {
-        case network, bridgedInterface, exposedPorts, disks, noClipboard, noAudio, noUSB, vsockPorts, vnc, nested,
+        case network, bridgedInterface, exposedPorts, forwards, disks, noClipboard, noAudio, noUSB, vsockPorts, vnc, nested,
              rosettaTag, suspendable, captureSystemKeys, noTrackpad, noPointer, noKeyboard,
              experimentalVNC, serialConsole, softnetAllow, softnetBlock, rootDiskOptions
     }
@@ -134,6 +135,7 @@ struct VMRunOptions: Codable, Equatable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         network = try values.decodeIfPresent(Network.self, forKey: .network) ?? .shared
         bridgedInterface = try values.decodeIfPresent(String.self, forKey: .bridgedInterface) ?? ""
+        forwards = try values.decodeIfPresent([ContainerPort].self, forKey: .forwards) ?? []
         exposedPorts = try values.decodeIfPresent(String.self, forKey: .exposedPorts) ?? ""
         disks = try values.decodeIfPresent([VMDiskAttachment].self, forKey: .disks) ?? []
         noClipboard = try values.decodeIfPresent(Bool.self, forKey: .noClipboard) ?? false
@@ -156,6 +158,7 @@ struct VMRunOptions: Codable, Equatable {
     }
 
     func arguments(vmName: String, shares: [SharedDirectory], headless: Bool = false, recovery: Bool = false) throws -> [String] {
+        if let problem = ContainerPort.problem(forwards) { throw ContainerIssue(problem) }
         var args = ["run"]
         if headless { args.append("--no-graphics") }
         if recovery { args.append("--recovery") }
@@ -193,7 +196,7 @@ struct VMRunOptions: Codable, Equatable {
             if !softnetBlock.isEmpty { args += ["--net-softnet-block", softnetBlock] }
             let value = exposedPorts.trimmingCharacters(in: .whitespacesAndNewlines)
             if !value.isEmpty {
-                var hosts = Set<UInt16>()
+                var hosts = Set(forwards.map { UInt16($0.host) })
                 for pair in value.split(separator: ",", omittingEmptySubsequences: false) {
                     let parts = pair.split(separator: ":", omittingEmptySubsequences: false)
                     guard parts.count == 2, let host = UInt16(parts[0]), host > 0,

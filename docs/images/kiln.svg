@@ -68,8 +68,8 @@
       <text x="241" y="116" font-size="100" font-weight="bold" letter-spacing="-3" fill="#fff8ef">Kiln</text>
       <rect x="452" y="71" width="185" height="37" rx="18.5" fill="#ffdda8"/>
       <text x="544.5" y="96" text-anchor="middle" font-size="19" font-weight="bold" fill="#59233e">Powered by Tart</text>
-      <text x="246" y="162" font-size="27" font-weight="bold" fill="#fff5ee">Your local development lab for macOS</text>
-      <text x="247" y="199" font-size="22" font-weight="500" fill="#ffc6e0">Agents  ·  Virtual machines  ·  Containers  ·  Local CI</text>
+      <text x="246" y="162" font-size="27" font-weight="bold" fill="#fff5ee">Virtual machines and containers for Mac</text>
+      <text x="247" y="199" font-size="22" font-weight="500" fill="#ffc6e0">macOS  ·  Linux  ·  Local CI  ·  Agent workspaces</text>
     </g>
   </g>
 </svg>

@@ -219,6 +219,21 @@ final class GalleryPreviewTests: XCTestCase {
             try await render(root, size: CGSize(width: 1280, height: 820), dark: catalog,
                              output: file.appendingPathExtension(catalog ? "catalog.png" : "containers.png"))
         }
+        let bindings = [PortBinding(address:"127.0.0.1",host:8080,guest:80),
+                        PortBinding(address:"192.168.1.42",host:8080,guest:80)]
+        desk.items[0] = ContainerItem(spec:web,status:.init(phase:.running,bindings:bindings))
+        ci.visit("network",project:"Kiln")
+        ci.snapshot.runs.insert(CIRun(id:"lan",project:"Kiln",name:"Storefront",mode:"environment",
+            status:"Running",directory:"",started:1797000000,endpoint:"http://127.0.0.1:8180",
+            sharedEndpoints:["http://192.168.1.42:8180"],guestPort:3000,steps:[]),at:0)
+        for narrow in [false,true] {
+            let size = narrow ? CGSize(width:960,height:640) : CGSize(width:1280,height:820)
+            let panel = LibraryView(resources:resources,previewContainers:desk,previewCI:ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width:size.width,height:size.height)
+            try await render(panel,size:size,dark:narrow,output:file.appendingPathExtension(narrow ? "ports-dark.png":"ports.png"))
+        }
+        ci.snapshot.runs.removeFirst()
         var intel = ContainerRecipe.shell.spec
         intel.architecture = .amd64
         intel.name = "intel-shell"

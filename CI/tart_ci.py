@@ -1054,6 +1054,7 @@ def recover(directory):
         if (directory / "source").exists():
             shutil.rmtree(directory / "source")
         (directory/"server.key").unlink(missing_ok=True)
+        record.pop("sharedEndpoints",None)
         record.pop("endpoint",None)
         record.pop("route",None)
         record.update(cleaned=True, finished=time.time(), status="Interrupted")

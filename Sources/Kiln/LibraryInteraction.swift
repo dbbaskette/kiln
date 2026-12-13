@@ -110,6 +110,7 @@ extension VMRunOptions {
         var result = self
         result.network = networkOptions.network
         result.bridgedInterface = networkOptions.bridgedInterface
+        result.forwards = networkOptions.forwards
         result.exposedPorts = networkOptions.exposedPorts
         result.softnetAllow = networkOptions.softnetAllow
         result.softnetBlock = networkOptions.softnetBlock
@@ -124,6 +125,7 @@ extension VMPreferences {
         options?.disks = []
         // A second VM cannot bind the same host ports while its base is running.
         options?.exposedPorts = ""
+        options?.forwards = []
         return VMPreferences(shares: includeShares ? shares : [], cloneSource: source,
                              cloneImageReference: pinnedImage, runOptions: options,
                              displayRefit: displayRefit, credentialID: credentialID,

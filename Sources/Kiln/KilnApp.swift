@@ -263,6 +263,7 @@ struct LibraryView: View {
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
+            case "network": return "Search services or ports"
             case "packages": return "Search packages"
             case "security": return "Search findings"
             case "skills": return "Search tasks"
@@ -289,7 +290,7 @@ struct LibraryView: View {
                             if filter == .containers, !containers.showImages, let item = containers.matches(search).first {
                                 containers.selection = item.id
                                 searchFocused = false
-                            } else if filter != .images, let match = filteredMachines.first, filteredMachines.count == 1 {
+                            } else if filter != .ci, filter != .images, let match = filteredMachines.first, filteredMachines.count == 1 {
                                 open(match)
                                 searchFocused = false
                             }
@@ -523,7 +524,16 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 262, ideal: 296, max: 362)
             .background(.bar)
         } detail: {
-            if filter == .ci {
+            if filter == .ci, ci.selection == "network" {
+                NetworkPanel(store: store, containers: containers, desk: ci, query: search, openVM: { vm in
+                    openPage("vms")
+                    open(vm)
+                    if vm.isTart { tab = .network }
+                }, openContainer: { id in
+                    openPage("containers")
+                    containers.selection = id
+                })
+            } else if filter == .ci {
                 CIWorkspace(desk: ci, query: search)
             } else if filter == .containers {
                 ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers)
@@ -755,7 +765,14 @@ struct LibraryView: View {
     }
 
     private func refreshLibrary() {
-        if filter == .ci { Task { await ci.refresh() } }
+        if filter == .ci {
+            if ci.selection == "network" {
+                store.refreshLocalState()
+                store.refreshRegistryRuntime()
+                Task { await containers.refresh() }
+            }
+            Task { await ci.refresh() }
+        }
         else if filter == .containers { containers.library(); store.refreshRegistryRuntime(); Task { await containers.refresh() } }
         else { store.refresh() }
     }

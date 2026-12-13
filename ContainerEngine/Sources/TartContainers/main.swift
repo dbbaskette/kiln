@@ -197,14 +197,15 @@ func runContainer(_ id: UUID) async throws {
         guard !FileManager.default.fileExists(atPath: paths.stopFile(id).path) else { throw CancellationError() }
         try report(id, .init(phase: .starting))
         let ip = container.interfaces.first?.ipv4Address.address.description
-        let relays = try spec.ports.map { try TCPRelay(host: $0.host, ip: ip, port: $0.guest) }
-        defer { relays.forEach { $0.closeListener() } }
+        let bindings = try PortBinding.plan(spec.ports)
+        let relays = try PortRelay.start(bindings, ip: ip)
+        defer { relays.forEach { $0.stop() } }
         try await container.create()
         do {
             try await container.start()
             let server = try ShellServer(path: paths.shell(id), container: container)
             defer { server.closeListener() }
-            var status = ContainerStatus(phase: .running, ip: ip, started: Date())
+            var status = ContainerStatus(phase: .running, ip: ip, started: Date(), bindings: bindings)
             try report(id, status)
             let monitor = Task {
                 var n = 0

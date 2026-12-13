@@ -771,7 +771,7 @@ struct SettingsView: View {
                 }
             }
             if runOptions.network == .softnet {
-                labeledField("Expose ports") {
+                labeledField("Softnet ports") {
                     TextField("2222:22,8080:80", text: $runOptions.exposedPorts)
                         .modifier(SettingsGlassField())
                 }
@@ -785,8 +785,17 @@ struct SettingsView: View {
                             .modifier(SettingsGlassField())
                     }
                 }
-                Text("Exposed ports are reachable from your network. Softnet allow and block rules still apply.")
+                Text("Softnet exposes these ports on the default outgoing interface, possibly a VPN. Its rules still apply. Use TCP forwarding below for per-port access.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            ForwardEditor(ports: $runOptions.forwards, running: vm.Running)
+            Text("Kiln forwards TCP while this app and the VM are running. Start the VM from Kiln. The guest service must listen on its network address.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let session = store.vmPorts[vm.key] {
+                if !session.message.isEmpty { Text(session.message).foregroundStyle(.secondary) }
+                ForEach(session.bindings) { binding in
+                    EndpointActions(endpoint: ServiceEndpoint(binding, link: session.links[binding.host] ?? .automatic), showGuest: true)
+                }
             }
             saveAction("Save network") { saveLaunchOptions() }
         }
@@ -883,7 +892,7 @@ struct SettingsView: View {
         case .shared: return "Share your Mac's connection. A good default for most VMs."
         case .hostOnly: return "Connect to your Mac and other host-only guests without Internet access."
         case .bridged: return "Appear as a separate computer on your network using a Mac network interface."
-        case .softnet: return "Use Softnet for port forwarding and network rules. Requires Softnet on your Mac."
+        case .softnet: return "Use Softnet for network rules and its own port mappings. Requires Softnet on your Mac."
         }
     }
 

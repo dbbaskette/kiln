@@ -75,6 +75,7 @@ final class LibraryStore: ObservableObject {
     let pcStorage: PCStorage
     @Published var intelLaunches: [String: IntelCompatibility.Launch] = [:]
     @Published var pcs: [String: EmulatedPC] = [:]
+    @Published var vmPorts: [String: VMPortSession] = [:]
     @Published var pcProcesses: [UUID: Process] = [:]
 
     init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard) {
@@ -580,7 +581,7 @@ final class LibraryStore: ObservableObject {
         run(arguments, refreshAfter: refreshAfter, onLaunch: nil, completion: completion)
     }
 
-    private func run(_ arguments: [String], refreshAfter: Bool = true, bridge: ToolBridge? = nil, onLaunch: ((pid_t) -> Void)?, completion: ((Bool) -> Void)? = nil) {
+    private func run(_ arguments: [String], refreshAfter: Bool = true, bridge: ToolBridge? = nil, portSession: VMPortSession? = nil, onLaunch: ((pid_t) -> Void)?, completion: ((Bool) -> Void)? = nil) {
         guard !arguments.isEmpty else { return }
         if arguments[0] == "login" {
             errorMessage = "Use Registry login in Tart commands to enter credentials securely."
@@ -590,6 +591,8 @@ final class LibraryStore: ObservableObject {
             let name = arguments.last
             let launchError = TartProcess.launchVM(arguments, onStart: onLaunch) { result in
                 bridge?.close()
+                portSession?.stop()
+                if let name, let portSession, self.vmPorts[name] === portSession { self.vmPorts[name] = nil }
                 self.record(result)
                 if !result.succeeded { self.errorMessage = result.redactedForActivity.output }
                 if let name, self.suspendableRunningNames.contains(name) { self.suspendableRunningNames.remove(name) }
@@ -743,6 +746,9 @@ final class LibraryStore: ObservableObject {
                 }
                 args.insert(contentsOf: ["--provisioning-opts", provisioning.tartValue], at: args.count - 1)
             }
+            let bindings = try PortBinding.plan(recovery ? [] : options.forwards)
+            try PortBinding.checkAvailable(bindings)
+            let session = bindings.isEmpty ? nil : VMPortSession()
             var bridge: ToolBridge?
             if !recovery, provisioning == nil, let target = ToolCatalog.vm(CloneInference.vmRoot.appendingPathComponent(name)),
                let session = try ToolBridge.open([target]) {
@@ -753,7 +759,16 @@ final class LibraryStore: ObservableObject {
                 bridge = session
                 args.insert(contentsOf: ["--dir", "StudioMCP:" + session.directory.path], at: args.count-1)
             }
-            run(args, bridge:bridge, onLaunch: { pid in
+            run(args, bridge:bridge, portSession: session, onLaunch: { [self] pid in
+                if let session {
+                    session.links = Dictionary(uniqueKeysWithValues: options.forwards.map { ($0.host, $0.linkKind) })
+                    self.vmPorts[name] = session
+                    session.start(name: name, pid: pid, bridged: options.network == .bridged, bindings: bindings) { [weak self] error in
+                        guard let self, self.vmPorts[name] === session else { return }
+                        self.objectWillChange.send()
+                        if let error { self.errorMessage = error }
+                    }
+                }
                 guard !recovery, settings.intelApps == true, os == "darwin" || (os == "linux" && !tag.isEmpty) else { return }
                 self.prepareIntelApps(name: name, pid: pid, linux: os == "linux", tag: tag)
             }) { success in
