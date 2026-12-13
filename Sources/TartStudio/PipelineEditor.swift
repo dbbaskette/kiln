@@ -121,7 +121,8 @@ struct PipelineEditor: View {
             }.pickerStyle(.segmented)
             Text("Full CI and Release Test can scan for secrets, dependencies and configuration issues. Block stops on high or critical findings.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Reuse Linux dependencies for matching checks and lockfiles", isOn: $cache)
+            Toggle("Cache Linux dependencies and share public npm and Maven downloads", isOn: $cache)
+                .help("View shared downloads in Local CI → Package Library. Other dependency caches are scoped to this project.")
             HStack { Text("Stopped macOS base"); TextField("Base name", text: $base) }
             Divider()
             HStack {

@@ -79,9 +79,11 @@ def client_command(client, mode, session):
     args = [binary, "exec", "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
             "--sandbox", "read-only", "--strict-config"]
     for flag in ("shell_tool", "unified_exec", "apps", "plugins", "hooks", "computer_use",
-                 "view_image", "multi_agent", "multi_agent_v2", "code_mode_host", "exec_permission_approvals"):
+                 "view_image", "multi_agent", "multi_agent_v2", "exec_permission_approvals"):
         args.extend(["--disable", flag])
-    args.extend(["--enable", "skip_host_skill_discovery"])
+    # Code Mode models dispatch even MCP-only calls through the bundled JS host.
+    # Keep the host shell disabled and expose only this session's Tart server.
+    args.extend(["--enable", "code_mode_host", "--enable", "skip_host_skill_discovery"])
     for key, value in dict(server, required=True, default_tools_approval_mode="approve",
                            tool_timeout_sec=600).items():
         args.extend(["-c", "mcp_servers.tart." + key + "=" + json.dumps(value)])
@@ -201,7 +203,115 @@ def guest_call(session, command):
     return "Exit " + read_text(out / (uid + ".exit"), 32) + ci.redact(ci.tail(out / (uid + ".log"), 64000))
 
 
+# Only the controller owns containers. The MCP process queues a typed request
+# and waits, keeping cancellation, timeouts and crash recovery in the parent.
+def npm_call(session, args):
+    ci.check(args.get("action") in ("check", "lock"), "Choose check or lock.")
+    ci.string(args.get("path"))
+    folder = Path(session["events"]).parent
+    uid = uuid.uuid4().hex
+    result = folder / (uid + ".reply")
+    ci.write(folder / (uid + ".npm"), args)
+    deadline = time.monotonic() + 540
+    while not result.exists():
+        ci.check((folder / "session.json").is_file() and time.monotonic() < deadline,
+                 "npm operation stopped or timed out. Inspect the run before retrying.")
+        time.sleep(.2)
+    reply = ci.load(result)
+    result.unlink()
+    ci.check("error" not in reply, reply.get("error"))
+    return reply["output"]
+
+
+NPM_GROUPS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+# Keep npm's canonical URL, TLS and integrity checks. Only this guest can
+# reach the temporary bridge to the fixed public registry. No host proxy config.
+NPM_SETUP = r"""
+while [ ! -f /source/registry ]; do sleep 0.1; done
+printf '\n127.0.0.1 registry.npmjs.org\n' >> /etc/hosts
+node <<'NODE' &
+const fs = require("node:fs")
+const net = require("node:net")
+const {host, port} = JSON.parse(fs.readFileSync("/source/registry", "utf8"))
+net.createServer(client => {
+  const upstream = net.connect(port, host)
+  client.on("error", () => upstream.destroy())
+  upstream.on("error", () => client.destroy())
+  client.pipe(upstream).pipe(client)
+}).listen(443, "127.0.0.1", () => fs.writeFileSync("/tmp/registry-ready", ""))
+NODE
+proxy=$!
+while [ ! -f /tmp/registry-ready ]; do kill -0 "$proxy"; sleep 0.1; done
+"""
+NPM_CHECK = r"""
+node <<'NODE'
+const fs = require("node:fs")
+const {execFileSync} = require("node:child_process")
+const latest = Object.create(null)
+for (const name of JSON.parse(fs.readFileSync("names.json", "utf8"))) {
+  const url = "https://registry.npmjs.org/" + name.replace("/", "%2f") + "/latest"
+  const body = execFileSync("curl", ["-4fsS", "--retry", "2", "--max-time", "12", url],
+                            {maxBuffer: 4194304, stdio: ["ignore", "pipe", "inherit"]})
+  const record = JSON.parse(body)
+  if (record.name !== name || typeof record.version !== "string") throw Error("Invalid metadata for " + name)
+  latest[name] = record.version
+}
+fs.writeFileSync("/results/versions.json", JSON.stringify(latest))
+NODE
+"""
+NPM_LOCK = """
+timeout 180 npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+timeout 240 npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
+cp package-lock.json /results/package-lock.json
+"""
+
+
+def npm_manifest(repo, raw):
+    manifest = safe_path(repo, raw)
+    ci.check(manifest.name == "package.json" and "node_modules" not in manifest.parts,
+             "Select a project package.json.")
+    for parent in (manifest.parent, *manifest.parent.parents):
+        ci.check(not (parent / ".npmrc").exists(), "Custom npm settings require a separate workflow.")
+        if parent == repo:
+            break
+        if (parent / "package.json").exists():
+            outer = json.loads(hybrid(repo, "read", dict(path=str(parent.relative_to(repo) / "package.json"))))
+            ci.check("workspaces" not in outer, "Use Isolated for npm workspaces.")
+    ci.check(not any((manifest.parent / name).exists() for name in
+                     ("yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json")), "Select a standalone npm project.")
+    text = hybrid(repo, "read", dict(path=raw))
+    data = json.loads(text)
+    ci.check(isinstance(data, dict) and "workspaces" not in data and "overrides" not in data and
+             data.get("packageManager", "npm").split("@")[0] == "npm", "Use Isolated for this package layout.")
+    deps = {}
+    for key in NPM_GROUPS:
+        for name, spec in data.get(key, {}).items():
+            ci.check(re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*", name)
+                     and len(name) <= 214 and isinstance(spec, str)
+                     and re.fullmatch(r"[a-zA-Z0-9~^*<>=.+| -]+", spec),
+                     "Only public npm names and registry versions are supported.")
+            deps[name] = spec
+    return text, deps
+
+
+def npm_lock(text):
+    lock = json.loads(text)
+    ci.check(isinstance(lock, dict) and lock.get("lockfileVersion") in (2, 3) and isinstance(lock.get("packages"), dict),
+             "Use a version 2 or 3 package lock.")
+    for name, item in lock["packages"].items():
+        ci.check(not name or (name.startswith("node_modules/") and ".." not in Path(name).parts),
+                 "Use Isolated for nonstandard lockfile layouts.")
+        ci.check(not item.get("link") and ("resolved" not in item or
+                 item["resolved"].startswith("https://registry.npmjs.org/")),
+                 "Use Isolated for custom registries, Git and local packages.")
+    return lock["packages"][""]
+
+
 TOOLS = {
+    "npm": ("For a public npm project, pass path to package.json and action check to look up latest "
+            "direct dependency versions. After editing the manifest use action lock to regenerate "
+            "package-lock.json and verify npm ci in a disposable Node 22 guest with scripts disabled.",
+            ["path", "action"]),
     "files": ("List up to 500 working files. Use contains to filter by substring.", ["contains"]),
     "read": ("Read a relative UTF-8 file in this project.", ["path"]),
     "create": ("Create a new UTF-8 project file. Never overwrites.", ["path", "text"]),
@@ -212,7 +322,7 @@ TOOLS = {
 
 
 def respond(session, method, params):
-    names = ["guest"] if session["mode"] == "isolated" else ["files", "read", "create", "edit"]
+    names = ["guest"] if session["mode"] == "isolated" else ["files", "read", "create", "edit", "npm"]
     if method == "initialize":
         version = params.get("protocolVersion")
         return dict(protocolVersion=version if version in ("2024-11-05", "2025-03-26", "2025-06-18",
@@ -233,8 +343,12 @@ def respond(session, method, params):
         ci.check(all(isinstance(x, str) for x in args.values()), "Text arguments required.")
         with Path(session["events"]).open("a") as log:
             log.write("• " + name + " " + ci.redact(args.get("path", ""))[:240] + "\n")
-        output = (guest_call(session, args["command"]) if name == "guest"
-                  else hybrid(Path(session["repo"]), name, args))
+        if name == "guest":
+            output = guest_call(session, args["command"])
+        elif name == "npm":
+            output = npm_call(session, args)
+        else:
+            output = hybrid(Path(session["repo"]), name, args)
         Path(session["events"]).with_name("tool-calls").write_text(name)
         return dict(content=[dict(type="text", text=output)])
     except Exception as error:
@@ -278,6 +392,7 @@ class Workspace(ci.Pipeline):
         self.proc = None
         self.finished_client = False
         self.patch_dir = None
+        self.npm_failures = set()
         if self.mode == "hybrid":
             slot = options.get("check", "full")
             ci.check(slot in (*ci.SLOTS, "scan"), "Select a saved check.")
@@ -319,6 +434,92 @@ class Workspace(ci.Pipeline):
             self.record["commit"] = ci.git(self.repo, "rev-parse", "HEAD").decode().strip()
             self.save()
 
+    def npm_guest(self, action, source, output):
+        mounts = [ci.mount(source, "/source"), ci.mount(output, "/results", False)]
+        env = ["npm_config_registry=https://registry.npmjs.org/", "npm_config_ignore_scripts=true",
+               "npm_config_fetch_retries=2", "npm_config_fetch_timeout=15000",
+               "npm_config_fetch_retry_mintimeout=1000", "npm_config_maxsockets=6"]
+        if action == "lock" and self.config.get("cache", True):
+            cache = ci.ROOT / "cache/public-npm/node22"
+            cache.mkdir(parents=True, exist_ok=True)
+            # Keep npm logs and configuration on the disposable disk.
+            mounts.append(ci.mount(cache, "/cache/_cacache", False))
+            env.append("npm_config_cache=/cache")
+        command = ci.script({}, {"run": NPM_SETUP + (NPM_CHECK if action == "check" else NPM_LOCK)})
+        spec = ci.recipe("node:22-bookworm", cpus=2, memory=1024, mounts=mounts, environment=env,
+                         command=["/bin/sh", "-ec", command])
+        relay = None
+
+        def connect_registry(peer):
+            nonlocal relay
+            if peer and relay is None:
+                relay = ci.Relay(peer, ("registry.npmjs.org", 443))
+                ci.write(source / "registry", dict(host=relay.host, port=relay.port))
+
+        try:
+            self.run_container(spec, output, {}, auxiliary=connect_registry)
+        finally:
+            if relay:
+                relay.close()
+
+    def npm(self, action, path):
+        ci.check(self.mode == "hybrid" and action in ("check", "lock"), "Unsupported npm action.")
+        manifest, deps = npm_manifest(self.repo, path)
+        lock = str(Path(path).with_name("package-lock.json"))
+        original = None
+        if safe_path(self.repo, lock).exists():
+            original = hybrid(self.repo, "read", dict(path=lock))
+            npm_lock(original)
+        self.log(f"npm {action} • {path} • disposable Node 22 guest\n")
+        with tempfile.TemporaryDirectory(dir=self.dir) as tmp:
+            source, output = Path(tmp) / "source", Path(tmp) / "output"
+            source.mkdir()
+            output.mkdir()
+            if action == "check":
+                if not deps:
+                    return "{}"
+                ci.write(source / "names.json", sorted(deps))
+                self.npm_guest(action, source, output)
+                versions = json.loads(read_text(output / "versions.json"))
+                ci.check(set(versions) == set(deps), "Incomplete registry response.")
+                return json.dumps({k: dict(declared=v, latest=versions[k]) for k, v in deps.items()})
+
+            if original is not None:
+                (source / "package-lock.json").write_text(original)
+            (source / "package.json").write_text(manifest)
+            self.npm_guest(action, source, output)
+            generated = read_text(output / "package-lock.json")
+            root = npm_lock(generated)
+            data = json.loads(manifest)
+            ci.check(all(root.get(k, {}) == data.get(k, {}) for k in NPM_GROUPS), "Lock does not match manifest.")
+            self.watch()
+            ci.check(hybrid(self.repo, "read", dict(path=path)) == manifest, "Manifest changed. Retry npm lock.")
+            if original is None:
+                hybrid(self.repo, "create", dict(path=lock, text=generated))
+            else:
+                ci.check(hybrid(self.repo, "read", dict(path=lock)) == original, "Lockfile changed. Retry npm lock.")
+                if generated != original:
+                    hybrid(self.repo, "edit", dict(path=lock, before=original, after=generated))
+            return f"Verified {lock} with npm ci (scripts disabled). Changed: {original != generated}"
+
+    def npm_requests(self):
+        for request in self.dir.glob("*.npm"):
+            self.watch()
+            args = ci.load(request)
+            request.unlink()
+            key = (args["action"], args["path"])
+            try:
+                reply = dict(output=self.npm(**args))
+                self.npm_failures.discard(key)
+            except ci.Cancelled:
+                raise
+            except Exception as error:
+                self.watch()
+                self.npm_failures.add(key)
+                reply = dict(error=ci.redact(str(error))[:500])
+                self.log("npm failed • " + reply["error"] + "\n")
+            ci.write(request.with_suffix(".reply"), reply)
+
     def start_client(self, out=None):
         self.watch()
         cwd = self.dir / "client"
@@ -332,7 +533,11 @@ class Workspace(ci.Pipeline):
                            "edit and test. Git diff is collected automatically. Do not commit or publish.")
         elif self.mode == "hybrid":
             settings["repo"] = str(self.repo)
-            instruction = ("Use only tart files, read, edit and create. Inspect project instructions. "
+            instruction = ("Use only tart files, read, edit, create and npm. Inspect project instructions. "
+                           "For public npm updates, use npm with action check on each package.json, "
+                           "edit the manifest where needed and use action lock to regenerate and verify "
+                           "each lockfile. Wait for each tool to finish, including yielded calls. Never hand-edit "
+                           "locks. Report blocked updates and unchanged files. "
                            "The controller runs " + self.slot + " CI in disposable guests when you finish.")
         else:
             cwd = self.repo
@@ -353,6 +558,7 @@ class Workspace(ci.Pipeline):
             return False
         self.stream(self.dir / "assistant.log")
         ci.check(self.proc.returncode == 0, "Assistant failed. Check sign-in and the CLI output.")
+        ci.check(not self.npm_failures, "Unresolved npm operation. Review the worker log before retrying.")
         if self.mode != "local":
             ci.check(ci.tail(self.dir / "tool-calls", 1024), "No workspace tools ran. Check MCP availability.")
         return True
@@ -392,6 +598,8 @@ class Workspace(ci.Pipeline):
                 self.start_client()
                 while not self.completed():
                     self.watch()
+                    if self.mode == "hybrid":
+                        self.npm_requests()
                     time.sleep(.35)
                 self.watch()
                 state.update(status="Passed", finished=time.time())

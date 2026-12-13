@@ -64,10 +64,36 @@ Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 app
 - Jobs have network access. Use trusted repositories and images, synthetic data, and bases without personal sign-ins. Services start on first use, persist through the run and stop during cleanup. Put `services: false` on steps that do not need them. A TCP listener must respond before the step starts. Check application-level readiness in your test if necessary.
 - Use `WEB_HOST` and `WEB_PORT` for a service named web, or the corresponding uppercase name for any other service. Each client gets a temporary port bound to its VM network bridge. The relay accepts traffic from that guest IP. No LAN port is published. This does not isolate a guest from the rest of your network.
 - The postgres preset supplies `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a generated `PGPASSWORD`. Redis uses `REDIS_HOST`, `REDIS_PORT` and a generated `REDIS_PASSWORD` with the default command. Service `env` accepts a string map and `command` accepts an argument array. Never save production credentials in pipeline files.
-- Linux dependency directories are scoped to the project, step settings and recognized root lockfiles. Use **Clear dependency cache** when needed. A reused directory does not guarantee a package cache hit. The scanner database is shared separately. Image tags can change. Pin immutable image references when reproducibility matters.
+- Most Linux dependency directories are scoped to the project, step settings and recognized root lockfiles. Use **Clear dependency cache** when needed. A reused directory does not guarantee a package cache hit. The scanner database is shared separately. Image tags can change. Pin immutable image references when reproducibility matters.
 - Local timeouts range from 10 to 7200 seconds. The underlying guest runner has its own limits. Cancel requests and failures stop subsequent steps. Cleanup removes owned disks and temporary source while keeping logs and reports. If interrupted, inspect the run and retry cleanup. Recovery refuses live jobs and unrelated containers. If a Mac clone remains, check its exact name and ownership in the runner log before removing it.
 
+## Package Library
+
+Open **Local CI → Package Library** to inspect public downloads across projects. Expand rows to see the cached versions, dates and sizes or copy an npm specifier or Maven coordinate. The storage bar includes index data and registry metadata. Use **Refresh** after a command-line run.
+
+The Hybrid npm helper has a separate shared cache for public registry metadata and tarballs under `CI/cache/public-npm/node22`. Only the lockfile helper mounts it. A temporary relay on the guest’s private bridge forwards HTTPS to `registry.npmjs.org:443` and closes after each operation. The guest verifies the registry certificate. Version lookups query npm online and clean installs reuse cached downloads. No installed modules are shared. Setting `cache: false` bypasses it. Regular npm test steps keep their own project caches.
+
+For Maven, leave caching enabled and use Studio’s suggested image.
+
+```yaml
+cache: true
+steps:
+  - name: Maven tests
+    image: maven:3.9-eclipse-temurin-21
+    run: mvn -B verify
+```
+
+Studio generates temporary Maven settings for official Maven 3.9 image tags. Only Central is mirrored. The guest reads over HTTP on its private VM bridge. Studio accepts requests only from the current guest, retrieves files over HTTPS from Maven Central and keeps one copy per release path under `CI/cache/public-maven/central`. The guest never mounts that directory. Checksums, POMs and JARs count as separate files in the step’s hit and download totals. Snapshots and repository metadata are fetched fresh. Locally installed artifacts stay in the disposable guest. The mirror shuts down on exit.
+
+Other images, steps specifying custom Maven settings or `MAVEN_ARGS`, and projects with `.mvn/maven.config` retain project-scoped caches. Set `cache: false` or turn off dependency caching in **Pipeline** to bypass both public stores. macOS guests and GitHub runner VMs use their own tools.
+
+**Findings** matches the exact package and installed version from each project’s latest saved Trivy scan. Run a new scan to include version details in older reports. A match describes a project report, not a scan of the cached file itself.
+
+Use **Manage** to clear npm or Maven downloads for all projects when jobs are idle. This leaves project caches, the Trivy database and your Mac’s own package directories alone. The CLI supports `"$ci" packages`, `"$ci" clear-packages npm` and `"$ci" clear-packages Maven`. The clear commands delete the selected shared downloads immediately.
+
 ## Trivy
+
+In Codex run `$tart-scan`, in Claude Code run `/tart-scan`, or use `"$ci" run "$PWD" scan` at the Git root. The CLI returns totals by severity and the first 50 findings, with the full summary in `results/01/findings.json`. The scan works without registration or a test command.
 
 The default is **Off**. **Report** adds a scan before Full CI and Release Test. **Block** also fails the run on any high or critical finding. The separate Scan button works even with automatic scans off. A failed scanner or missing report fails the step.
 

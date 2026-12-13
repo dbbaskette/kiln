@@ -104,6 +104,31 @@ final class GalleryPreviewTests: XCTestCase {
             status: "Passed", directory: "", started: 1797000001, finished: 1797000041, cleaned: true,
             detail: "Check the import dialog on a clean Mac", execution: "isolated", client: "claude",
             patch: "preview", steps: []), at: 0)
+        ci.select("packages")
+        let downloads: [(String, String, String, Int64)] = [
+            ("npm", "typescript", "5.9.3", 4_589_310),
+            ("npm", "typescript", "5.8.2", 4_232_541),
+            ("Maven", "org.springframework:spring-core", "6.2.7", 1_975_421),
+            ("Maven", "org.springframework:spring-core", "6.1.19", 1_842_114),
+            ("Maven", "com.fasterxml.jackson.core:jackson-databind", "2.18.3", 1_667_242),
+            ("npm", "@types/node", "22.14.0", 434_241),
+            ("Maven", "org.junit.jupiter:junit-jupiter-api", "5.12.0", 232_361),
+            ("npm", "vite", "7.0.4", 630_152),
+            ("npm", "zod", "4.0.0", 578_981),
+            ("npm", "chalk", "5.6.2", 13_493)
+        ]
+        ci.previewPackages = PackageInventory(storage: ["npm": 11_450_000, "Maven": 5_717_138],
+            packages: downloads.enumerated().map { index, entry in
+                .init(kind: entry.0, name: entry.1, version: entry.2, bytes: entry.3,
+                      added: 1797000001 - Double(index * 3600), matches: [])
+            })
+        for narrow in [false, true] {
+            let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
+            let root = LibraryView(resources: resources, previewCI: ci)
+                .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+                .frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "packages-small.png" : "packages.png"))
+        }
         ci.select("skills")
         for narrow in [false, true] {
             let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)

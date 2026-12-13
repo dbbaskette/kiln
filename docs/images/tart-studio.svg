@@ -52,7 +52,7 @@
     <path d="M56 37l3 11 10 3-10 3-3 11-3-11-10-3 10-3zM209 151l2 8 8 2-8 2-2 8-2-8-8-2 8-2z" fill="#ffda88"/>
     <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
       <rect x="240" y="28" width="134" height="31" rx="15.5" fill="#ffcfdf"/>
-      <text x="307" y="49" text-anchor="middle" font-size="16" font-weight="bold" letter-spacing="1.5" fill="#5b214c">VERSION 1.0</text>
+      <text x="307" y="49" text-anchor="middle" font-size="16" font-weight="bold" letter-spacing="1.5" fill="#5b214c">VERSION 1.2</text>
       <text x="235" y="135" font-size="88" font-weight="bold" letter-spacing="-3" fill="#fff8ef">Tart Studio</text>
       <text x="240" y="182" font-size="25" font-weight="500" fill="#ffc6e0">Agents  ·  VMs  ·  Containers  ·  Local CI</text>
     </g>

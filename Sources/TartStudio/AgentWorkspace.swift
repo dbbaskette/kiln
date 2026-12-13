@@ -67,7 +67,7 @@ struct AgentWorkspace: View {
             Button("Connect") { Task { await refresh(client, install: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Install four personal skills and register the tart-workspaces MCP server for this user. Your first task adds the current Git project automatically. Client permissions still apply. No task starts during setup.")
+            Text("Install five personal skills and register the tart-workspaces MCP server for this user. Your first task adds the current Git project automatically. Client permissions still apply. No task starts during setup.")
         }
     }
 
@@ -96,11 +96,14 @@ struct AgentWorkspace: View {
                     Text("Codex").tag("codex")
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 220).disabled(busy)
             }
-            Text("Paste a command and your task in chat. Studio adds new Git projects automatically.")
+            Text("Add a task after a workspace command, or paste the scan command on its own.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(ExecutionMode.allCases) { mode in
-                command(mode)
+                command(mode.shortcut(client), symbol: mode.symbol, color: mode.color,
+                        summary: mode.summary, isDefault: mode == .defaultMode)
             }
+            command((client == "claude" ? "/" : "$") + "tart-scan", symbol: "checkmark.shield",
+                    color: .blue, summary: "Scan working files with Trivy. No extra AI worker.", standalone: true)
             Divider()
             HStack(spacing: 10) {
                 if connection?.ready == true {
@@ -122,37 +125,37 @@ struct AgentWorkspace: View {
             }.font(.callout)
             if !message.isEmpty { Text(message).font(.callout).textSelection(.enabled) }
             DisclosureGroup("What happens when I send a command?") {
-                Text("Your assistant asks Tart Studio to start a separate worker. A run ID confirms the launch. The worker uses your CLI sign-in and may send code to its provider. It reports back in chat. You can ask to check or cancel that run even with this window closed.")
+                Text("Scan checks for high and critical findings without editing files or registering the project. Workspace commands start a separate worker and add new projects automatically. A run ID confirms the launch. The worker uses your CLI sign-in and may send code to its provider. It reports back in chat. You can ask to check or cancel that run even with this window closed.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 5)
             }.font(.callout)
         }.padding(18).modifier(LibraryGlassSurface())
     }
 
-    private func command(_ mode: ExecutionMode) -> some View {
-        let text = mode.shortcut(client)
-        return HStack(spacing: 12) {
-            Image(systemName: mode.symbol).font(.title3).foregroundStyle(mode.color)
-                .frame(width: 34, height: 34).background(mode.color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+    private func command(_ text: String, symbol: String, color: Color, summary: String,
+                         isDefault: Bool = false, standalone: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(color)
+                .frame(width: 34, height: 34).background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(text).font(.system(.body, design: .monospaced).weight(.semibold)).textSelection(.enabled)
-                    if mode == .defaultMode {
+                    if isDefault {
                         Text("Default").font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 2)
-                            .foregroundStyle(mode.color).background(mode.color.opacity(0.10), in: Capsule())
+                            .foregroundStyle(color).background(color.opacity(0.10), in: Capsule())
                     }
                 }
-                Text(mode.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Button {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text + " ", forType: .string)
+                NSPasteboard.general.setString(standalone ? text : text + " ", forType: .string)
                 copied = text
             } label: {
                 Label(copied == text ? "Copied" : "Copy", systemImage: copied == text ? "checkmark" : "doc.on.doc")
             }.controlSize(.small).accessibilityLabel("Copy " + text)
         }.padding(.horizontal, 13).padding(.vertical, 9)
-            .background(mode.color.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
+            .background(color.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
     }
 
     private var activity: some View {

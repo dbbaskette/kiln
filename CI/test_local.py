@@ -175,3 +175,26 @@ class LocalTests(unittest.TestCase):
         ci.write(self.repo / "package.json", dict(scripts=dict(test="test")))
         config = ci.detect(self.repo)
         self.assertEqual([s["platform"] for s in ci.plan(config, "full")], ["arm64", "macos"])
+
+    def test_standalone_scan_without_registration_and_saved_block(self):
+        def run_container(job, spec, output, state):
+            self.assertIn("trivy fs", spec["command"][-1])
+            self.assertTrue(spec["mounts"][0]["readOnly"])
+            ci.write(output / "trivy.json", dict(ArtifactType="filesystem", Results=[
+                dict(Target="config", Secrets=[dict(Severity="HIGH", RuleID="rule", Match="sensitive")],
+                     Vulnerabilities=[dict(Severity="CRITICAL", VulnerabilityID="test")])]))
+        with patch.object(ci.Pipeline, "run_container", run_container), patch.object(ci.signal, "signal"):
+            result = ci.dispatch("run", str(self.repo), "scan")
+            self.assertFalse(ci.project_file(self.id).exists())
+            self.assertEqual(result["status"], "Passed")
+            self.assertEqual(result["scan"]["totals"], {"HIGH": 1, "CRITICAL": 1})
+            self.assertTrue(result["cleaned"])
+            self.assertNotIn("sensitive", json.dumps(result))
+            self.assertFalse(Path(result["scan"]["report"]).with_name("trivy.json").exists())
+            project = ci.project_for(self.repo, dict(self.config, security="block"))
+            ci.write(ci.project_file(self.id), project)
+            denied = ci.dispatch("run", str(self.repo), "scan")
+            self.assertEqual(denied["status"], "Failed")
+            self.assertEqual(denied["scan"]["policy"], "block")
+            self.assertEqual(len(denied["steps"]), 1)
+            self.assertEqual(ci.load(ci.project_file(self.id)), project)
