@@ -117,7 +117,6 @@ final class CIDesk: ObservableObject {
     @Published var saving = false
     @Published var managing = false
     @Published var agentProject: String?
-    @Published var launching = false
     @Published var filter = "All"
     var preview = false
     private var refreshing = false
@@ -195,21 +194,6 @@ final class CIDesk: ObservableObject {
                 await refresh()
                 select(saved.id)
             } catch { editingError = error.localizedDescription }
-        }
-    }
-
-    func launch(_ request: WorkspaceRequest, project: CIProject) {
-        guard !launching else { return }
-        launching = true
-        error = nil
-        select(project.id)
-        Task {
-            defer { launching = false }
-            do {
-                let data = try JSONEncoder().encode(request)
-                _ = try await CITool.invoke(["workspace", project.id], input: String(decoding: data, as: UTF8.self))
-                await refresh()
-            } catch { self.error = error.localizedDescription }
         }
     }
 

@@ -3,76 +3,120 @@
 </h1>
 
 <p align="center">
-  <strong>Test your changes before you push. Run a clean Mac, an Intel Linux tool and a local database from one window.</strong><br>
-  A native workspace for local CI, Tart virtual machines, Linux containers and QEMU PCs.
+  <strong>Give your code a clean Mac to break.</strong><br>
+  Try a fix from Claude Code or Codex, test it in disposable guests, and review the result before you push.
 </p>
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
-  <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
+  <a href="#agent-workspaces">Claude Code &amp; Codex</a> &nbsp; · &nbsp;
   <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
   <a href="#run-a-container">Containers</a> &nbsp; · &nbsp;
   <a href="#choose-a-virtual-machine">Virtual machines</a> &nbsp; · &nbsp;
-  <a href="#clone-a-test-machine">Clones</a> &nbsp; · &nbsp;
-  <a href="docs/workspace.md">User guide</a>
+  <a href="#reference">Reference</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
-  <img src="docs/images/gallery-light.png" alt="Tart Library showing running machines, clone families and resource totals" width="100%">
+  <img src="docs/images/gallery-light.png" alt="The VM gallery groups a QA clone under its macOS base and shows two running desktops with Connect buttons" width="100%">
 </picture>
 
-**New in 0.10** · Give Codex or Claude Code a clean Mac or Linux workspace. Keep editing on your Mac while a disposable guest checks your changes, or try an isolated fix and review the patch before it touches your checkout.
+**Tart Library** is a native Mac app for [Tart](https://tart.run/) virtual machines, Linux containers and local CI. Test an installer on a fresh copy of macOS, run an Intel Linux tool alongside a Redis server, or reconnect to a desktop you started from Terminal.
 
-Run ARM64 and Intel AMD64 Linux containers side by side. Browse OCI tags, open a shell, watch live logs and share a project folder. The app bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple's separate `container` CLI are optional.
-
-Already using [Tart](https://tart.run/)? Your VMs appear in **Local VMs**. Select **Running** to find a VM started from Terminal, then **Connect** to return to its desktop.
+**New in 0.11.0** · [Start a workspace from chat](#agent-workspaces). Pick where your assistant edits, get a run ID back in the conversation, and follow the checks with Tart Library closed.
 
 ## Get started
 
-For the full app, use an Apple silicon Mac with macOS 26 or later and Xcode 26 or later. From the repository root, run the following commands. Skip the Homebrew step if Tart is already installed.
+For the full app, use an **Apple silicon Mac with macOS 26+ and Xcode 26+**. Build from the repository root. Skip the first line if you already have Tart.
 
 ```sh
 brew install openai/tools/tart
 ./scripts/build-app.sh
-open "dist/Tart Library.app"
+open dist
 ```
 
-The first build downloads the Swift dependencies and [verified runtime files](docs/containers.md#build-and-runtime-sources). Later builds reuse the cached kernel and init layer. The VM interface targets macOS 13 and later. Containers and the managed registry require macOS 26 or later.
+Drag **Tart Library.app** into **Applications** and open it there. Connect your assistants after moving the app so their shortcuts point to the installed copy. The first build downloads Swift dependencies and [verifies the Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources).
+
+| Try this first | Where to go |
+| --- | --- |
+| 🖥️ Connect to an existing desktop | **Running → Connect**. Tart Library finds VMs started outside the app. |
+| 🌐 Preview a folder of HTML | **Containers → New… → Use preset → Web server**. [Mount the folder and open your site](#run-a-container). |
+| 🧪 Test uncommitted changes | **Local CI → Add Project**. Review the commands, save, then choose **Quick Test**. |
+| ✨ Ask for a fix in chat | **Local CI → Agent workspaces**. Connect your client once, then [try a command](#agent-workspaces). |
+
+The VM interface targets macOS 13+. Containers and the managed registry require macOS 26+. You can use the library and run local CI without a coding assistant or a GitHub runner.
 
 ## Agent workspaces
 
-<img src="docs/images/agent-workspaces.png" width="100%" alt="Tart Library Agent workspaces with Codex, Hybrid editing and Full CI selected">
+Suppose your importer crashes on an empty file. You want the fix in your checkout and a clean environment for the tests. Open a chat in the project and send **one** of these commands.
 
-**Start with Hybrid.** Open **Local CI → Add Project**, select a trusted Git folder and save its checks. Choose **New task** or **Agent workspaces**, pick **Codex** or **Claude Code**, and describe your change. Your official CLI stays on the Mac. Follow the task in run history, open results or cancel from the same window.
+**Claude Code**
 
-| Mode | Where edits happen | What runs |
-| --- | --- | --- |
-| 💻 **Local** | Your checkout | The CLI’s host tools, subject to its permissions |
-| 🌉 **Hybrid** · default | Your checkout through scoped file tools | Your saved checks on a disposable copy after editing. Full CI is preselected. |
-| 🛡️ **Isolated** | A disposable Mac or Linux guest | Shell commands and tests inside that guest. Review the returned patch before applying it. |
+```text
+/tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
+```
 
-**Already in Claude Code or Codex?** Install the matching skill under **Agent workspaces**, then open a new chat from the project root.
+**Codex**
 
-- Claude Code · `/tart-library Use Hybrid. Edit locally and run Full CI in Tart Library.`
-- Codex · `$tart-library Use Hybrid. Edit locally and run Full CI in Tart Library.`
+```text
+$tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
+```
 
-Skills guide your existing chat. Launch from Tart Library for a new task with restricted project tools. Sign in on your Mac using `codex login` or `claude auth login`. Provider usage limits apply. Review the [workspace guide](docs/agent-workspaces.md) for tool access, environment requirements and patch handling.
+**Look for a run ID.** The shortcut asks your assistant to preview the saved checks and start a separate worker through Tart Library’s local MCP server. The run ID confirms the launch. An ordinary bug report alone leaves the choice of tools to the assistant.
+
+| Mode | Claude Code | Codex | What changes on your Mac |
+| --- | --- | --- | --- |
+| 🌗 **Hybrid** · default | `/tart-hybrid` | `$tart-hybrid` | The worker edits your checkout through scoped file tools. Full CI then tests a snapshot. Edits remain if checks fail. |
+| 🧊 **Isolated** | `/tart-isolated` | `$tart-isolated` | The worker edits a guest copy. Ask it to run tests explicitly. Review the patch before applying it. |
+| 💻 **Local** | `/tart-local` | `$tart-local` | The worker uses its normal CLI tools in your checkout. You choose when to run checks. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-workspaces-dark.png">
+  <img src="docs/images/agent-workspaces.png" width="100%" alt="Agent workspaces shows copyable commands, client sign-in status and an isolated task ready for review">
+</picture>
+
+### Connect once
+
+1. Sign in to your preferred CLI on the Mac with `claude auth login` or `codex login`.
+2. In **Local CI → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
+3. Start a fresh chat in a trusted Git checkout with at least one commit. On first use, review the proposed checks before approving the project. Include the details in your command because the worker receives the task text only.
+
+Ask your assistant to check or cancel a run by ID, even after reopening the chat in the same client and project. For an isolated change, open **Workspace activity → Review changes** to apply or discard the patch.
+
+> [!NOTE]
+> The CLI stays signed in on your Mac. The worker may send prompts, code and tool output to your provider and uses your plan allowance. [How access, checks and cleanup work](docs/agent-workspaces.md)
 
 ## Test before you push
 
-<img src="docs/images/local-ci.png" width="100%" alt="Tart Library Local CI showing a four-step pipeline, test logs and verified cleanup">
+Would your tests still pass without that package you installed six months ago? **Local CI** copies your working files, including uncommitted changes and non-ignored new files, into fresh guests. Each step gets its own copy. The run keeps its logs, reports and a fingerprint of the files it tested.
 
-Choose **Local CI → Add Project**, select a trusted Git checkout, review the detected checks and save. The app includes your uncommitted changes. You can work locally with GitHub monitoring switched off.
+<img src="docs/images/local-ci.png" width="100%" alt="A Full CI run with a Trivy report, ARM64 unit tests, AMD64 Redis integration and a macOS installer check. Cleanup is verified.">
 
-| Choose | What happens |
+| Choose | What runs |
 | --- | --- |
-| ⚡ **Quick Test** | Run the fast checks. Reuse dependency caches and get a fresh guest disk. |
-| 🧪 **Full CI** | Add integration and OS checks. Start disposable databases, run a Linux client or verify an installer on a clean Mac. |
-| 📦 **Release Test** | Run explicit packaging checks and collect their output. Publishing stays separate. |
-| 🛡️ **Scan** | Check the working files with Trivy. Choose Off, Report or Block for automatic scanning in Full CI and Release Test. |
+| ⚡ **Quick Test** | Fast checks with optional dependency caches. |
+| 🧪 **Full CI** | Quick checks plus integration and OS tests. Bring up temporary PostgreSQL or Redis services as needed. |
+| 📦 **Release Test** | Full CI plus explicit packaging steps. Collect the artifacts under **Results**. |
+| 🛡️ **Scan** | A standalone Trivy scan of working files. Choose **Off**, **Report** or **Block** for scans during Full CI and Release Test. |
 
-**One plan, two ways to run it.** Choose **Agent workspaces** to install the bundled Codex or Claude Code skill. Or use the CLI from a registered project folder.
+<details>
+<summary><strong>Try a two-step pipeline for a Node project</strong></summary>
+
+Save this as <code>.tart-ci.yml</code> in a project with a lockfile, a test script and a build script. Review it when you add the project. For a project you already registered, reimport the configuration from its menu.
+
+```yaml
+steps:
+  - name: Unit tests
+    image: node:22-bookworm
+    run: npm ci && npm test
+  - name: Intel Linux build
+    when: full
+    platform: amd64
+    image: node:22-bookworm
+    run: npm ci && npm run build
+```
+
+Quick Test runs the first step on ARM64. Full CI also builds on Linux AMD64 through Rosetta. To preview the saved plan and run a quick check from the project root, use the bundled CLI.
 
 ```sh
 ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
@@ -81,43 +125,43 @@ ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
 "$ci" latest "$PWD"
 ```
 
-Keep the results and discard the test machines. The **Results** button opens logs and artifacts in Finder. For GitHub Actions, the optional **GitHub runner** panel manages a separate on-demand service for explicitly approved repositories. Idle monitoring needs zero service-owned VMs.
+</details>
 
-[Build a pipeline](docs/local-ci.md) · [See this repository’s example](.tart-ci.yml) · [Configure GitHub workers](docs/runner.md) · [Read the assistant skill](skills/tart-library/SKILL.md)
+**What you need** · Local CI uses Xcode’s Python 3 and system Ruby for YAML. Linux checks use the bundled engine. Mac checks also require Node.js, the shared `macos-test-suite` runner and a stopped, clean Tart base with the guest agent and any tools your tests need.
 
-> [!NOTE]
-> Local CI uses Xcode’s Python 3 and system Ruby for YAML. Mac checks also need a stopped, clean base, Tart Guest Agent, Node.js and the shared macos-test-suite runner. Linux checks use the bundled engine. Screenshots use sample data.
+**When GitHub should start the job** · The optional [GitHub runner](docs/runner.md) handles approved Actions jobs on demand. It holds zero worker VMs while idle. A local run leaves GitHub’s required checks unchanged.
+
+[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/tart-library/SKILL.md)
 
 ## Run a container
 
-<img src="docs/images/containers.png" width="100%" alt="Running Nginx container with an AMD64 Rosetta badge, a forwarded port, read-only project mount and live request log">
+Preview a site and watch requests arrive in the same window. Tart Library bundles [Apple Containerization](https://github.com/apple/containerization), a Linux kernel and the guest init system. Docker Desktop and Apple’s separate `container` CLI are optional.
 
-Choose **Containers → New… → Use preset**. Set a name, review the settings and click **Create & Start**. The first start downloads any missing image.
+1. Choose **Containers → New… → Use preset → Web server**.
+2. Drop in the folder containing `index.html`. Mount it read-only at `/usr/share/nginx/html` and keep the default port mapping.
+3. Click **Create & Start**, then **Open in Browser**. Edit the file on your Mac, reload `http://127.0.0.1:8080` and filter **Logs** for `GET`.
 
-| Try | What to do next |
-| --- | --- |
-| 🌐 Web server | Click **Open in Browser** to see Nginx at `http://127.0.0.1:8080`. To preview your site, mount its folder at `/usr/share/nginx/html` before starting. |
-| 🐚 Linux shell | Choose **AMD64 (Intel)**, open **Terminal** and run `uname -m`. Alpine should print `x86_64`. |
-| 🔴 Redis | Connect your Mac app to `127.0.0.1:6379`. Keep database files on the persistent Linux disk. |
-| 📦 Custom image | Enter a public Linux OCI reference, or choose a downloaded image. Configure the command, environment, ports and folders. |
+<img src="docs/images/containers.png" width="100%" alt="Nginx serving a read-only Mac folder on port 8080, with live request logs and an AMD64 Rosetta badge">
+
+<details>
+<summary><strong>Run ARM64 and Intel images side by side</strong></summary>
 
 <p align="center">
   <img src="docs/images/container-catalog.png" width="61%" alt="Image catalog with ARM64 and AMD64 copies of the same Nginx tag">
   <img src="docs/images/container-editor.png" width="37%" alt="Container editor with AMD64 selected for an Alpine shell">
 </p>
 
-### Which architecture should I choose?
+Browse tags in **Containers → Images**. Pull both variants of a tag and use **Run…** to start the selected one. **Automatic** prefers downloaded variants at first start, choosing ARM64 when both are present. **Duplicate Settings…** gives a second container its own disk.
 
-- **Automatic** prefers downloaded variants on first start. When choosing between both architectures, it picks native ARM64. An Intel-only image uses Rosetta.
-- **ARM64** requires an Apple silicon compatible Linux image.
-- **AMD64 (Intel)** runs x86-64 Linux programs through Rosetta on an ARM64 kernel. Choose this to test Intel builds. Translation can be slower and some programs may be incompatible.
+**AMD64 (Intel)** translates x86-64 Linux programs through Rosetta on an ARM64 kernel. Some programs may be slower or incompatible. Try the Linux shell preset with AMD64 selected, open **Terminal** and run `uname -m`. Alpine should print `x86_64`.
 
-Use **Containers → Images** to browse tags and pull either architecture. Both copies can coexist. **Run…** selects the matching architecture. **Duplicate Settings…** creates a separate disk so you can try the other one. [Architecture and Rosetta setup](docs/containers.md#run-an-intel-container)
+[Architecture and Rosetta setup](docs/containers.md#run-an-intel-container)
 
-> [!TIP]
-> **Stop** releases memory and keeps your disk. Running containers stay available after you quit the app. Shared folders default to read-only. Changes to writable Mac folders survive container deletion.
+</details>
 
-The current release supports anonymous registry access and TCP forwarding on Mac loopback. Interactive terminals use Terminal.app and require `/bin/sh` in the image. [Ports, mounts, storage and logs](docs/containers.md)
+**Stop** releases memory and keeps the disk. Manually started containers keep running when you quit the app. Shared folders default to read-only. Edits to writable Mac folders survive container deletion.
+
+Registry pulls support anonymous access. Forwarded ports use TCP on Mac loopback. Interactive shells use Terminal.app and require `/bin/sh` in the image. [Ports, mounts, storage and logs](docs/containers.md)
 
 ## Choose a virtual machine
 
@@ -130,9 +174,9 @@ The current release supports anonymous registry access and TCP forwarding on Mac
 | --- | --- | --- |
 | 🍎 A macOS or ARM Linux desktop | **Virtualize** | A macOS IPSW or ARM64 Linux ISO |
 | 🧩 Intel apps in an ARM guest | **Virtualize → Enable Intel apps** | A compatible guest and Rosetta setup |
-| 💿 An entire x86-64 PC | **Emulate** | An x86-64 ISO and `brew install qemu` |
+| 💿 A complete x86-64 PC | **Emulate** | An x86-64 ISO and `brew install qemu` |
 
-Rosetta translates applications. [QEMU](https://www.qemu.org/) emulates a complete PC, including the processor. Expect slower boot times. [Alpine Linux booted successfully](docs/images/alpine-boot.png). Windows installation is unverified, and the emulated PC lacks TPM and Secure Boot. [Choosing an execution mode](docs/workspace.md#choosing-an-execution-mode)
+Rosetta translates applications. [QEMU](https://www.qemu.org/) emulates the entire PC, including the CPU. Expect slower boot times. [Alpine Linux booted successfully](docs/images/alpine-boot.png). Windows installation is unverified, and the emulated PC lacks TPM and Secure Boot. [Choosing an execution mode](docs/workspace.md#choosing-an-execution-mode)
 
 ## Clone a test machine
 
@@ -141,7 +185,7 @@ Rosetta translates applications. [QEMU](https://www.qemu.org/) emulates a comple
   <img src="docs/images/artwork.png" width="44%" alt="Artwork picker with built-in landscapes and a custom image">
 </p>
 
-1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27 or later, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Tart Library can publish the base and pin its digest.
+1. **Clone a stopped base.** Choose **Standalone** for an independent disk. On macOS 27+, **Stacked** creates a writable overlay backed by an immutable macOS OCI image. Tart Library can publish the base and pin its digest.
 2. **Make it recognizable.** Pick a landscape or drop in your own artwork. The sidebar groups clones under their base. Confirm inferred relationships marked **Likely clone** in Overview.
 3. **Bring in your build.** Use **Send File** with the Tart Guest Agent, or add a folder under **Sharing** and start the VM. [Guest login, clipboard and connections](docs/connections-and-guest-login.md)
 4. **Clean up.** Shut down the test guest and delete its clone. Keep the images backing your remaining stacked clones.

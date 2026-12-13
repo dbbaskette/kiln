@@ -68,8 +68,8 @@ def verify_login(client, cwd):
 def client_command(client, mode, session):
     binary = executable(client)
     if mode == "local":
-        return ([binary, "exec", "--sandbox", "workspace-write", "-"] if client == "codex"
-                else [binary, "-p", "--permission-mode", "acceptEdits"])
+        return ([binary, "exec", "--sandbox", "workspace-write", "--ignore-user-config", "-"] if client == "codex"
+                else [binary, "-p", "--permission-mode", "acceptEdits", "--strict-mcp-config"])
     ci.check(mode in ("hybrid", "isolated"), "Invalid execution mode.")
     server = dict(command="/usr/bin/python3", args=["-I", "-B", SCRIPT, "serve", str(session)])
     if client == "claude":
@@ -244,14 +244,20 @@ def respond(session, method, params):
 def serve(path):
     session = ci.load(path)
     ci.check(session["mode"] in ("hybrid", "isolated"), "Invalid session.")
+    stdio(lambda method, params: respond(session, method, params))
+
+
+def stdio(handler):
     for line in sys.stdin.buffer:
         request = {}
         try:
             ci.check(len(line) <= 2 * LIMIT, "Request too large.")
-            request = json.loads(line)
+            parsed = json.loads(line)
+            ci.check(isinstance(parsed, dict), "Expected JSON-RPC object.")
+            request = parsed
             if "id" not in request:
                 continue
-            result = respond(session, request["method"], request.get("params", {}))
+            result = handler(request["method"], request.get("params", {}))
             response = dict(result=result)
         except Exception as error:
             response = dict(error=dict(code=-32601, message=str(error)[:500]))
@@ -338,7 +344,7 @@ class Workspace(ci.Pipeline):
         with tempfile.TemporaryFile() as prompt, (self.dir / "assistant.log").open("wb") as log:
             prompt.write((instruction + "\n\nTask:\n" + self.task).encode())
             prompt.seek(0)
-            self.proc = sp.Popen(command, cwd=cwd, env=client_env(), stdin=prompt, stdout=log, stderr=log,
+            self.proc = sp.Popen(command, cwd=cwd, env=dict(client_env(), TART_WORKER="1"), stdin=prompt, stdout=log, stderr=log,
                                  start_new_session=True)
 
     def completed(self):
@@ -476,6 +482,7 @@ def dispatch(command, value):
         return clients
     if command != "workspace":
         return review(command, value, sys.stdin.read().strip() if command != "patch" else "")
+    ci.check(not os.environ.get("TART_WORKER"), "Nested workspace launches are disabled.")
     project = project_for(value)
     options = json.load(sys.stdin)
     directory = ci.ROOT / "runs" / uuid.uuid4().hex

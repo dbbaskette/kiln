@@ -1,278 +1,218 @@
-import CryptoKit
 import SwiftUI
 
-enum ExecutionMode: String, Codable, CaseIterable, Identifiable {
-    case local, hybrid, isolated
+enum ExecutionMode: String, CaseIterable, Identifiable {
+    case hybrid, isolated, local
+    static let defaultMode = Self.hybrid
     var id: Self { self }
+    func shortcut(_ client: String) -> String {
+        (client == "claude" ? "/" : "$") + "tart-" + rawValue
+    }
     var symbol: String {
         switch self {
-        case .local: return "laptopcomputer"
         case .hybrid: return "arrow.triangle.branch"
         case .isolated: return "lock.shield"
+        case .local: return "laptopcomputer"
         }
     }
     var summary: String {
         switch self {
-        case .local: return "Edit and run on this Mac."
-        case .hybrid: return "Edit here. Test in guests."
-        case .isolated: return "Work in a guest. Review a patch."
+        case .hybrid: return "Edit locally, then run saved checks in guests."
+        case .isolated: return "Edit and test in a guest. Review a patch."
+        case .local: return "Use local CLI tools. No automatic checks."
         }
     }
-    var notice: String {
+    var color: Color {
         switch self {
-        case .local: return "The CLI can edit your checkout and run local commands. No automatic CI."
-        case .hybrid: return "Edits go directly to your checkout. Saved checks run on a disposable copy."
-        case .isolated: return "Uses this step’s environment with Git and a shell. Only a reviewed patch can change your checkout."
-        }
-    }
-}
-
-struct WorkspaceRequest: Codable {
-    var client = "codex"
-    var mode = ExecutionMode.hybrid
-    var prompt = ""
-    var check = "full"
-    var step = 0
-}
-
-enum AssistantSkill {
-    static func url(_ client: String) -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(client == "codex" ? ".codex" : ".claude")
-            .appendingPathComponent("skills/tart-library/SKILL.md")
-    }
-
-    static func install(_ client: String) throws {
-        guard let skill = Bundle.main.url(forResource: "SKILL", withExtension: "md", subdirectory: "CI") else {
-            throw ContainerIssue("Skill resource missing.")
-        }
-        let destination = url(client)
-        let manager = FileManager.default
-        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let updated = try Data(contentsOf: skill)
-        if manager.fileExists(atPath: destination.path) {
-            let previous = try Data(contentsOf: destination)
-            if previous == updated { return }
-            let digest = SHA256.hash(data: previous).map { String(format: "%02x", $0) }.joined()
-            guard digest == "c54a54073754c25da870c14990e31cb23fcc441f1cc9715e0a9070ab2438ee4a" else {
-                throw ContainerIssue("Custom skill preserved at " + destination.path)
-            }
-            try updated.write(to: destination, options: .atomic)
-        } else {
-            try updated.write(to: destination, options: .withoutOverwriting)
+        case .hybrid: return LibraryTheme.berry
+        case .isolated: return LibraryTheme.mint
+        case .local: return LibraryTheme.violet
         }
     }
 }
 
 struct AgentWorkspace: View {
+    private struct Connection: Decodable {
+        let server: String
+        let skills: Bool
+        var ready: Bool { server == "connected" && skills }
+    }
     @ObservedObject var desk: CIDesk
-    @State private var task = WorkspaceRequest()
-    @State private var available = [String: String]()
+    let query: String
+    @AppStorage("workspaceChatClient") private var client = "claude"
+    @State private var connection: Connection?
+    @State private var login = ""
+    @State private var copied = ""
     @State private var confirm = false
+    @State private var busy = false
     @State private var message = ""
-    @State private var skill = ""
-    @State private var showSkill = false
+    private var name: String { client == "codex" ? "Codex" : "Claude Code" }
     private var project: CIProject? {
         desk.snapshot.projects.first { $0.id == desk.agentProject } ?? desk.snapshot.projects.first
     }
-    private var client: String { task.client == "codex" ? "Codex" : "Claude Code" }
-    private var ready: Bool {
-        guard let project, available[task.client] == "ready", !desk.launching,
-              !task.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              task.prompt.count <= 12000 else { return false }
-        switch task.mode {
-        case .local: return true
-        case .hybrid: return project.supports(task.check)
-        case .isolated: return project.steps.indices.contains(task.step)
-        }
+    private var runs: [CIRun] {
+        desk.snapshot.runs.filter { $0.execution != nil && $0.project == project?.id && $0.matches(query) }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 banner
-                if let project {
-                    composer(project)
-                    if let last = desk.snapshot.runs.first(where: { $0.project == project.id && $0.execution != nil }) {
-                        Button {
-                            desk.select(project.id)
-                            desk.selectedRun = last.id
-                        } label: {
-                            HStack {
-                                Label(last.title, systemImage: "clock.arrow.circlepath").fontWeight(.medium)
-                                Text(last.detail ?? "").lineLimit(1).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(last.patch != nil ? "Review changes" : last.status).foregroundStyle(LibraryTheme.berry)
-                                Image(systemName: "chevron.right")
-                            }.padding(14).contentShape(Rectangle()).modifier(LibraryGlassSurface())
-                        }.buttonStyle(.plain)
-                    }
-                } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "folder.badge.plus").font(.largeTitle).foregroundStyle(LibraryTheme.berry)
-                        Text("Choose a trusted project").font(.title2.bold())
-                        Text("Review the checks for your Git folder. You can reuse them with either assistant.")
-                            .foregroundStyle(.secondary)
-                        Button("Add project…") { desk.add() }.buttonStyle(LibraryPrimaryButtonStyle())
-                    }.padding(28).frame(maxWidth: .infinity).modifier(LibraryGlassSurface())
-                }
-                skills
+                commands
+                activity
                 if let error = desk.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             }.padding(3)
         }
-        .task { await refreshClients() }
-        .onChange(of: project?.id) { _ in task.step = 0; task.check = "full" }
-        .alert("Run \(client) in \(task.mode.rawValue.capitalized) mode?", isPresented: $confirm) {
-            Button("Run task") { if let project, ready { desk.launch(task, project: project) } }
+        .task(id: client) { await refresh(client) }
+        .alert("Connect \(name) to Tart Library?", isPresented: $confirm) {
+            Button("Connect") { Task { await refresh(client, install: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(project?.path ?? "")\n\n\(task.mode.notice)\n\nThe official CLI uses your sign-in and may send code to its provider. Plan limits and any enabled extra usage apply.")
+            Text("Install four personal skills and register the tart-workspaces MCP server for this user. It can launch tasks for registered projects. Client permissions still apply. No task starts during setup.")
         }
-        .alert("Install the tart-library skill?", isPresented: $showSkill) {
-            Button("Install") {
-                do {
-                    try AssistantSkill.install(skill)
-                    message = "Installed for " + (skill == "codex" ? "Codex" : "Claude Code") + ". Start a new chat to use it."
-                } catch { message = error.localizedDescription }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text(AssistantSkill.url(skill).path + "\nCustom instructions are preserved.") }
-    }
-
-    private func refreshClients() async {
-        if desk.preview {
-            available = ["codex": "ready", "claude": "ready"]
-            task.prompt = "Add a regression test for empty projects and verify the fix on a clean Mac."
-            return
-        }
-        do { available = try JSONDecoder().decode([String: String].self, from: await CITool.invoke(["clients"])) }
-        catch { desk.error = error.localizedDescription }
     }
 
     private var banner: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Agent workspaces", systemImage: "sparkles").font(.system(size: 27, weight: .bold, design: .rounded))
-            Text("Sign in on your Mac. Choose where the work happens.").foregroundStyle(.white.opacity(0.9))
+            Text("Start in chat. Follow progress and review changes here.").foregroundStyle(.white.opacity(0.9))
         }.foregroundStyle(.white).padding(.horizontal, 23)
-            .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
             .background {
                 ZStack(alignment: .trailing) {
                     Color(red: 0.075, green: 0.08, blue: 0.21)
-                    GuestLandscape(artwork: .aurora).frame(width: 440)
+                    GuestLandscape(artwork: .aurora).frame(width: 400)
                         .mask(LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing))
                 }.clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
     }
 
-    private func composer(_ project: CIProject) -> some View {
-        VStack(alignment: .leading, spacing: 15) {
+    private var commands: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Picker("Project", selection: Binding(get: { project.id }, set: { desk.agentProject = $0 })) {
-                    ForEach(desk.snapshot.projects) { Text($0.name).tag($0.id) }
-                }.help(project.path)
-                Spacer(minLength: 18)
-                Picker("Assistant", selection: $task.client) {
-                    Text("Codex").tag("codex")
+                Text("Chat commands").font(.title3.bold())
+                Spacer()
+                Picker("Assistant", selection: $client) {
                     Text("Claude Code").tag("claude")
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 225)
+                    Text("Codex").tag("codex")
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 220).disabled(busy)
             }
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(ExecutionMode.allCases) { mode in
-                    modeButton(mode)
+            Text("Open a chat in your project folder. Paste a command and add your task on the same line.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(ExecutionMode.allCases) { mode in
+                command(mode)
+            }
+            Divider()
+            HStack(spacing: 10) {
+                if connection?.ready == true {
+                    Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(LibraryTheme.mint)
+                } else if login == "missing" {
+                    Text("Install the \(name) CLI first.")
+                } else if connection != nil {
+                    Button("Connect \(name)…") { confirm = true }.buttonStyle(CIActionStyle()).disabled(busy)
                 }
-            }
-            HStack(spacing: 13) {
-                Image(systemName: "info.circle").foregroundStyle(LibraryTheme.berry)
-                Text(task.mode.notice).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if login == "login" {
+                    Text(client == "codex" ? "Run codex login in Terminal" : "Run claude auth login in Terminal")
+                        .textSelection(.enabled)
+                } else if login == "ready" {
+                    Label("Signed in", systemImage: "lock.fill").foregroundStyle(.secondary)
+                }
                 Spacer()
-                if task.mode == .hybrid {
-                    Picker("After edits", selection: $task.check) {
-                        if project.supports("quick") { Text("Quick Test").tag("quick") }
-                        Text("Full CI").tag("full")
-                        if project.supports("release") { Text("Release Test").tag("release") }
-                        Text("Trivy scan").tag("scan")
-                    }.frame(maxWidth: 215)
-                } else if task.mode == .isolated {
-                    Picker("Guest", selection: $task.step) {
-                        ForEach(Array(project.steps.enumerated()), id: \.offset) { index, step in
-                            Text((step["image"] as? String ?? "macOS") + " · " + (step["name"] as? String ?? "")).tag(index)
-                        }
-                    }.frame(maxWidth: 275)
-                }
-            }
-            HStack(spacing: 9) {
-                Text("Task").font(.headline)
-                Spacer()
-                if task.prompt.isEmpty {
-                    Button("Review changes") { task.prompt = "Review the project for likely regressions. Report findings without editing files." }
-                    Button("Add tests") { task.prompt = "Add regression coverage for the following behavior: " }
-                    Button("Fix a bug") { task.prompt = "Reproduce this issue, fix it and add a regression test: " }
-                } else {
-                    Button("Clear") { task.prompt = "" }
-                }
-            }.buttonStyle(.bordered).controlSize(.small)
-            TextField("Describe a task, such as adding a regression test for an empty project…",
-                      text: $task.prompt, axis: .vertical)
-                .lineLimit(3...7).textFieldStyle(.plain).padding(13)
-                .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
-                .accessibilityLabel("Task")
-            HStack {
-                if available[task.client] == "missing" {
-                    Label("Install the \(client) CLI to continue.", systemImage: "exclamationmark.triangle")
-                } else {
-                    if available[task.client] == "login" {
-                        Text(task.client == "codex" ? "In Terminal, run codex login" : "In Terminal, run claude auth login")
-                            .textSelection(.enabled)
-                        Button("Recheck") { Task { await refreshClients() } }
-                    } else {
-                        Label(desk.launching ? "A task is in progress" : available.isEmpty ? "Checking sign-in…" : "Signed in on this Mac", systemImage: "lock.fill")
-                            .foregroundStyle(.secondary)
+                if busy { ProgressView().controlSize(.small) }
+                Button("Recheck") { Task { await refresh(client) } }.disabled(busy)
+            }.font(.callout)
+            if !message.isEmpty { Text(message).font(.callout).textSelection(.enabled) }
+            DisclosureGroup("What happens when I send a command?") {
+                Text("Your assistant asks Tart Library to start a separate worker. A run ID confirms the launch. The worker uses your CLI sign-in and may send code to its provider. It reports back in chat. You can ask to check or cancel that run even with this window closed.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 5)
+            }.font(.callout)
+        }.padding(18).modifier(LibraryGlassSurface())
+    }
+
+    private func command(_ mode: ExecutionMode) -> some View {
+        let text = mode.shortcut(client)
+        return HStack(spacing: 12) {
+            Image(systemName: mode.symbol).font(.title3).foregroundStyle(mode.color)
+                .frame(width: 34, height: 34).background(mode.color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(text).font(.system(.body, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                    if mode == .defaultMode {
+                        Text("Default").font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 2)
+                            .foregroundStyle(mode.color).background(mode.color.opacity(0.10), in: Capsule())
                     }
                 }
+                Text(mode.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text + " ", forType: .string)
+                copied = text
+            } label: {
+                Label(copied == text ? "Copied" : "Copy", systemImage: copied == text ? "checkmark" : "doc.on.doc")
+            }.controlSize(.small).accessibilityLabel("Copy " + text)
+        }.padding(.horizontal, 13).padding(.vertical, 9)
+            .background(mode.color.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Workspace activity").font(.title3.bold())
                 Spacer()
-                Button { confirm = true } label: {
-                    Label("Run with \(client)", systemImage: "play.fill")
-                }.buttonStyle(CIActionStyle()).disabled(!ready)
+                if let project {
+                    Picker("Project", selection: Binding(get: { project.id }, set: { desk.agentProject = $0 })) {
+                        ForEach(desk.snapshot.projects) { Text($0.name).tag($0.id) }
+                    }.labelsHidden().fixedSize().help(project.path)
+                }
+                Button("Add project…") { desk.add() }
+            }
+            if project == nil {
+                Text("Register a trusted Git folder here or ask your assistant to review and save its CI plan.").foregroundStyle(.secondary)
+            } else if runs.isEmpty {
+                Text(query.isEmpty ? "Your first chat task will appear here." : "No matching tasks.").foregroundStyle(.secondary)
+            }
+            ForEach(runs.prefix(8)) { run in
+                Button {
+                    desk.select(run.project)
+                    desk.selectedRun = run.id
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: run.active ? "clock" : run.patch != nil ? "doc.text.magnifyingglass" : "terminal")
+                        Text(run.title).fontWeight(.medium)
+                        Text(run.detail ?? "").foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        Spacer()
+                        Text(run.patch != nil ? "Review changes" : run.status).foregroundStyle(LibraryTheme.berry)
+                        Image(systemName: "chevron.right")
+                    }.contentShape(Rectangle()).padding(.vertical, 4)
+                }.buttonStyle(.plain)
             }
         }.padding(18).modifier(LibraryGlassSurface())
     }
 
-    private func modeButton(_ mode: ExecutionMode) -> some View {
-        let selected = mode == task.mode
-        let tint = selected ? LibraryTheme.berry : Color.secondary
-        return Button {
-            task.mode = mode
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: mode.symbol).foregroundStyle(tint).font(.title2)
-                    Text(mode.rawValue.capitalized).font(.headline)
-                    Spacer()
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(tint)
-                }
-                Text(mode.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.padding(13).frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-                .background(tint.opacity(selected ? 0.09 : 0.045), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(tint.opacity(selected ? 0.7 : 0.16), lineWidth: 1.5))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var skills: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("Assistant skills", systemImage: "puzzlepiece.extension").font(.headline)
-                Spacer()
-                ForEach(["codex", "claude"], id: \.self) { id in
-                    Button(id == "codex" ? "Install for Codex…" : "Install for Claude Code…") { skill = id; showSkill = true }
-                        .help("Install or update the Tart Library skill")
-                }
-            }
-            Text("Install the skill to run local checks from an existing chat. Start a new task above to restrict tools.")
-                .font(.callout).foregroundStyle(.secondary)
-            if !message.isEmpty { Text(message).textSelection(.enabled) }
-        }.padding(15).modifier(LibraryGlassSurface())
+    private func refresh(_ selected: String, install: Bool = false) async {
+        guard !busy || !install else { return }
+        message = ""
+        busy = true
+        copied = ""
+        login = ""
+        connection = nil
+        defer { if client == selected { busy = false } }
+        if desk.preview {
+            login = "ready"
+            connection = Connection(server: "connected", skills: true)
+            return
+        }
+        do {
+            let clients = try await CITool.invoke(["clients"])
+            guard selected == client else { return }
+            login = try JSONDecoder().decode([String: String].self, from: clients)[selected] ?? "missing"
+            guard login != "missing" else { return }
+            let result = try await CITool.invoke([install ? "connect" : "connection", selected])
+            guard selected == client else { return }
+            connection = try JSONDecoder().decode(Connection.self, from: result)
+            if install { message = "Open a new chat to load the commands." }
+        } catch { message = error.localizedDescription }
     }
 }
 
