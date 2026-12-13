@@ -1,6 +1,6 @@
-# Linux containers in Tart Library
+# Linux containers in Tart Studio
 
-On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app ships with its own Linux kernel, init system and runtime. You can keep Docker Desktop or Apple's separate container tool installed. Each uses a separate store. Tart Library manages the workloads created here.
+On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app ships with its own Linux kernel, init system and runtime. You can keep Docker Desktop or Apple's separate container tool installed. Each uses a separate store. Tart Studio manages the workloads created here.
 
 ## Preview a website
 
@@ -16,7 +16,7 @@ On an Apple silicon Mac running macOS 26 or later, open **Containers**. The app 
 
 Choose **Containers → New… → Use preset → Linux shell**. Select **AMD64 (Intel)** and click **Create & Start**. Open **Terminal** and run `uname -m` and `cat /etc/apk/arch`. Both should print `x86_64` in this Alpine image.
 
-| Architecture | How Tart Library chooses the image |
+| Architecture | How Tart Studio chooses the image |
 | --- | --- |
 | Automatic | For a pull, check the registry and prefer Linux ARM64, falling back to Linux AMD64. For a new container, use downloaded variants first, preferring ARM64 when both are present. |
 | ARM64 | Require the native Linux ARM64 variant. |
@@ -70,7 +70,7 @@ Build the app before the live tests. The Intel probe requires Rosetta on the hos
 ```sh
 test_root="$(mktemp -d /private/tmp/tart-live.XXXXXX)"
 TART_TEST_CONTAINERS=1 TART_CONTAINER_HOME="$test_root" \
-  TART_CONTAINER_HELPER="$PWD/dist/Tart Library.app/Contents/MacOS/TartContainers" \
+  TART_CONTAINER_HELPER="$PWD/dist/Tart Studio.app/Contents/MacOS/TartContainers" \
   swift test --filter ContainerTests
 ```
 

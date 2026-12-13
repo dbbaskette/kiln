@@ -1,4 +1,4 @@
-# Local CI in Tart Library
+# Local CI in Tart Studio
 
 Use **Local CI → Add Project** to select the root of a trusted Git checkout. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
 
@@ -22,7 +22,7 @@ Choose **All runs** to search local jobs, previous Mac test suite runs, and GitH
 
 ## Define a pipeline
 
-Tart Library recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
+Tart Studio recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
 
 ```yaml
 base: tanzu-brand-golden-gate-base
@@ -60,7 +60,7 @@ artifacts:
 Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 applications via Rosetta. A Mac step accepts either a shell command in `run` or a path in `guest`. A guest script uses the shared suite's read-only source and writable results mounts and writes PASS to `result.txt` on success. Mac resources come from the base. Each step gets a fresh guest and a fresh copy of source, so install dependencies in each step. For a build and test that need the same directory, use a single multiline shell command. Standard shell exit status applies. Use explicit checks for pipelines and background processes.
 
 - Linux checks require the bundled engine on Apple silicon, macOS 26+, an image with `/bin/sh`, and common shell utilities. Each has a disposable 4 GiB sparse disk. Use `$CI_RESULTS` for reports and large outputs. The sidebar hides CI-owned containers to prevent accidental edits.
-- Mac checks require Tart, Node, a stopped test base with Tart Guest Agent, and the shared runner at `~/Projects/macos-test-suite/scripts/tart-test-vm.sh` or `TART_CI_SUITE`. The project’s own Swift build needs a base with full Xcode. Installing Tart Library does not provision Xcode or modify bases.
+- Mac checks require Tart, Node, a stopped test base with Tart Guest Agent, and the shared runner at `~/Projects/macos-test-suite/scripts/tart-test-vm.sh` or `TART_CI_SUITE`. The project’s own Swift build needs a base with full Xcode. Installing Tart Studio does not provision Xcode or modify bases.
 - Jobs have network access. Use trusted repositories and images, synthetic data, and bases without personal sign-ins. Services start on first use, persist through the run and stop during cleanup. Put `services: false` on steps that do not need them. A TCP listener must respond before the step starts. Check application-level readiness in your test if necessary.
 - Use `WEB_HOST` and `WEB_PORT` for a service named web, or the corresponding uppercase name for any other service. Each client gets a temporary port bound to its VM network bridge. The relay accepts traffic from that guest IP. No LAN port is published. This does not isolate a guest from the rest of your network.
 - The postgres preset supplies `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a generated `PGPASSWORD`. Redis uses `REDIS_HOST`, `REDIS_PORT` and a generated `REDIS_PASSWORD` with the default command. Service `env` accepts a string map and `command` accepts an argument array. Never save production credentials in pipeline files.
@@ -75,10 +75,10 @@ The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/triv
 
 ## Coding assistants and Terminal
 
-Open [**Local CI → Agent workspaces**](agent-workspaces.md) to connect Codex or Claude Code. Start tasks in chat with `$tart-hybrid` or `/tart-hybrid`. Use the [general skill](../skills/tart-library/SKILL.md) to inspect pipelines, run checks and summarize failures in your existing chat. Existing custom skills are preserved.
+Open [**Local CI → Agent workspaces**](agent-workspaces.md) to connect Codex or Claude Code. Start tasks in chat with `$tart-hybrid` or `/tart-hybrid`. Use the [general skill](../skills/tart-studio/SKILL.md) to inspect pipelines, run checks and summarize failures in your existing chat. Existing custom skills are preserved.
 
 ```sh
-ci="/Applications/Tart Library.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 "$ci" detect "$PWD"
 "$ci" add "$PWD"
 "$ci" plan "$PWD" full

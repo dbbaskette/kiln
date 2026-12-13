@@ -1,0 +1,816 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct TartStudioApp: App {
+    @NSApplicationDelegateAdaptor(RegistryAppDelegate.self) private var appDelegate
+    @StateObject private var store = LibraryStore()
+    @FocusedValue(\.libraryActions) private var libraryActions
+
+    var body: some Scene {
+        WindowGroup("Tart Studio") {
+            LibraryView()
+                .environmentObject(store)
+                .tint(LibraryTheme.berry)
+                .accentColor(LibraryTheme.berry)
+                .frame(minWidth: 960, minHeight: 640)
+                .onAppear { store.startMonitoring() }
+        }
+        .defaultSize(width: 1280, height: 820)
+        .commands {
+            CommandMenu("Studio") {
+                ForEach(StudioDestination.allCases) { destination in
+                    Button {
+                        libraryActions?.navigate(destination)
+                    } label: {
+                        Label(destination.rawValue, systemImage: destination.icon)
+                    }
+                    .keyboardShortcut(destination.key, modifiers: [.command, .control])
+                    .disabled(libraryActions == nil)
+                }
+                Divider()
+                Button("Studio Guide…") { libraryActions?.guide() }
+                    .disabled(libraryActions == nil)
+            }
+            CommandGroup(replacing: .newItem) {
+                Button(libraryActions?.ci == true ? "Add Project…" : libraryActions?.containers == true ? "New Container…" : "New Virtual Machine…") { libraryActions?.create() }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(libraryActions == nil || store.isBusy)
+                Button("Import Virtual Machine…") { libraryActions?.importVM() }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(libraryActions == nil || store.isBusy)
+                Divider()
+                Button("Refresh library") { libraryActions?.refresh() }
+                    .keyboardShortcut("r", modifiers: .command)
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Search Library") { libraryActions?.search() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(libraryActions == nil)
+            }
+        }
+    }
+}
+
+private struct LibraryActions {
+    let ci: Bool
+    let containers: Bool
+    let refresh: () -> Void
+    let create: () -> Void
+    let importVM: () -> Void
+    let search: () -> Void
+    let navigate: (StudioDestination) -> Void
+    let guide: () -> Void
+}
+
+private struct LibraryActionsKey: FocusedValueKey {
+    typealias Value = LibraryActions
+}
+
+private extension FocusedValues {
+    var libraryActions: LibraryActions? {
+        get { self[LibraryActionsKey.self] }
+        set { self[LibraryActionsKey.self] = newValue }
+    }
+}
+
+final class RegistryAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillTerminate(_ notification: Notification) {
+        if PreferenceFile.load().keepRegistryRunning != true {
+            try? ContainerRuntime.stop(ContainerSpec.registryID)
+        }
+    }
+}
+
+private enum LibraryFilter: String, CaseIterable {
+    case all = "Local VMs"
+    case favorites = "Favorites"
+    case running = "Running"
+    case clones = "Clones"
+    case images = "VM Images"
+    case containers = "Containers"
+    case ci = "Local CI"
+
+    var icon: String {
+        switch self {
+        case .all: return "square.stack.3d.up"
+        case .favorites: return "star"
+        case .running: return "play.circle"
+        case .clones: return "square.on.square"
+        case .images: return "shippingbox"
+        case .containers: return "cube.transparent"
+        case .ci: return "point.3.connected.trianglepath.dotted"
+        }
+    }
+}
+
+enum DetailTab: String, CaseIterable {
+    case overview = "Overview"
+    case general = "General"
+    case compute = "Hardware"
+    case storage = "Storage"
+    case network = "Network"
+    case boot = "Devices"
+    case sharing = "Sharing"
+
+    var icon: String {
+        switch self {
+        case .overview: return "rectangle.grid.1x2"
+        case .general: return "info.circle"
+        case .compute: return "cpu"
+        case .storage: return "internaldrive"
+        case .network: return "network"
+        case .boot: return "power"
+        case .sharing: return "folder"
+        }
+    }
+}
+
+struct LibraryView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @StateObject private var ci: CIDesk
+    @StateObject private var containers: ContainerDesk
+    private let previewContainers: Bool
+    private let sampleLog: String
+    @State private var showGallery: Bool
+    private let resources: LibraryResources
+    init(showGallery: Bool = true, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
+        _ci = StateObject(wrappedValue: previewCI ?? CIDesk())
+        self.sampleLog = sampleLog
+        self.resources = resources
+        self.previewContainers = previewContainers != nil
+        _containers = StateObject(wrappedValue: previewContainers ?? ContainerDesk())
+        _filter = State(initialValue: previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
+        _showGallery = State(initialValue: showGallery)
+    }
+    @State private var filter: LibraryFilter = .all
+    @State private var search = ""
+    @State private var tab: DetailTab = .overview
+    @State private var showCreate = false
+    @State private var cloneVM: VM?
+    @State private var showRename = false
+    @State private var showDelete = false
+    @State private var stopVM: VM?
+    @State private var deleteVM: VM?
+    @State private var renameVM: VM?
+    @State private var showAdvanced = false
+    @State private var showGuide = false
+    @State private var showActivity = false
+    @State private var dismissedOperation: Date?
+    @State private var showImageTools = false
+    @State private var selectedImageID: String?
+    @State private var cloneImage: LibraryImage?
+    @State private var publishVM: VM?
+    @State private var renameName = ""
+    @State private var collapsedFamilies: Set<String> = []
+    @State private var importURL: URL?
+    @State private var showImport = false
+    @State private var importTargeted = false
+    @FocusState private var searchFocused: Bool
+
+    private var filteredMachines: [VM] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.machines.filter { vm in
+            guard vm.isLocal else { return false }
+            let metadata = store.preferences.machines[vm.key]
+            switch filter {
+            case .all: break
+            case .favorites: guard metadata?.favorite == true else { return false }
+            case .running: guard vm.Running else { return false }
+            case .clones: guard store.relationship(for: vm) != nil else { return false }
+            case .images, .containers, .ci: return false
+            }
+            guard !query.isEmpty else { return true }
+            let os = store.operatingSystems[vm.key]
+            let intel = metadata?.wantsIntelApps(linux: os == "linux") == true
+            let engine = vm.isEmulated ? "QEMU emulated x86-64 Intel" : "ARM64 Tart virtualized" + (intel ? " Intel Rosetta x86-64" : "")
+            let fields = [vm.Name, engine, metadata?.displayName, metadata?.purpose, metadata?.note,
+                          store.relationship(for: vm)?.sourceName, os == "darwin" ? "macOS" : os]
+            return fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
+        }.sorted { $0.Name.localizedStandardCompare($1.Name) == .orderedAscending }
+    }
+
+    private func familyRows(_ machines: [VM]) -> [VMFamilyRow] {
+        let parents = Dictionary(uniqueKeysWithValues: machines.compactMap { vm in
+            store.relationship(for: vm).map { (vm.Name, $0.sourceName) }
+        })
+        return VMFamilies.rows(machines, parents: parents, collapsed: search.isEmpty ? collapsedFamilies : [])
+    }
+
+    private func open(_ vm: VM) {
+        var current = vm
+        var seen = Set<String>()
+        while let parent = store.relationship(for: current)?.sourceName, seen.insert(parent).inserted,
+              let ancestor = store.machines.first(where: { $0.isTart && $0.Name == parent }) {
+            collapsedFamilies.remove(parent)
+            current = ancestor
+        }
+        store.selectedID = vm.id
+        tab = .overview
+        showGallery = false
+    }
+
+    private func revealIfReady() {
+        guard let name = store.revealName,
+              let vm = store.machines.first(where: { $0.isLocal && $0.key == name }) else { return }
+        filter = .all
+        search = ""
+        open(vm)
+        store.revealName = nil
+    }
+
+    private func toggleFamily(_ vm: VM) {
+        if collapsedFamilies.contains(vm.Name) { collapsedFamilies.remove(vm.Name) }
+        else { collapsedFamilies.insert(vm.Name) }
+        if !familyRows(filteredMachines).contains(where: { $0.id == store.selectedID }) { store.selectedID = vm.id }
+    }
+
+    private var filteredImages: [LibraryImage] {
+        store.libraryImages.filter {
+            search.isEmpty || $0.preferredReference.localizedCaseInsensitiveContains(search)
+                || $0.cachedReferences.contains(where: { $0.localizedCaseInsensitiveContains(search) })
+        }
+    }
+
+    private var selectedImage: LibraryImage? {
+        store.libraryImages.first { $0.id == selectedImageID }
+    }
+
+    var body: some View {
+        let filteredMachines = self.filteredMachines
+        NavigationSplitView {
+            VStack(spacing: 0) {
+                HStack(spacing: 9) {
+                    Button { showGuide = true } label: {
+                        HStack(spacing: 6) {
+                            PastryMascot(size: 38, artwork: resources.mascot)
+                            HStack(spacing: 4) {
+                                Text("Tart")
+                                Text("Studio").foregroundStyle(
+                                    LinearGradient(colors: [LibraryTheme.berry, LibraryTheme.violet],
+                                                   startPoint: .leading, endPoint: .trailing))
+                            }.font(.system(size: 20, weight: .heavy, design: .rounded))
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Tart Studio guide")
+                        .help("Open the Studio guide and keyboard shortcuts")
+                    Spacer()
+                    if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
+                        ProgressView().controlSize(.mini)
+                    }
+                }.padding(.horizontal, 15).padding(.vertical, 12)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(filter == .ci ? "Search CI runs" : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search VMs", text: $search)
+                        .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .onSubmit {
+                            if filter == .containers, !containers.showImages, let item = containers.matches(search).first {
+                                containers.selection = item.id
+                                searchFocused = false
+                            } else if filter != .images, let match = filteredMachines.first, filteredMachines.count == 1 {
+                                open(match)
+                                searchFocused = false
+                            }
+                        }
+                        .onExitCommand { search = ""; searchFocused = false }
+                        .accessibilityLabel(filter == .ci ? "Search CI runs" : filter == .containers ? (containers.showImages ? "Search images" : "Search containers") : filter == .images ? "Search images" : "Search virtual machines")
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
+                    }
+                }
+                .padding(8)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+                .padding(.horizontal, 14).padding(.bottom, 10)
+                VStack(spacing: 1) {
+                    ForEach(LibraryFilter.allCases, id: \.self) { item in
+                        Button {
+                            filter = item
+                            search = ""
+                            showGallery = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: item.icon).frame(width: 19)
+                                Text(item.rawValue).lineLimit(1)
+                                Spacer()
+                                Text("\(count(for: item))")
+                                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .foregroundStyle(filter == item ? LibraryTheme.berry : Color.primary)
+                            .contentShape(Rectangle())
+                            .background(filter == item ? LibraryTheme.berry.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: filter == item ? .semibold : .regular))
+                        .accessibilityAddTraits(filter == item ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+                Divider()
+                HStack {
+                    Text(filter == .ci ? "Projects" : filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if filter == .ci {
+                        Button("Add…") { ci.add() }.font(.caption)
+                    } else if filter == .containers {
+                        Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
+                            .disabled(!previewContainers && ContainerRuntime.problem != nil)
+                    } else if filter == .images {
+                        Button("Image tools…") { showImageTools = true }.font(.caption)
+                    } else if !collapsedFamilies.isEmpty {
+                        Button("Expand all") { collapsedFamilies.removeAll() }.buttonStyle(.link).font(.caption)
+                    }
+                }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 6)
+                if filter == .ci {
+                    CISidebar(desk: ci)
+                } else if filter == .containers {
+                    ContainerSidebar(desk: containers, search: search)
+                } else if filter == .images {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(store.registryRuntime.state == .running ? .green : .secondary)
+                            .frame(width: 7, height: 7)
+                        Text(registryStatusLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if store.registryRuntimeBusy { ProgressView().controlSize(.mini) }
+                        Button(store.registryRuntime.state == .running ? "Stop" : "Start") {
+                            if store.registryRuntime.state == .running { store.stopRegistry() }
+                            else { store.startRegistry() }
+                        }
+                        .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    Toggle("Keep registry available after quitting", isOn: Binding(
+                        get: { store.preferences.keepRegistryRunning == true },
+                        set: { store.setKeepRegistryRunning($0) }
+                    ))
+                    .font(.caption)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                    .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
+                    if let error = store.registryError, !filteredImages.isEmpty, error != "Registry is stopped." {
+                        Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).textSelection(.enabled)
+                    }
+                    if filteredImages.isEmpty {
+                        // Cached images arrive with Tart's listing, after the VM list.
+                        let loading = store.refreshing && store.libraryImages.isEmpty
+                        emptyState(
+                            loading ? "Loading images…" : "No images yet",
+                            message: loading ? "Reading Tart's image cache."
+                                : store.registryError == nil
+                                ? "Publish a local VM or pull an OCI image to add it here."
+                                : "Cached images still appear here. \(store.registryError ?? "")",
+                            icon: "shippingbox"
+                        )
+                        Button("Show local VMs") { filter = .all; search = "" }
+                            .padding(.bottom, 24)
+                        Spacer(minLength: 0)
+                    } else {
+                        List(selection: $selectedImageID) {
+                            ForEach(filteredImages) { image in
+                                LibraryImageRow(image: image)
+                                    .tag(image.id)
+                                    .contextMenu {
+                                        Button("Clone to local VM…") { cloneImage = image }
+                                    }
+                            }
+                        }
+                        .listStyle(.sidebar)
+                    }
+                } else if !store.hasLoadedInventory {
+                    // The first read takes milliseconds; don't call the library empty before it lands.
+                    Spacer(minLength: 0)
+                } else if filteredMachines.isEmpty {
+                    Text(search.isEmpty ? "No machines in this view" : "No matches")
+                        .font(.callout).foregroundStyle(.secondary).padding(12)
+                    Spacer(minLength: 0)
+                } else {
+                    List(selection: Binding<String?>(
+                        get: { showGallery ? nil : store.selectedID },
+                        set: { id in
+                            guard let id else { return }
+                            store.selectedID = id
+                            showGallery = false
+                        }
+                    )) {
+                        ForEach(familyRows(filteredMachines)) { row in
+                            HStack(spacing: 5) {
+                                if row.hasChildren {
+                                    Button { toggleFamily(row.vm) } label: {
+                                        Image(systemName: search.isEmpty && collapsedFamilies.contains(row.vm.Name) ? "chevron.right" : "chevron.down")
+                                            .font(.system(size: 10, weight: .semibold)).frame(width: 14, height: 28)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Toggle clones of \(row.vm.Name)")
+                                    .disabled(!search.isEmpty)
+                                }
+                                VMRow(vm: row.vm, relationship: store.relationship(for: row.vm),
+                                      preferences: store.preferences.machines[row.vm.key],
+                                      operatingSystem: store.operatingSystems[row.vm.key], isBase: row.hasChildren)
+                            }
+                            .padding(.leading, CGFloat(min(row.depth, 4)) * 16 + (row.hasChildren ? 0 : 19))
+                            .tag(row.id)
+                            .listRowSeparator(.hidden)
+                            .contextMenu { machineMenu(for: row.vm) }
+                            .help(row.vm.Name)
+                        }
+                    }
+                    .listStyle(.inset)
+                    .scrollContentBackground(.hidden)
+                    .onChange(of: store.selectedID) { _ in
+                        tab = .overview
+                        store.loadDetails()
+                    }
+                }
+                Divider()
+                HStack {
+                    Button { showAdvanced = true } label: { Label("Tart commands", systemImage: "terminal") }
+                        .buttonStyle(.plain)
+                    Spacer()
+                    Text(resources.version)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .help("Tart CLI \(store.tartVersion)")
+                }
+                .font(.caption).padding(13)
+            }
+            .overlay {
+                if importTargeted {
+                    RoundedRectangle(cornerRadius: 18).stroke(LibraryTheme.berry, lineWidth: 3)
+                        .padding(5).allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard !store.isBusy, let url = LibraryDrop.importFile(urls) else {
+                    store.errorMessage = "Drop one .tvm file to import a virtual machine."
+                    return false
+                }
+                importURL = url; showImport = true
+                return true
+            } isTargeted: { importTargeted = $0 }
+            .navigationSplitViewColumnWidth(min: 238, ideal: 268, max: 360)
+            .background(.bar)
+        } detail: {
+            if filter == .ci {
+                CIWorkspace(desk: ci, query: search)
+            } else if filter == .containers {
+                ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers)
+            } else if filter == .images, let image = selectedImage {
+                LibraryImageDetailView(image: image) { cloneImage = image }
+            } else if filter == .images {
+                emptyState("Select an image", message: "Choose a cached or published image to see its references.", icon: "shippingbox")
+            } else if showGallery && !filteredMachines.isEmpty {
+                VMGallery(title: search.isEmpty ? filter.rawValue : "Search results",
+                          machines: filteredMachines, select: open, stop: { stopVM = $0 }) { vm in machineMenu(for: vm) }
+            } else if filteredMachines.isEmpty && store.hasLoadedInventory {
+                VStack(spacing: 16) {
+                    if !search.isEmpty {
+                        emptyState("No results", message: "Try another name, note, guest OS, or base VM.", icon: "magnifyingglass")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Clear search") { search = "" }
+                    } else if filter == .all {
+                        emptyState("Create your first VM", message: "Install macOS or Linux, clone an image, or import a Tart archive.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button("Import…", action: importVM)
+                            Button("New VM…") { showCreate = true }.buttonStyle(LibraryPrimaryButtonStyle())
+                        }.disabled(store.isBusy)
+                    } else {
+                        emptyState(filter == .favorites ? "No favorites yet" : filter == .running ? "No VMs running" : "No clones yet",
+                                   message: filter == .favorites ? "Select the star on a VM to keep it here." :
+                                       filter == .running ? "Start a VM from the library to see it here." : "Clone a stopped VM or an image to make a test copy.",
+                                   icon: filter.icon)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Browse local VMs") { filter = .all; showGallery = true }
+                    }
+                }
+            } else if let vm = store.selectedVM, let pc = store.pcs[vm.key],
+                      filteredMachines.contains(where: { $0.id == vm.id }) {
+                PCDetailView(vm: vm, pc: pc, stop: { stopVM = vm }) { machineMenu(for: vm) }
+                    .id(vm.id)
+            } else if let vm = store.selectedVM, vm.isTart, filteredMachines.contains(where: { $0.id == vm.id }) {
+                VMDetailView(vm: vm, tab: $tab, onClone: {
+                    cloneVM = vm
+                }, onPublish: {
+                    publishVM = vm
+                }, onRename: {
+                    renameVM = vm
+                    renameName = vm.Name
+                    showRename = true
+                }, onDelete: { deleteVM = vm; showDelete = true }, onNavigateToBase: { name in
+                    filter = .all
+                    search = ""
+                    if let source = store.machines.first(where: { $0.isLocal && $0.key == name }) { open(source) }
+                })
+                .id(vm.id)
+            } else if store.hasLoadedInventory {
+                emptyState("Select a virtual machine", message: "Choose a VM from the library to see its settings and controls.")
+            } else {
+                Color.clear
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .focusedSceneValue(\.libraryActions, LibraryActions(
+            ci: filter == .ci, containers: filter == .containers, refresh: refreshLibrary,
+            create: {
+                if filter == .ci { ci.add() }
+                else if filter == .containers { containers.new(ContainerRecipe.custom.spec) }
+                else { showCreate = true }
+            }, importVM: importVM, search: { searchFocused = true },
+            navigate: navigate, guide: { showGuide = true }
+        ))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let operation = store.operation, dismissedOperation != operation.startedAt {
+                LibraryOperationStrip(operation: operation, showActivity: { showActivity = true },
+                                      dismiss: { dismissedOperation = operation.startedAt })
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                if filter == .images || filter == .containers || filter == .ci || !showGallery {
+                    Button {
+                        if filter == .images || filter == .containers || filter == .ci { filter = .all; search = "" }
+                        showGallery = true
+                    } label: {
+                        Label("Library", systemImage: "chevron.backward")
+                    }.labelStyle(.titleAndIcon).keyboardShortcut("0", modifiers: .command)
+                        .help("Back to library (⌘0)")
+                } else {
+                    Button { showGallery = false } label: {
+                        Label("Show details", systemImage: "rectangle.split.2x1")
+                    }.keyboardShortcut("0", modifiers: .command)
+                        .disabled(filteredMachines.isEmpty).help("Show details (⌘0)")
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { showActivity = true } label: {
+                    Label("Activity", systemImage: store.operation?.finishedAt == nil && store.operation != nil
+                          ? "arrow.triangle.2.circlepath.circle.fill" : "clock.arrow.circlepath")
+                }.help("Activity and operation progress")
+
+                Button(action: refreshLibrary) { Image(systemName: "arrow.clockwise") }
+                    .help("Refresh library")
+                if filter == .ci {
+                    Button { ci.add() } label: { Label("Add Project", systemImage: "folder.badge.plus") }.labelStyle(.titleAndIcon)
+                } else if filter == .containers {
+                    Button { containers.new(ContainerRecipe.custom.spec) } label: { Label("New Container", systemImage: "plus") }
+                        .labelStyle(.titleAndIcon).disabled(!previewContainers && ContainerRuntime.problem != nil)
+                } else {
+                    Button { importVM() } label: { Label("Import", systemImage: "square.and.arrow.down") }
+                        .help("Import a .tvm file")
+                        .disabled(store.isBusy)
+                    Button { showCreate = true } label: { Label("New VM", systemImage: "plus") }
+                        .labelStyle(.titleAndIcon)
+                        .disabled(store.isBusy)
+                }
+            }
+        }
+        .task { if !previewContainers { await containers.refresh() } }
+        .onChange(of: filter) { _ in selectVisibleItem() }
+        .onChange(of: search) { value in
+            if !value.isEmpty && filter != .images { showGallery = true }
+            selectVisibleItem()
+        }
+        .onChange(of: store.machines) { _ in selectVisibleItem(); revealIfReady() }
+        .onChange(of: store.revealName) { _ in revealIfReady() }
+        .onChange(of: filteredMachines.map(\.id)) { _ in selectVisibleItem() }
+        .onChange(of: store.libraryImages) { _ in
+            if filter == .images { selectVisibleItem() }
+        }
+        .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
+        .sheet(item: $store.artworkVM) { vm in
+            ArtworkPicker(vm: vm, preferences: store.preferences.machines[vm.key]).environmentObject(store)
+        }
+        .sheet(item: $store.loginVM) { vm in GuestLoginSheet(vm: vm).environmentObject(store) }
+        .sheet(isPresented: $showImport) {
+            if let importURL { ImportVMSheet(url: importURL).environmentObject(store) }
+        }
+        .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
+        .sheet(item: $cloneVM) { vm in
+            CloneVMSheet(sourceVM: vm, preferStacked: store.supportsStacking(vm.Name))
+                .environmentObject(store)
+        }
+        .sheet(item: $cloneImage) { image in
+            CloneVMSheet(image: image).environmentObject(store)
+        }
+        .sheet(item: $publishVM) { vm in
+            PublishImageSheet(vm: vm) { reference in
+                filter = .images
+                search = ""
+                selectedImageID = store.libraryImages.first(where: { $0.preferredReference == reference })?.id
+            }
+            .environmentObject(store)
+        }
+        .sheet(isPresented: $showAdvanced) { AdvancedSheet().environmentObject(store) }
+        .sheet(isPresented: $showGuide) {
+            StudioGuide(resources: resources) { destination in
+                showGuide = false
+                navigate(destination)
+            }
+        }
+        .sheet(isPresented: $showActivity) { OperationPanel().environmentObject(store) }
+        .sheet(isPresented: $showImageTools) { ImageToolsSheet().environmentObject(store) }
+        .alert("Rename VM", isPresented: $showRename, presenting: renameVM) { vm in
+            TextField("VM name", text: $renameName)
+            Button("Rename") { store.rename(vm, to: renameName) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Stop \(stopVM?.Name ?? "VM")?", isPresented: Binding(
+            get: { stopVM != nil }, set: { if !$0 { stopVM = nil } }
+        ), presenting: stopVM) { vm in
+            Button("Stop VM", role: .destructive) {
+                if store.machines.contains(where: { $0.id == vm.id && $0.Running }) { store.stopMachine(vm) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Unsaved work may be lost. To shut down gracefully, use Shut Down inside the guest.")
+        }
+        .alert("Delete VM?", isPresented: $showDelete, presenting: deleteVM) { vm in
+            Button("Delete VM", role: .destructive) { store.delete(vm) }
+            Button("Cancel", role: .cancel) {}
+        } message: { vm in
+            Text(vm.isEmulated ? "Move \(vm.Name) and its virtual disk to the Trash? The original installer is kept." : "Delete \(vm.Name) and its disk files? This cannot be undone. Other VMs are kept. Stacked clones may still need the immutable OCI image.")
+        }
+        .alert("Unable to complete action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
+            Button("OK") { store.errorMessage = nil }
+        } message: { Text(store.errorMessage ?? "") }
+    }
+
+    private func navigate(_ destination: StudioDestination) {
+        searchFocused = false
+        search = ""
+        showGallery = true
+        switch destination {
+        case .machines: filter = .all
+        case .containers:
+            containers.showImages = false
+            filter = .containers
+        case .checks, .agents:
+            ci.select(destination == .agents ? "skills" : nil)
+            filter = .ci
+        }
+    }
+
+    private func refreshLibrary() {
+        if filter == .ci { Task { await ci.refresh() } }
+        else if filter == .containers { containers.library(); store.refreshRegistryRuntime(); Task { await containers.refresh() } }
+        else { store.refresh() }
+    }
+
+    private var registryStatusLabel: String {
+        switch store.registryRuntime.state {
+        case .running: return store.registryError == nil ? "Running · localhost:5001" : "Container running"
+        case .stopped: return "Stopped"
+        case .absent: return "Ready to create"
+        case .unavailable: return "Bundled runtime unavailable"
+        }
+    }
+
+    private func count(for filter: LibraryFilter) -> Int {
+        switch filter {
+        case .all: return store.machines.filter(\.isLocal).count
+        case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.key]?.favorite == true }.count
+        case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
+        case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
+        case .images: return store.libraryImages.count
+        case .containers: return containers.items.count
+        case .ci: return ci.snapshot.projects.count
+        }
+    }
+
+    private func selectVisibleItem() {
+        guard filter != .containers && filter != .ci else { return }
+        if filter == .images {
+            if !filteredImages.contains(where: { $0.id == selectedImageID }) {
+                selectedImageID = filteredImages.first?.id
+            }
+        } else {
+            let rows = familyRows(filteredMachines)
+            if !rows.contains(where: { $0.id == store.selectedID }) { store.selectedID = rows.first?.id }
+        }
+    }
+
+    private func emptyState(_ title: String, message: String, icon: String = "desktopcomputer") -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 38)).foregroundStyle(.tertiary)
+            Text(title).font(.headline)
+            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(30)
+    }
+
+    @ViewBuilder
+    private func machineMenu(for vm: VM) -> some View {
+        if vm.isLocal {
+            if vm.Running {
+                Button("Connect") { store.connect(vm) }
+                if vm.isTart {
+                    Button("Send File…") { store.sendFile(to: vm) }.disabled(store.isBusy)
+                    Button("Connection options…") { store.connectionVM = vm }
+                }
+                Button("Stop…") { stopVM = vm }.disabled(store.isBusy)
+            } else {
+                Button(vm.launchTitle) { store.start(vm) }.disabled(store.isBusy)
+            }
+            Button(store.preferences.machines[vm.key]?.favorite == true ? "Remove from Favorites" : "Add to Favorites") {
+                store.toggleFavorite(vm)
+            }
+            ArtworkMenu(vm: vm)
+            Divider()
+            Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running)
+            if vm.isTart {
+                Button("Clone…") { cloneVM = vm }.disabled(store.isBusy || vm.Running)
+                Button("Guest login…") { store.loginVM = vm }
+                Button("Publish to registry…") { publishVM = vm }.disabled(store.isBusy || vm.Running)
+                Button("Export…") { exportVM(vm) }.disabled(store.isBusy || vm.Running)
+            }
+            Button("Show in Finder") {
+                let folder = vm.pcID.map(store.pcStorage.directory) ?? CloneInference.vmRoot.appendingPathComponent(vm.Name)
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            }
+            Divider()
+            Button("Delete…", role: .destructive) { deleteVM = vm; showDelete = true }.disabled(store.isBusy || vm.Running)
+        } else {
+            Button("Clone to local VM…") { cloneVM = vm }
+        }
+    }
+
+    private func importVM() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "tvm")!]
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importURL = url
+        showImport = true
+    }
+
+    private func exportVM(_ vm: VM) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(vm.Name).tvm"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        store.run(["export", vm.Name, url.path], refreshAfter: false)
+    }
+}
+
+private struct VMRow: View {
+    let vm: VM
+    let relationship: CloneRelationship?
+    let preferences: VMPreferences?
+    let operatingSystem: String?
+    let isBase: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            VMEmblem(running: vm.Running, size: 30, operatingSystem: operatingSystem)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(VMIdentity.displayName(vm.Name, preference: preferences?.displayName))
+                        .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    if preferences?.favorite == true {
+                        Image(systemName: "star.fill").font(.caption2).foregroundStyle(.orange).accessibilityLabel("Favorite")
+                    }
+                }
+                HStack(spacing: 4) {
+                    if vm.Running {
+                        Circle().fill(LibraryTheme.mint).frame(width: 6, height: 6)
+                        Text("Running").fixedSize()
+                        if vm.isEmulated || relationship != nil || isBase || preferences?.purpose?.isEmpty == false { Text("·") }
+                    }
+                    if relationship != nil { Image(systemName: "arrow.turn.down.right") }
+                    Text(vm.isEmulated ? "x86-64 · Emulated" : relationship.map { "\($0.isInferred ? "Likely clone of" : "Clone of") \($0.sourceName)" }
+                         ?? (isBase ? "Base VM" : preferences?.purpose ?? (vm.Running ? "" : vm.State.capitalized)))
+                        .lineLimit(1).truncationMode(.middle)
+                }.font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }.padding(.vertical, 5).contentShape(Rectangle())
+    }
+}
+
+private struct LibraryImageRow: View {
+    let image: LibraryImage
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "shippingbox.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 36, height: 36)
+                .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(image.name).lineLimit(1).fontWeight(.medium)
+                Text(image.subtitle)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5)
+    }
+}

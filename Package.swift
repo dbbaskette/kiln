@@ -2,15 +2,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "TartLibrary",
+    name: "TartStudio",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "TartLibrary", targets: ["TartLibrary"]),
+        .executable(name: "TartStudio", targets: ["TartStudio"]),
         .executable(name: "TartRegistryRelay", targets: ["TartRegistryRelay"])
     ],
     targets: [
-        .executableTarget(name: "TartLibrary"),
+        .executableTarget(name: "TartStudio"),
         .executableTarget(name: "TartRegistryRelay"),
-        .testTarget(name: "TartLibraryTests", dependencies: ["TartLibrary"])
+        .testTarget(name: "TartStudioTests", dependencies: ["TartStudio"])
     ]
 )

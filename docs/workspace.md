@@ -1,4 +1,8 @@
-# Tart Library user guide
+# Tart Studio user guide
+
+Click the pastry in the sidebar or choose **Studio → Studio Guide** to switch between tools. Use **⌃⌘1** for virtual machines, **⌃⌘2** for containers, **⌃⌘3** for all CI runs or **⌃⌘4** for agent workspaces.
+
+[Upgrading from Tart Library](../README.md#upgrading-from-tart-library) covers existing installations, skills and data locations.
 
 Open [Local CI](local-ci.md) to test a Git checkout, inspect results or configure Trivy. Use [Agent workspaces](agent-workspaces.md) to connect Claude Code or Codex and start tasks from chat. The GitHub runner is optional.
 
@@ -25,7 +29,7 @@ PC data lives under `~/Library/Application Support/Tart Library/Emulated/<UUID>/
 
 ## Using the gallery
 
-Open **Local VMs** and choose **Gallery** or **List**. The library remembers your choice. Select a card or sidebar row for details. Press **⌘0** to switch views. **⌘F** searches names, descriptions, notes, guest operating systems and clone sources. Press Return to open a single match or Escape to clear the search. Stars stay in this Mac’s Tart Library preferences. Favorites, Running and Clones filter the library. The running count and allocated resources cover all running local guests, even when a filter hides some of them. These are configured resources, not utilization readings.
+Open **Local VMs** and choose **Gallery** or **List**. The library remembers your choice. Select a card or sidebar row for details. Press **⌘0** to switch views. **⌘F** searches names, descriptions, notes, guest operating systems and clone sources. Press Return to open a single match or Escape to clear the search. Stars stay in this Mac’s Tart Studio preferences. Favorites, Running and Clones filter the library. The running count and allocated resources cover all running local guests, even when a filter hides some of them. These are configured resources, not utilization readings.
 
 Use **Start**, **Resume**, or **Connect** directly in either view. The square Stop button asks for confirmation. To avoid losing unsaved changes, shut down from inside the guest instead. The sidebar keeps clone families together. Inferred relationships remain labeled as likely until confirmed.
 
@@ -33,13 +37,13 @@ Use **Start**, **Resume**, or **Connect** directly in either view. The square St
 
 Click the picture in VM details or choose **Artwork…** from a VM’s ellipsis menu. Select one of 12 scenes, click **Choose Image…**, or drop one local image from Finder onto the preview. **Fill** crops the center and **Fit** keeps the whole image visible. Choose **Save** to apply the preview or **Cancel** to leave the current artwork unchanged.
 
-Tart Library stores a resized PNG with a longest edge of up to 1,440 pixels in `~/Library/Application Support/Tart Library/Artwork/`. You can move the original. Switching to **Automatic** or another scene and saving removes an unused copy. The original file stays untouched. Artwork belongs to the local library and follows the VM when renamed in the app. Clones start with their own automatic artwork.
+Tart Studio stores a resized PNG with a longest edge of up to 1,440 pixels in `~/Library/Application Support/Tart Library/Artwork/`. You can move the original. Switching to **Automatic** or another scene and saving removes an unused copy. The original file stays untouched. Artwork belongs to the local library and follows the VM when renamed in the app. Clones start with their own automatic artwork.
 
 ## Creating a workspace
 
 In **New VM**, choose a macOS restore image, an ARM Linux installer, a local source or an OCI image. Light, Developer and Build presets set CPU, RAM and disk together for a fresh install. Review the three numbers before creation. A preset sets disk capacity as well as memory.
 
-The Clone sheet suggests the next available name. You can change it before creating the VM. Local clones retain the guest’s contents, including any signed-in sessions on its disk. They can reference the base’s saved login in the host Keychain. Tart Library clears the display name, notes, favorite, additional disk attachments and forwarded host ports. Copy shared folders only when the new guest should have the same access, including write access. A standalone disk and an OCI-backed stacked disk have different dependencies. Editing the displayed parent leaves the backing image unchanged.
+The Clone sheet suggests the next available name. You can change it before creating the VM. Local clones retain the guest’s contents, including any signed-in sessions on its disk. They can reference the base’s saved login in the host Keychain. Tart Studio clears the display name, notes, favorite, additional disk attachments and forwarded host ports. Copy shared folders only when the new guest should have the same access, including write access. A standalone disk and an OCI-backed stacked disk have different dependencies. Editing the displayed parent leaves the backing image unchanged.
 
 ## Sending a file
 
