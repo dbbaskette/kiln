@@ -58,7 +58,7 @@ func imageLock() throws -> ContainerLock {
     try ContainerLock(paths.root.appendingPathComponent("images.lock"), wait: true)
 }
 
-func runtime(spec: ContainerSpec, log: OutputLog, delivery:SecretDelivery) async throws -> (LinuxContainer,ToolBridge?) {
+func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, delivery:SecretDelivery) async throws -> (LinuxContainer,ToolBridge?) {
     let id = spec.id
     let lock = try imageLock()
     defer { lock.unlock() }
@@ -138,6 +138,9 @@ func runtime(spec: ContainerSpec, log: OutputLog, delivery:SecretDelivery) async
             config.process.environmentVariables.append(entry)
         }
         delivery.apply(to:&config)
+        if let packages {
+            config.mounts.append(.share(source: packages.directory.path, destination: "/kiln-packages", options: ["ro"]))
+        }
         if let tools {
             let target = "/studio-mcp"
             guard !spec.mounts.contains(where:{$0.guest == target || $0.guest.hasPrefix(target+"/")}) else {
@@ -180,7 +183,10 @@ func runContainer(_ id: UUID) async throws {
         let delivery=try SecretDelivery(spec:spec,paths:paths)
         protected = !delivery.entries.isEmpty
         log.protect(delivery.entries.map{$0.1})
-        let preparation = Task { try await runtime(spec: spec, log: log,delivery:delivery) }
+        let packages = spec.sharedPackages == true
+            ? try PackageSession(resources: assets.deletingLastPathComponent()) : nil
+        defer { packages?.close() }
+        let preparation = Task { try await runtime(spec: spec, log: log, packages: packages, delivery: delivery) }
         let cancellation = Task {
             while !Task.isCancelled {
                 if FileManager.default.fileExists(atPath: paths.stopFile(id).path) {
@@ -202,6 +208,12 @@ func runContainer(_ id: UUID) async throws {
         defer { relays.forEach { $0.stop() } }
         try await container.create()
         do {
+            // vmnet publishes the private bridge when the VM is created.
+            // Finish setup before starting the image entry point.
+            if let packages {
+                guard let ip else { throw ContainerIssue("Package sharing needs a guest address.") }
+                try await packages.start(ip: ip)
+            }
             try await container.start()
             let server = try ShellServer(path: paths.shell(id), container: container)
             defer { server.closeListener() }

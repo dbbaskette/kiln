@@ -263,7 +263,7 @@ Press **⌘K** to find a project or tool by name. Try “RAM”, “scan” or �
 | See how much memory Kiln uses and set a budget for Linux jobs | [Resources](docs/workspace.md#find-your-tools) |
 | Save a checkpoint or replay a failure | [Project dashboard](#your-project-dashboard) |
 | Mock an API, trace a request or investigate a regression | [Developer lab](#developer-lab) |
-| Share npm and Maven downloads across builds | [Package Library](#package-library) |
+| Reuse Mac downloads across seven package managers | [Package Library](#package-library) |
 | Compare Trivy reports and manage exceptions | [Security](#security) |
 | Run checks and request an independent code review | [Kiln Verify](#kiln-verify) |
 | Choose which tools an agent, container or VM can call | [MCP tools](#mcp-tools) |
@@ -323,21 +323,22 @@ Open **Manage → Kiln Secrets** to generate a password or import selected names
 
 ### Package Library
 
-**Give every build a clean disk and a head start.** Two projects can use the same Maven release without downloading it twice. In a two-project test on Apple silicon, the first build fetched 76 files from Maven Central. A fresh container served all 76 from the Mac on the second build.
-
-<details>
-<summary><strong>View the Package Library</strong></summary>
+**Fresh VM. Warm cache.** Run a Python test in a disposable container, build a Swift app in a clean macOS clone, or let Gradle reuse a JAR that Maven already fetched on your Mac. Throw away the guest when the job is done. Keep the downloads for next time.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/packages-dark.png">
-  <img src="docs/images/packages.png" alt="Package Library with a shared storage breakdown, npm and Maven version groups, and a filter for Trivy findings" width="100%">
+  <img src="docs/images/packages.png" alt="Kiln Package Library showing Mac cache hits, Kiln storage, bytes reused and seven package filters" width="100%">
 </picture>
 
-</details>
+**npm · Maven · pip · Gradle · SwiftPM · Cargo · Go**
 
-Open **Manage → Package Library** to see public tarballs from Hybrid’s npm lockfile tool and Maven Central downloads from Kiln’s Maven 3.9 pipelines. Search by name, version or advisory ID. Expand a package to copy a coordinate, or sort by size before clearing a cache under **Manage**. **Scan Cache** checks every indexed version in both shared stores for known high and critical vulnerabilities. **Findings** shows exact version matches from saved project and cache reports. An empty list says nothing about unscanned dependencies.
+1. In **Manage → Package Library**, turn on **Use Mac caches for Local CI**. Eligible checks and Hybrid npm lockfile updates connect automatically.
+2. For your own Tart VM, clone or container, enable **Share public packages from this Mac** before starting it. **Connect a guest** gives you a command to paste into the guest shell.
+3. See what came from your Mac, what Kiln downloaded and how much traffic you saved. Search for a dependency, expand its versions or run **Scan Cache** to look for known vulnerabilities with Trivy.
 
-Downloads persist after Kiln quits. The Maven mirror runs only during a build. [See which builds share downloads and how to opt out](docs/local-ci.md#package-library).
+Kiln verifies public artifacts on demand and reads matching downloads in place. Missing files and public Git mirrors live in Kiln’s library. Guests get a temporary connection with no write access to your Mac’s package caches. Clearing Kiln’s downloads leaves your own caches alone.
+
+[Supported sources, guest setup and limits](docs/local-ci.md#package-library)
 
 ### Security
 

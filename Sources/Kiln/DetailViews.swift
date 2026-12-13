@@ -788,6 +788,13 @@ struct SettingsView: View {
                 Text("Softnet exposes these ports on the default outgoing interface, possibly a VPN. Its rules still apply. Use TCP forwarding below for per-port access.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            settingToggle("Share public packages from this Mac", isOn: $runOptions.sharedPackages)
+                .disabled(!runOptions.sharedPackages && (runOptions.network != .shared || runOptions.suspendable))
+                .help("Requires Shared networking and suspension off")
+            if runOptions.sharedPackages {
+                Text("Use Shared networking. In a macOS guest, run . '/Volumes/My Shared Files/KilnPackages/setup.sh' in Terminal. On Linux, source setup.sh from the KilnPackages share.")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             ForwardEditor(ports: $runOptions.forwards, running: vm.Running)
             Text("Kiln forwards TCP while this app and the VM are running. Start the VM from Kiln. The guest service must listen on its network address.")
                 .font(.caption).foregroundStyle(.secondary)

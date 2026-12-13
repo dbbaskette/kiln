@@ -148,6 +148,11 @@ final class GalleryPreviewTests: XCTestCase {
         }
         ci.select("packages")
         let downloads: [(String, String, String, Int64)] = [
+            ("pip", "numpy", "2.3.1", 14_592_813),
+            ("Go", "golang.org/x/text", "v0.22.0", 9_236_442),
+            ("Gradle", "org.jetbrains.kotlin:kotlin-stdlib", "2.2.0", 1_743_720),
+            ("SwiftPM", "apple/swift-argument-parser", "56a2bc5f22e05cce8d3dfddda6112bd7aca01141", 2_400_000),
+            ("Cargo", "serde", "1.0.221", 85_340),
             ("npm", "typescript", "5.9.3", 4_589_310),
             ("npm", "typescript", "5.8.2", 4_232_541),
             ("Maven", "org.springframework:spring-core", "6.2.7", 1_975_421),
@@ -159,11 +164,17 @@ final class GalleryPreviewTests: XCTestCase {
             ("npm", "zod", "4.0.0", 578_981),
             ("npm", "chalk", "5.6.2", 13_493)
         ]
-        ci.previewPackages = PackageInventory(storage: ["npm": 11_450_000, "Maven": 5_717_138],
+        ci.previewPackages = PackageInventory(storage: ["pip": 14_592_813, "npm": 1_656_867, "Maven": 5_717_138, "SwiftPM": 2_400_000, "Cargo": 85_340],
             packages: downloads.enumerated().map { index, entry in
                 .init(kind: entry.0, name: entry.1, version: entry.2, bytes: entry.3,
-                      added: 1797000001 - Double(index * 3600), matches: [])
-            })
+                      added: 1797000001 - Double(index * 3600), matches: [],
+                      localBytes: [1, 2, 5, 6].contains(index) ? entry.3 : 0)
+            }, enabled: true, stats: [
+                "npm": .init(host: 84, hits: 15, downloads: 4, saved: 224_000_000),
+                "Go": .init(host: 18, hits: 0, downloads: 0, saved: 166_255_956),
+                "pip": .init(host: 0, hits: 59, downloads: 1, saved: 860_975_967),
+                "Maven": .init(host: 0, hits: 14, downloads: 19, saved: 15_900_400)
+            ])
         for narrow in [false, true] {
             let size = narrow ? CGSize(width: 960, height: 640) : CGSize(width: 1280, height: 820)
             let root = LibraryView(resources: resources, previewCI: ci)

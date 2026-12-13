@@ -2,6 +2,7 @@
 """Local CI and host CLI workspaces. Run saved pipeline steps in disposable guests."""
 import argparse
 import threading
+import tempfile
 import contextlib
 import fcntl
 import hashlib
@@ -446,9 +447,17 @@ def remove_owned(uid, owner):
     check(not folder.exists(), "The engine did not remove " + uid)
 
 
+def pool():
+    package_library()
+    import shared
+    return shared
+
+
 def package_library():
     sys.dont_write_bytecode = True
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    directory = str(Path(__file__).resolve().parent)
+    if sys.path[0:1] != [directory]:
+        sys.path.insert(0, directory)
     import packages
     return packages
 
@@ -534,6 +543,8 @@ class Pipeline:
         self.source = run / "source"
         self.deadline = None
         self.services = {}
+        self.package_session = None
+        self.package_dir = None
         self.children = {}
         self.cursors = {}
         self.secret = secrets.token_hex(16)
@@ -679,8 +690,14 @@ class Pipeline:
         temporary.replace(self.bridge)
         self.log("Private service connections ready.\n")
 
+    def start_packages(self, peer):
+        if self.package_dir and peer and self.package_session is None:
+            self.package_session = pool().start(ROOT, peer, self.package_dir, self.package_kinds)
+            self.mask.append(self.package_session.token)
+            self.log("Mac package sharing • " + ", ".join(self.package_kinds) + "\n")
+
     def mac_peer(self, output):
-        if not self.pending or self.relays:
+        if (not self.pending or self.relays) and (not self.package_dir or self.package_session):
             return
         for vm in output.iterdir():
             if re.fullmatch("tart-ci-" + self.dir.name[:10] + r"-test-[0-9]+-[0-9]+-[a-f0-9]+", vm.name):
@@ -688,6 +705,7 @@ class Pipeline:
                     ip = sp.check_output(["tart", "ip", vm.name, "--resolver", "agent"], timeout=4,
                                          env=environment(), stderr=sp.DEVNULL, text=True).strip()
                     self.connect(ip)
+                    self.start_packages(ip)
                 except (sp.CalledProcessError, sp.TimeoutExpired):
                     pass
 
@@ -699,7 +717,7 @@ class Pipeline:
         env = {}
         mounts = [mount(self.source, "/source"), mount(output, "/results", False)]
         protected = bool(step.get("secrets"))
-        shared = (not protected and self.config.get("cache", True) and not step.get("scan")
+        shared = (not self.package_dir and not protected and self.config.get("cache", True) and not step.get("scan")
                   and package_library().shared_step(step) and not (self.source / ".mvn/maven.config").exists())
         if (not protected and self.config.get("cache", True)) or step.get("scan"):
             key = cache_key(self.source, self.record["project"], step)
@@ -713,13 +731,22 @@ class Pipeline:
             mounts.append(mount(directory, "/cache", False))
             env.update({k: "/cache/" + v for k, v in CACHE.items()})
             env["CARGO_HOME"] = "/cache/cargo"
-            if not shared:
+            if self.package_dir:
+                if "Go" in self.package_kinds:
+                    env.pop("GOMODCACHE", None)
+                state["cache"] = "Shared • " + ", ".join(self.package_kinds)
+            if not shared and not (self.package_dir and "Maven" in self.package_kinds):
                 env["MAVEN_OPTS"] = "-Dmaven.repo.local=/cache/maven"
         spec = recipe(step["image"], architecture=step.get("platform", "arm64"),
                       memory=step.get("memory", 1024), cpus=step.get("cpus", 2),
                       command=["/bin/sh", "-ec", script(self.config, step, exports=link)],
                       mounts=mounts, environment=[k+"="+v for k, v in env.items()])
         self.bind_secrets(spec, step)
+        if self.package_dir:
+            spec["mounts"].append(mount(self.package_dir, "/kiln-packages"))
+            spec["command"][-1] = self.with_packages(spec["command"][-1], "/kiln-packages")
+            self.run_container(spec, output, state, on_peer=self.start_packages)
+            return
         if not step.get("scan"):
             if shared:
                 package_library().run_maven(self, spec, output, state, ROOT, Relay.bridge, mount)
@@ -769,6 +796,18 @@ class Pipeline:
         finally:
             self.close(uid)
 
+    @staticmethod
+    def with_packages(command, folder):
+        path = shlex.quote(folder+"/setup.sh")
+        setup = (f"set -eu\nkiln_wait=0\nwhile [ ! -f {path} ]; do\n"
+                 '  kiln_wait=$((kiln_wait+1))\n  if [ "$kiln_wait" -gt 90 ]; then echo "Package Library unavailable"; exit 1; fi\n'
+                 f"  sleep 1\ndone\nunset kiln_wait\n. {path}\n")
+        # Keep short-lived capability URLs out of the working copy and collected artifacts.
+        if folder.startswith(MOUNTS):
+            command = command.replace(
+                'cd "$work"\n', 'cd "$work"\nrm -f "./' + Path(folder).name + '/setup.sh"\n', 1)
+        return setup + command
+
     def mac(self, step, output, env, state):
         while True:
             info = agent_status()
@@ -782,7 +821,10 @@ class Pipeline:
         if "guest" in step:
             check((self.source / step["guest"]).is_file(), "Missing Mac guest script.")
         config = self.source / ("ci-" + uuid.uuid4().hex + ".sh")
-        config.write_text(script(self.config, step, mac=True, exports=env))
+        command = script(self.config, step, mac=True, exports=env)
+        if self.package_dir:
+            command = self.with_packages(command, MOUNTS+"/source/"+self.package_dir.name)
+        config.write_text(command)
         command = ["/bin/bash", RUNNER, "--auto", "--project", self.source, "--name",
                    "tart-ci-" + self.dir.name[:10], "--base", base, "--guest", config.name]
         state["base"] = base
@@ -841,6 +883,11 @@ class Pipeline:
                         services.update(self.ready(name, service))
                 self.pending = services if step.get("services", True) else {}
                 env = self.bridge.name if self.pending else None
+                if (self.config.get("cache", True) and not step.get("scan") and not step.get("secrets")
+                        and pool().prefs(ROOT)):
+                    self.package_kinds = pool().selected(step, self.source)
+                    if self.package_kinds:
+                        self.package_dir = Path(tempfile.mkdtemp(prefix=".kiln-", dir=self.source))
                 if state["platform"] == "macos":
                     self.mac(step, output, env, state)
                 else:
@@ -851,6 +898,12 @@ class Pipeline:
                 state.update(status="Cancelled" if isinstance(exc, Cancelled) else "Failed")
                 raise
             finally:
+                if self.package_session:
+                    self.package_session.close()
+                    self.package_session = None
+                if self.package_dir:
+                    shutil.rmtree(self.package_dir, ignore_errors=True)
+                    self.package_dir = None
                 for relay in self.relays:
                     relay.close()
                 self.bridge.unlink(missing_ok=True)
@@ -1137,11 +1190,13 @@ def dispatch(command, value, mode):
         return security_tool().review(value)
     if command == "risk":
         return security_tool().change(value, json.loads(sys.stdin.read(8192)))
+    if command == "package-sharing":
+        return pool().settings(ROOT, value)
     if command == "packages":
         return package_library().inventory(ROOT)
     if command == "clear-packages":
         library = package_library()
-        check(value in library.STORES, "Choose npm or Maven.")
+        check(value in pool().KINDS, "Unknown package source.")
         ROOT.mkdir(parents=True, exist_ok=True)
         with (ROOT / "queue.lock").open("a") as lock:
             try:
@@ -1150,6 +1205,12 @@ def dispatch(command, value, mode):
                 raise Issue("Wait for the current run to finish before clearing packages.")
             check(all(load(p).get("cleaned") for p in (ROOT / "runs").glob("*/run.json")),
                   "Finish or recover active runs before clearing packages.")
+            try:
+                pool().clear(ROOT, value)
+            except BlockingIOError:
+                raise Issue("Stop guests using the Package Library before clearing downloads.")
+            if value not in library.STORES:
+                return dict(cleared=True)
             directory = library.store(ROOT, value)
             if directory.exists():
                 shutil.rmtree(directory)
@@ -1280,7 +1341,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

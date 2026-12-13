@@ -115,8 +115,8 @@ struct StudioTool: Identifiable {
             .manage, "secrets", "Kiln Secrets", "key.fill", "Keychain and grants",
             "tokens passwords environment credentials"),
         .init(
-            .manage, "packages", "Package Library", "shippingbox.fill", "Shared npm and Maven cache",
-            "downloads storage"),
+            .manage, "packages", "Package Library", "shippingbox.fill", "Shared package caches",
+            "downloads storage npm Maven pip Gradle SwiftPM Cargo Go"),
     ]
     static func find(_ id: String?) -> Self? { all.first { $0.id == id } }
     func matches(_ query: String) -> Bool {

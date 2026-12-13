@@ -748,7 +748,17 @@ final class LibraryStore: ObservableObject {
             }
             let bindings = try PortBinding.plan(recovery ? [] : options.forwards)
             try PortBinding.checkAvailable(bindings)
-            let session = bindings.isEmpty ? nil : VMPortSession()
+            let sharing = options.sharedPackages && !recovery && provisioning == nil
+            let session = bindings.isEmpty && !sharing ? nil : VMPortSession()
+            if sharing {
+                guard options.network == .shared, !options.suspendable,
+                      !settings.shares.contains(where: { $0.name == "KilnPackages" }) else {
+                    throw ContainerIssue("Package sharing needs Shared networking, suspension off and the KilnPackages share name available.")
+                }
+                let packages = try PackageSession(resources: Bundle.main.resourceURL)
+                session?.packages = packages
+                args.insert(contentsOf: ["--dir", "KilnPackages:" + packages.directory.path + ":ro"], at: args.count - 1)
+            }
             var bridge: ToolBridge?
             if !recovery, provisioning == nil, let target = ToolCatalog.vm(CloneInference.vmRoot.appendingPathComponent(name)),
                let session = try ToolBridge.open([target]) {

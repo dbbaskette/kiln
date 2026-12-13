@@ -3,6 +3,7 @@ import Foundation
 /// Only forward a VM started by this app, while the launching PID owns its configuration lock.
 @MainActor
 final class VMPortSession {
+    var packages: PackageSession?
     private var task: Task<Void, Never>?
     private var relays = [PortRelay]()
     private(set) var bindings = [PortBinding]()
@@ -26,6 +27,11 @@ final class VMPortSession {
                 guard !Task.isCancelled else { return }
                 if let ip, (try? VMInventory.runningPID(at: folder)) == pid {
                     do {
+                        if let packages {
+                            do { try await packages.start(ip: ip) }
+                            catch { changed(error.localizedDescription) }
+                        }
+                        guard !Task.isCancelled else { return }
                         relays = try PortRelay.start(bindings, ip: ip)
                         self.bindings = bindings
                         message = ""
@@ -48,6 +54,7 @@ final class VMPortSession {
 
     func stop() {
         task?.cancel()
+        packages?.close()
         relays.forEach { $0.stop() }
         relays.removeAll()
         bindings.removeAll()

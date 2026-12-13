@@ -166,6 +166,13 @@ struct ContainerEditor: View {
             HStack {
                 Toggle("Networking", isOn: $spec.network).toggleStyle(.switch)
             }
+            Toggle("Share public packages from this Mac", isOn: Binding(
+                get: { spec.sharedPackages == true }, set: { spec.sharedPackages = $0 ? true : nil }
+            )).disabled(spec.sharedPackages != true && (!spec.network || spec.secretBindings?.isEmpty == false))
+            if spec.sharedPackages == true {
+                Text("In a guest shell, run . /kiln-packages/setup.sh to use the Package Library for public dependencies.")
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             ForwardEditor(ports: $spec.ports, enabled: spec.network)
             if spec.ports.contains(where: { $0.scope != .mac }) {
                 Text("macOS may ask to allow incoming connections for TartContainers. Sharing continues after Kiln quits until you stop this container.")

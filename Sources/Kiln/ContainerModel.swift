@@ -73,6 +73,7 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
     var cpus = 2
     var memory = 512
     var network = true
+    var sharedPackages: Bool?
     var ports: [ContainerPort] = []
     var mounts: [ContainerFolder] = []
     var registry: Bool { id == Self.registryID }
@@ -109,6 +110,14 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
         guard (1...16).contains(cpus), (256...32768).contains(memory) else { return "Choose 1–16 CPUs and 256–32768 MB." }
         guard network || ports.isEmpty else { return "Enable networking or remove the port mappings." }
         if let problem = ContainerPort.problem(ports) { return problem }
+        if sharedPackages == true {
+            guard network, !registry, secretBindings?.isEmpty != false else {
+                return "Package sharing requires networking and a container without Kiln Secrets."
+            }
+            if mounts.contains(where: { $0.guest == "/kiln-packages" || $0.guest.hasPrefix("/kiln-packages/") }) {
+                return "Reserve /kiln-packages for the Package Library."
+            }
+        }
         var destinations = Set<String>()
         for folder in mounts {
             var dir: ObjCBool = false
