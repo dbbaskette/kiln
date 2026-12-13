@@ -20,6 +20,10 @@ Start local runs from the app, Terminal or a connected assistant. The queue seri
 
 Choose **All runs** to search local jobs, previous Mac test suite runs, and GitHub worker records. **Issues** filters unsuccessful runs. The console shows the latest output. **Results** opens that run's folder. Recycled means the GitHub worker was removed. Check the workflow in GitHub for its test result. An old status file alone never counts as a live service.
 
+### Verify and reproduce
+
+[Studio Verify](studio-verify.md) adds a full run with a Trivy report, optional independent review and visual or performance checks. Ordinary Quick, Full and Release runs retain eligible failed source snapshots locally for seven days by default. Review **Resources** to disable retention before testing sensitive projects. Explicit checkpoints persist separately. **Reproduce** tests the saved inputs. A new ordinary run captures current files. Long-running development environments have a separate lease and count against the Linux memory budget.
+
 ## Define a pipeline
 
 Tart Studio recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
@@ -87,7 +91,9 @@ Studio generates temporary Maven settings for official Maven 3.9 image tags. Onl
 
 Other images, steps specifying custom Maven settings or `MAVEN_ARGS`, and projects with `.mvn/maven.config` retain project-scoped caches. Set `cache: false` or turn off dependency caching in **Pipeline** to bypass both public stores. macOS guests and GitHub runner VMs use their own tools.
 
-**Findings** matches the exact package and installed version from each project’s latest saved Trivy scan. Run a new scan to include version details in older reports. A match describes a project report, not a scan of the cached file itself.
+**Scan Cache** builds a temporary CycloneDX inventory from all indexed npm tarballs and Maven releases, even when filtered. Trivy checks known high and critical vulnerabilities in those versions. Studio verifies that every expected name and version appears in the scanner output. Empty inventories and incomplete reports do not replace the baseline. The scanner sees the inventory and its own database. It never mounts or executes the archives. This check excludes project-private caches, registry metadata, the Mac’s own package directories, secrets and malware.
+
+**Findings** matches the exact package and installed version from the latest cache scan and each project’s latest saved Trivy scan. Run a new scan to include version details in older reports. Run **Scan Cache** again after downloads change. A resolved finding may mean a version left the cache.
 
 Use **Manage** to clear npm or Maven downloads for all projects when jobs are idle. This leaves project caches, the Trivy database and your Mac’s own package directories alone. The CLI supports `"$ci" packages`, `"$ci" clear-packages npm` and `"$ci" clear-packages Maven`. The clear commands delete the selected shared downloads immediately.
 
@@ -95,7 +101,22 @@ Use **Manage** to clear npm or Maven downloads for all projects when jobs are id
 
 In Codex run `$tart-scan`, in Claude Code run `/tart-scan`, or use `"$ci" run "$PWD" scan` at the Git root. The CLI returns totals by severity and the first 50 findings, with the full summary in `results/01/findings.json`. The scan works without registration or a test command.
 
-The default is **Off**. **Report** adds a scan before Full CI and Release Test. **Block** also fails the run on any high or critical finding. The separate Scan button works even with automatic scans off. A failed scanner or missing report fails the step.
+Open **Local CI → Security**. Pick a project and choose **Scan now**, use **Scan folder** on a trusted Git checkout without registration, or choose **Package Library** for the shared cache. From a project, **Scan** opens the same view. **Review findings** opens a specific report from run history.
+
+The **Policy** button opens Pipeline. These settings apply to Full CI and Release Test. Quick Test skips scanning. Standalone project scans still evaluate a saved blocking policy.
+
+| Policy | Behavior |
+| --- | --- |
+| **Off** (`off`) | Default. Only run a scan on request. |
+| **Report** (`report`) | Show findings and continue. |
+| **Block new** (`block-new`) | The first completed report establishes a baseline. Stop when an unaccepted finding appears that was absent from the last report. Repeating a blocked scan keeps the regression blocked. |
+| **Block all** (`block`) | Stop on any unaccepted high or critical finding. |
+
+**New** means absent from the previous completed scan for that checkout or the shared cache. The first report lists everything as new. **Existing** means present in both reports, which can include a still-blocking regression. **Resolved** means absent from this report. An incomplete scanner run fails without replacing the comparison. A completed scan that blocks CI still counts as a report.
+
+**Accept risk** on the latest report requires a reason and a future expiration. Decisions apply to this Mac and source, scoped by rule, severity, target, package, installed version and occurrence. Secret findings also use the reported start line when available. No secret values are used for matching. Acceptances expire automatically, can be revoked, and end when the finding disappears. Re-scan to evaluate a changed decision. Completed job outcomes stay unchanged. Cache exceptions never exempt a project.
+
+The CLI also supports `"$ci" scan-cache` and `"$ci" security RUN_ID`. A scan returns counts of changed and blocked findings. Review a report for the full list, including resolved findings. Keep reasons free of sensitive information. Decisions and reports are stored locally in the CI support folder.
 
 The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0) in its own Linux container. It downloads databases and checks the source tree for dependency vulnerabilities, secrets and misconfiguration. The saved findings summary lists file paths, rule IDs, severity, packages and fixes where available. It omits secret matches. This is a [filesystem scan](https://trivy.dev/docs/latest/target/filesystem/). It does not scan Git history, running hosts or arbitrary remote systems. Database and image downloads need network access. Logs and raw test outputs may contain sensitive material. Inspect them before sharing.
 

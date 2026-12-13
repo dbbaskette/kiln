@@ -20,6 +20,8 @@ struct CIStep: Decodable {
     var started, finished: Double?
     var cache, image, vm, base: String?
     var findings, memory, exit: Int?
+    var changes: [String: Int]?
+    var blocked: Int?
 }
 
 struct CIRun: Decodable, Identifiable {
@@ -29,12 +31,18 @@ struct CIRun: Decodable, Identifiable {
     var cleaned: Bool?
     var commit, fingerprint, detail: String?
     var execution, client, patch: String?
+    var path: String?
+    var packageCount: Int?
+    var verification: Verification?
+    var services: [String:String]?
+    var endpoint, route, application, verifyID, verifyStatus: String?
+    var replay: Bool?
     var steps: [CIStep]
-    var local: Bool { ["quick", "full", "release", "scan", "workspace"].contains(mode) }
+    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment"].contains(mode) }
     var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
     var title: String {
         if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
-        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan"][mode] ?? mode
+        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Studio Verify", "environment": "Environment"][mode] ?? mode
     }
     var duration: String {
         guard let finished = finished ?? (active ? Date().timeIntervalSince1970 : nil) else { return "—" }
@@ -92,7 +100,7 @@ enum CITool {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             if process.terminationStatus != 0 {
-                if ["run", "workspace"].contains(args.first ?? ""), (try? JSONDecoder().decode(CIRunResult.self, from: data)) != nil {
+                if ["run", "workspace", "scan-cache", "verify", "merge-check"].contains(args.first ?? ""), (try? JSONDecoder().decode(CIRunResult.self, from: data)) != nil {
                     return data
                 }
                 throw ContainerIssue(String(decoding: data.suffix(1200), as: UTF8.self))
@@ -107,6 +115,8 @@ enum CITool {
 @MainActor
 final class CIDesk: ObservableObject {
     @Published var snapshot = CISnapshot()
+    @Published var studioID: String?
+    @Published var reportID: String?
     @Published var selection: String?
     @Published var selectedRun: String?
     @Published var log = ""
@@ -118,6 +128,10 @@ final class CIDesk: ObservableObject {
     @Published var managing = false
     @Published var agentProject: String?
     @Published var filter = "All"
+    @Published var securityProject: String?
+    @Published var securityRun: String?
+    @Published var scanning = false
+    var previewSecurity: SecurityReport?
     var preview = false
     var previewPackages: PackageInventory?
     private var refreshing = false
@@ -135,6 +149,8 @@ final class CIDesk: ObservableObject {
 
     func select(_ id: String?) {
         if id == "skills", let project { agentProject = project.id }
+        if let project, id != "verify" { studioID = project.id }
+        if let id, snapshot.projects.contains(where: { $0.id == id }) { studioID = id }
         selection = id
         selectedRun = nil
         filter = "All"

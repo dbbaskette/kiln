@@ -117,9 +117,10 @@ struct PipelineEditor: View {
             Picker("Trivy security scan", selection: $security) {
                 Text("Off").tag("off")
                 Text("Report").tag("report")
-                Text("Block").tag("block")
+                Text("Block new").tag("block-new")
+                Text("Block all").tag("block")
             }.pickerStyle(.segmented)
-            Text("Full CI and Release Test can scan for secrets, dependencies and configuration issues. Block stops on high or critical findings.")
+            Text("Full CI and Release Test check high and critical findings. Block new sets a baseline on the first scan and stops regressions until resolved or accepted. Block all stops on every unaccepted finding.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("Cache Linux dependencies and share public npm and Maven downloads", isOn: $cache)
                 .help("View shared downloads in Local CI → Package Library. Other dependency caches are scoped to this project.")

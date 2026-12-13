@@ -67,7 +67,7 @@ struct AgentWorkspace: View {
             Button("Connect") { Task { await refresh(client, install: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Install five personal skills and register the tart-workspaces MCP server for this user. Your first task adds the current Git project automatically. Client permissions still apply. No task starts during setup.")
+            Text("Install seven personal skills and register the tart-workspaces MCP server for this user. Your first task adds the current Git project automatically. Client permissions still apply. No task starts during setup.")
         }
     }
 
@@ -96,12 +96,17 @@ struct AgentWorkspace: View {
                     Text("Codex").tag("codex")
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 220).disabled(busy)
             }
-            Text("Add a task after a workspace command, or paste the scan command on its own.")
+            Text("Copy a command into your chat. For a workspace, add the task you want done.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ForEach(ExecutionMode.allCases) { mode in
                 command(mode.shortcut(client), symbol: mode.symbol, color: mode.color,
                         summary: mode.summary, isDefault: mode == .defaultMode)
             }
+            command((client == "claude" ? "/" : "$") + "tart-review", symbol: "text.magnifyingglass",
+                    color: .indigo, summary: "Review a diff in a fresh session. Add --reviewer same to use one subscription.", standalone: true)
+            command((client == "claude" ? "/" : "$") + "tart-verify", symbol: "checkmark.seal",
+                    color: .green, summary: "Run Full CI, Trivy and your configured review. Add --no-agent for checks only.", standalone: true)
+            Button("Open Studio Verify") { desk.visit("verify", project:project?.id) }.buttonStyle(.link)
             command((client == "claude" ? "/" : "$") + "tart-scan", symbol: "checkmark.shield",
                     color: .blue, summary: "Scan working files with Trivy. No extra AI worker.", standalone: true)
             Divider()

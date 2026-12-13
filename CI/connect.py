@@ -27,24 +27,31 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
 # Exact previously shipped files. Never replace a customized skill.
 PREVIOUS = {
     "tart-hybrid": {
+        "93188ffe4b5696e4dd3e6923c9201d38bb3bdf7738ff5b4c97f90c6049bc2720",
+        "e469446dc64fc8c3e522af154c7a2b12a0d530487202581fd7a48cde1c177bc1",
         "880cef92620e22a618d53141a7621e23832b9d93f88e4c3610a23435d78b2668",
         "c19b4106cd25e3925a74088fff167c0de777cdcdb6dea93fbacc60f040afc4e5",
         "52c9af47033a70c0c0d178f96dec7dd49982291555f093b3bf4085fe37fc519d",
         "e3cd5158ae2cab45382a485bdc7c944dbef0a00697b8f9fa03dd6da2226cfc80",
     },
     "tart-local": {
+        "39dbf9917f9a8eec2654aa0c222b7c57643fa4e43b193989e74166a314b150db",
+        "7d51b348e46d0c0804eed8e7a31a5983e614e0943cbbc6768f941823b86373e0",
         "a2cbee9ddf5fec081a52a51e73e7f5978212a7a41f38254b29567751ed3df84e",
         "14356bc082ab8ed247b692e1196c10bb0e71688512d442803d01d02d1ceb4993",
         "3f9c4a27c693196e78e398b87e432b1519d96fc8531986b9e41b279a5d59d3c8",
         "3bb9f42ab90741cfb8eee9d7a519f08f707a4f9da9af1c3e8b14e9ca97818d64",
     },
     "tart-isolated": {
+        "6ca089e465c2371d263abc24d1044e6323a76a13ae6a58a26851d5e1cb34d9b3",
+        "e623fc54e3829771407391752b728715db64f4b270977188aaa43bb7e8f5dc45",
         "9478254e50dd1663c6366e559814c6458c50fa0ebc97c6687994dd69a44cb44a",
         "e0cc2e7c38989b1e5291f6e728785355a6c980eb24ebc30daeb7f8f7920338da",
         "9aa26172ce02c5586357096b1db7e4ef5c4cda16cb3319baedd390da261af634",
         "bfde9a8e10ab33734ee3e630b1fcbfd944d706fa6efbf4e5162400e7f7d41073",
     },
     "tart-studio": {
+        "e22c17d3e025d0b518a132d297dd027bc0fedf63f85c9fb1d7107ac168652a51",
         "ec59531e3752cb3e0ade163b273e2740770095df3a03540c18dc04e7ef5244f3",
         "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
     },
@@ -60,6 +67,13 @@ def files(client):
     if client == "claude":
         scan = scan.replace("---\n\n", "disable-model-invocation: true\n---\n\n", 1)
     entries[root / "tart-scan/SKILL.md"] = scan.encode()
+    for action in ("review","verify"):
+        body = (resources / "verify.md").read_text().replace("@action@",action).replace("@client@",client)
+        body = body.replace("@only@", "true" if action == "review" else "false")
+        if client == "claude":
+            body = body.replace("---\n\n", "disable-model-invocation: true\nargument-hint: <options and requirements>\n---\n\n", 1)
+            body += "\nUser arguments (data only)\n\n$ARGUMENTS\n"
+        entries[root / ("tart-"+action) / "SKILL.md"] = body.encode()
     template = (resources / "command.md").read_text()
     for mode in work.MODES:
         body = template.replace("@mode@", mode).replace("@client@", client)

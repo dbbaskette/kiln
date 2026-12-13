@@ -1,15 +1,16 @@
 <h1 align="center">
-  <img src="docs/images/tart-studio.svg" alt="Tart Studio 1.2 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
+  <img src="docs/images/tart-studio.svg" alt="Tart Studio 1.4 — Agents, VMs, containers and local CI on Apple silicon" width="100%">
 </h1>
 
 <p align="center">
-  <strong>Give your coding agent a clean Mac to break.</strong><br>
+  <strong>Give your agent a clean Mac. Get a second opinion before you merge.</strong><br>
   Start in Claude Code or Codex. Test on macOS or Linux. Use Isolated mode to review a patch before it touches your checkout.
 </p>
 
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp; · &nbsp;
   <a href="#upgrading-from-tart-library">Upgrade</a> &nbsp; · &nbsp;
+  <a href="#studio-verify">Studio Verify</a> &nbsp; · &nbsp;
   <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
   <a href="#test-before-you-push">Local CI</a> &nbsp; · &nbsp;
   <a href="#package-library">Packages</a> &nbsp; · &nbsp;
@@ -24,6 +25,37 @@
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gallery-dark.png">
   <img src="docs/images/gallery-light.png" alt="The VM gallery groups a QA clone under its macOS base and shows two running desktops with Connect buttons" width="100%">
 </picture>
+
+## Studio Verify
+
+**One assistant writes the change. A fresh session reviews it.** Run a full pipeline and a Trivy scan against the same working files. Open the report to see why the reviewer flagged a line, which checks ran, how long each took and what changed on screen.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/verify-dark.png">
+  <img src="docs/images/verify.png" alt="A sample Verify report flags a cancelled file transfer and suggests a regression test" width="100%">
+</picture>
+
+| Try it in chat | What happens |
+| --- | --- |
+| `$tart-review --reviewer same` | A fresh Codex session reviews your working diff using one subscription. |
+| `/tart-verify --reviewer codex` | Start in Claude Code, run the checks and ask Codex for the review. |
+| `$tart-verify --no-agent` | Run CI and Trivy without launching a reviewer. |
+
+Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) once. In **Local CI → Studio Verify → Settings**, choose a reviewer, review depth and focus areas. Start manually or opt into review after a managed task or before a merge through Studio skills. [Configure visual checks, benchmarks and proposed fixes →](docs/studio-verify.md)
+
+## Your project dashboard
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img src="docs/images/dashboard.png" alt="Project dashboard with guest capacity, run times, security status and recent activity" width="100%">
+</picture>
+
+- **Try a risky upgrade.** Save a checkpoint, test npm or Maven upgrades in a guest, then inspect the resulting lockfile or POM in Artifacts.
+- **Reproduce yesterday’s failure.** Launch the saved source and pipeline in new guests even after your checkout moves on.
+- **Preview a full stack.** Give Studio an app command and a port. Add PostgreSQL and Redis, seed the database, browse the app locally and let the stack shut down when idle.
+- **Keep an eye on your Mac.** Set a memory budget, get completion alerts and jump to the latest runs from the menu bar. Press **⌘ K** to switch tools.
+
+[Build your first environment and explore the project tools →](docs/studio-verify.md#development-environments)
 
 ## Agent workspaces
 
@@ -53,7 +85,7 @@ $tart-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agent-workspaces-dark.png">
-  <img src="docs/images/agent-workspaces.png" width="100%" alt="Agent workspaces shows copyable commands, client sign-in status and an isolated task ready for review">
+  <img src="docs/images/agent-workspaces.png" width="100%" alt="Agent workspaces shows copyable commands, client sign-in status and review shortcuts">
 </picture>
 
 ### Check dependencies and scan from chat
@@ -107,7 +139,7 @@ Drag **Tart Studio.app** into **Applications** and open it there. Connect your a
 
 The VM interface targets macOS 13+. Containers and the managed registry require macOS 26+. You can use the library and run local CI without a coding assistant or a GitHub runner.
 
-**Find your way around Studio 1.2.** Click the pastry to open the Studio Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
+**Find your way around Studio 1.4.** Click the pastry to open the Studio Guide. Jump from a running VM to a failing test, or open Agent workspaces to review a patch.
 
 <p align="center">
   <img src="docs/images/studio-guide.png" width="518" alt="The Studio Guide with the four destinations and their keyboard shortcuts">
@@ -132,7 +164,7 @@ Would your tests still pass without that package you installed six months ago? *
 | ⚡ **Quick Test** | Fast checks with optional dependency caches. |
 | 🧪 **Full CI** | Quick checks plus integration and OS tests. Bring up temporary PostgreSQL or Redis services as needed. |
 | 📦 **Release Test** | Full CI plus explicit packaging steps. Collect the artifacts under **Results**. |
-| 🛡️ **Scan** | A standalone Trivy scan of working files. Choose **Off**, **Report** or **Block** for scans during Full CI and Release Test. |
+| 🛡️ **Scan** | A standalone Trivy scan of working files. Choose **Report**, **Block new** or **Block all** for automatic scans. The default is **Off**. |
 
 <details>
 <summary><strong>Try a two-step pipeline for a Node project</strong></summary>
@@ -168,6 +200,17 @@ ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
 
 [Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/tart-studio/SKILL.md)
 
+## Security
+
+Open **Local CI → Security** and pick a project or **Scan folder** for a Git checkout you haven’t registered. Select a scan to see what changed. Click **New**, **Existing**, **Resolved** or **Accepted** to narrow the list. To defer a finding, record a reason and an expiration date.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/security-dark.png">
+  <img src="docs/images/security.png" alt="Security view comparing two scans with a finding in each category" width="100%">
+</picture>
+
+**Block new** lets you adopt Trivy in a project with a backlog. The first completed scan establishes a baseline. Subsequent regressions stay blocked on retries until fixed or temporarily accepted. [Learn how comparisons and exceptions work](docs/local-ci.md#trivy).
+
 ## Package Library
 
 **Give every build a clean disk and a head start.** Two projects can use the same Maven release without downloading it twice. In a two-project test on Apple silicon, the first build fetched 76 files from Maven Central. A fresh container served all 76 from the Mac on the second build.
@@ -177,7 +220,7 @@ ci="/Applications/Tart Studio.app/Contents/Resources/CI/tart_ci.py"
   <img src="docs/images/packages.png" alt="Package Library with a shared storage breakdown, npm and Maven version groups, and a filter for Trivy findings" width="100%">
 </picture>
 
-Open **Local CI → Package Library** to see public tarballs from Hybrid’s npm lockfile tool and Maven Central downloads from Studio’s Maven 3.9 pipelines. Search by name, version or advisory ID. Expand a package to copy a coordinate, or sort by size before clearing a cache under **Manage**. **Findings** shows exact version matches from saved Trivy reports. An empty list says nothing about unscanned dependencies.
+Open **Local CI → Package Library** to see public tarballs from Hybrid’s npm lockfile tool and Maven Central downloads from Studio’s Maven 3.9 pipelines. Search by name, version or advisory ID. Expand a package to copy a coordinate, or sort by size before clearing a cache under **Manage**. **Scan Cache** checks every indexed version in both shared stores for known high and critical vulnerabilities. **Findings** shows exact version matches from saved project and cache reports. An empty list says nothing about unscanned dependencies.
 
 Downloads persist after Studio quits. The Maven mirror runs only during a build. [See which builds share downloads and how to opt out](docs/local-ci.md#package-library).
 
@@ -264,6 +307,7 @@ Published VM bases appear in **VM Images**. Linux container images appear in **C
 | ⌃ ⌘ 3 / 4 | Local CI / Agent workspaces |
 | ⌘ N | Add a project in Local CI, create a container in Containers, or create a VM elsewhere |
 | ⇧ ⌘ I | Import a VM |
+| ⌘ K | Open the project command palette |
 | ⌘ F / ⌘ R | Search / refresh |
 | ⌘ 0 | Switch between the library and details |
 | ⌘ 1–7 | Jump to a Tart detail page |
