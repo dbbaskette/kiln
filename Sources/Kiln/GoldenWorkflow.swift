@@ -106,10 +106,17 @@ extension LibraryStore {
         catch { errorMessage = error.localizedDescription }
     }
 
-    func copyGolden(_ request: GoldenRequest, name: String) {
+    func copyGolden(_ request: GoldenRequest, name: String, admitted: String? = nil) {
         guard !isBusy, let image = request.image else { return }
         let quick = request.action == .quick
-        let target = quick ? "kiln-quick-" + UUID().uuidString.lowercased() : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = admitted ?? (quick ? "kiln-quick-" + UUID().uuidString.lowercased() : name.trimmingCharacters(in: .whitespacesAndNewlines))
+        if quick, admitted == nil, image.pcID == nil, VMIdentity.operatingSystem(name: image.name) == "darwin" {
+            submitMac(target, action: "Quick Launch · " + image.name) { store in
+                guard store.golden.image(image.key) == image else { store.errorMessage = "Golden Image changed."; return }
+                store.copyGolden(request, name: name, admitted: target)
+            }
+            return
+        }
         if let issue = nameProblem(target) { errorMessage = issue; return }
         let maintenance = request.action == .maintenance
         if request.action != .restore {
@@ -121,10 +128,10 @@ extension LibraryStore {
             // saved credentials and other per-VM settings.
             if quick {
                 run(["clone", image.name, target]) { [self] ok in
-                    guard ok, let identity = Self.identity(target) else { return }
+                    guard ok, let identity = Self.identity(target) else { finishMac(target); return }
                     temporaryGuests[target] = identity
                     revealName = target
-                    run(["run", target]) { if !$0 { self.cleanQuickGuest(target) } }
+                    run(["run", target]) { if !$0 { self.finishMac(target); self.cleanQuickGuest(target) } }
                 }
             } else {
                 clone(source: image.name, as: target, mode: .standalone) { [self] ok in

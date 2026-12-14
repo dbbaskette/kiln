@@ -200,7 +200,7 @@ final class StorageCenter: ObservableObject {
     }
 
     func maintain(_ store: LibraryStore, automatic: Bool = true) {
-        guard !store.isBusy, store.startingVMs.isEmpty, store.pendingSkillChecks.isEmpty else { return }
+        guard !store.isBusy, store.macQueue.isEmpty, store.activeMac == nil, store.startingVMs.isEmpty, store.pendingSkillChecks.isEmpty else { return }
         for vm in store.machines where vm.isLocal && vm.State.lowercased() == "stopped" {
             guard let id = identity(vm,store), var rule = policy.rules[id],
                   store.promotionIssue(vm) == nil, let usage = read(vm,store), let owned = usage.exclusive, owned > 0 else { continue }

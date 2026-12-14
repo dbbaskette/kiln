@@ -152,11 +152,14 @@ struct StudioMenu: View {
     @ObservedObject var store: LibraryStore
     var body: some View {
         Button { jump("activity") } label: {
-            if let operation = store.operation {
+            if !store.macQueue.isEmpty {
+                Label("\(store.macQueue.count) waiting · " + store.macSlots.summary, systemImage: "clock")
+            } else if let operation = store.operation {
                 Label(operation.title + " · " + operation.stage, systemImage:operation.finishedAt == nil ? "clock" : "clock.arrow.circlepath")
             } else { Label("Activity",systemImage:"clock.arrow.circlepath") }
         }
         Divider()
+        Text(store.macSlots.summary)
         Text("\(desk.snapshot.runs.filter(\.inProgress).count) active jobs")
         ForEach(desk.snapshot.runs.prefix(6)) { run in
             Button { jump("job:" + run.id) } label: {

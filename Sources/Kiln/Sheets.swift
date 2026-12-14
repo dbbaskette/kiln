@@ -123,7 +123,7 @@ struct CreateVMSheet: View {
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
                 if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy) }
                 Spacer()
-                Button(step == 2 ? "Create VM" : "Continue") {
+                Button(step == 2 ? (willWait ? "Queue installation" : "Create VM") : "Continue") {
                     if step == 2 { create() } else { step += 1 }
                 }
                     .buttonStyle(.borderedProminent)
@@ -327,8 +327,17 @@ struct CreateVMSheet: View {
         }
     }
 
+    private var willWait: Bool {
+        !emulate && kind == .macOS && (store.macSlots.full || !store.macQueue.isEmpty)
+    }
+
     private var review: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if willWait {
+                Label("Kiln will start the installation automatically when a macOS slot opens. Track or cancel it in Activity.",
+                      systemImage: "clock.badge.checkmark")
+                    .foregroundStyle(LibraryTheme.berry).fixedSize(horizontal: false, vertical: true)
+            }
             reviewRow("Name", name)
             reviewRow("Source", kind?.rawValue ?? "")
             if kind == .localClone || kind == .image {
@@ -425,8 +434,8 @@ struct CreateVMSheet: View {
         // the completion of a dismissed sheet or dismiss another sheet later.
         let library = store
         let target = (emulate ? pc.name : name).trimmingCharacters(in:.whitespacesAndNewlines)
-        library.beginCreation(target)
         if emulate {
+            library.beginCreation(target)
             var machine = pc
             machine.name = target
             let start = startPC
@@ -447,6 +456,7 @@ struct CreateVMSheet: View {
             admin:provisionsAdmin ? adminAccount : nil, start:startAfterCreation)
         let configuration = ["set",target,"--cpu",cpu,"--memory",memory]
         if kind == .localClone || kind == .image {
+            library.beginCreation(target)
             library.clone(source: source, as:target, mode:cloneMode,
                 allowHTTP:kind == .image && (source.hasPrefix("localhost:5001/") || allowHTTPRegistry),
                 includeShares:kind == .localClone && includeShares) { request.finish($0, library) }
@@ -454,13 +464,19 @@ struct CreateVMSheet: View {
             var args = ["create",target,"--disk-size",diskSize]
             if asif { args += ["--disk-format","asif"] }
             args += kind == .linux ? ["--linux"] : ["--from-ipsw",ipsw]
-            library.run(args,refreshAfter:false) { success in
-                guard success else { library.endCreation(false); return }
-                library.run(configuration) { configured in
-                    request.finish(configured,library)
-                    if !configured { library.refresh() }
+            let install = args
+            let perform: @MainActor (LibraryStore) -> Void = { store in
+                store.beginCreation(target)
+                store.run(install, refreshAfter: false) { success in
+                    guard success else { store.endCreation(false); return }
+                    store.run(configuration) { configured in
+                        request.finish(configured, store)
+                        if !configured { store.refresh() }
+                    }
                 }
             }
+            if kind == .macOS { library.submitMac(target, action: "Install", perform: perform) }
+            else { perform(library) }
         }
         dismiss()
     }
@@ -499,7 +515,7 @@ private struct CreationPlan {
             }
         }
         store.endCreation(true)
-        if admin != nil || start { store.startNamedVM(target, provisioning:admin) }
+        if admin != nil || start { store.startNamedVM(target, provisioning:admin, first:kind == .macOS) }
     }
 }
 
