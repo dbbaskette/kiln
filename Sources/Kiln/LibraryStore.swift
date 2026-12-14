@@ -7,6 +7,8 @@ struct ActivityEntry: Identifiable {
     let arguments: [String]
     let output: String
     let status: Int32
+    var storage = false
+    var label: String { (storage ? "" : "tart ") + arguments.joined(separator:" ") }
 }
 
 struct OperationStatus {
@@ -48,6 +50,11 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var hasLoadedInventory = false
     @Published var operatingSystems: [String: String] = [:]
     var settingsDrafts: [String: VMSettingsDraft] = [:]
+    let storage = StorageCenter()
+    @Published var storageBusy = false
+    @Published var storageSelection: VM?
+    @Published var creating: String?
+    @Published var completedVM: String?
     @Published var activity: [ActivityEntry] = []
     @Published var errorMessage: String?
     @Published var busyCount = 0
@@ -206,7 +213,7 @@ final class LibraryStore: ObservableObject {
         guard let vm = selectedVM, vm.isLocal else { return nil }
         return detailsByName[vm.key]
     }
-    var isBusy: Bool { busyCount > 0 }
+    var isBusy: Bool { busyCount > 0 || creating != nil }
     private let registryProxy = RegistryProxy()
     private var registryRequestID = 0
     private var imageRequestID = 0
@@ -273,6 +280,8 @@ final class LibraryStore: ObservableObject {
     }
 
     private func runLocalPass(_ finished: @escaping () -> Void) {
+        // The maintenance helper owns Tart’s config lock. Its PID is not a VM.
+        guard !storageBusy else { finished(); return }
         let enriched = enrichedMachines
         let pcStorage = pcStorage
         let storage = storageIsStale ? nil : allocatedStorage
@@ -295,7 +304,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func runTartPass(_ finished: @escaping () -> Void) {
-        guard startingVMs.isEmpty else {
+        guard startingVMs.isEmpty, !storageBusy else {
             inspectionDeferred = true
             finished()
             return
@@ -361,6 +370,7 @@ final class LibraryStore: ObservableObject {
             let suspendable = pending.union(snapshot.suspendable)
             if suspendableRunningNames != suspendable { suspendableRunningNames = suspendable }
             runningNames = running
+            if !stopped.isEmpty { storage.stopped(stopped, self) }
 
             nativeDetailNames = Set(snapshot.details.keys)
             fetchedDetails = fetchedDetails.filter { local.contains($0.key) && snapshot.details[$0.key] == nil }
@@ -378,6 +388,7 @@ final class LibraryStore: ObservableObject {
 
     /// Starts keeping the library current. Polling runs only while the app is on screen.
     func startMonitoring() {
+        storage.monitor(self)
         guard monitorObservers.isEmpty else { return }
         for name in [NSApplication.didChangeOcclusionStateNotification,
                      NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
@@ -592,7 +603,7 @@ final class LibraryStore: ObservableObject {
     func loadDetails() {
         guard hasLoadedInventory, let vm = selectedVM, vm.isTart,
               !nativeDetailNames.contains(vm.Name), !fetchingDetails.contains(vm.Name) else { return }
-        guard startingVMs.isEmpty else { inspectionDeferred = true; return }
+        guard startingVMs.isEmpty, !storageBusy else { inspectionDeferred = true; return }
         fetchingDetails.insert(vm.Name)
         let name = vm.Name
         Task {
@@ -706,6 +717,13 @@ final class LibraryStore: ObservableObject {
 
     private func run(_ arguments: [String], refreshAfter: Bool = true, bridge: ToolBridge? = nil, portSession: VMPortSession? = nil, onLaunch: ((pid_t) -> Void)?, completion: ((Bool) -> Void)? = nil) {
         guard !arguments.isEmpty else { return }
+        if storageBusy {
+            bridge?.close()
+            portSession?.stop()
+            errorMessage = "Finish storage maintenance first."
+            completion?(false)
+            return
+        }
         if let issue = goldenProblem ?? golden.commandProblem(arguments) ?? (promoting == nil ? nil : "Wait for Golden Image verification to finish.") {
             errorMessage = issue
             bridge?.close()
@@ -722,7 +740,13 @@ final class LibraryStore: ObservableObject {
             return
         }
         busyCount += 1
-        beginOperation("tart \(arguments[0])", stage: "Running…")
+        if let creating, arguments[0] == "set" {
+            operation?.stage = "Configuring \(creating)…"
+            operation?.progress = nil
+        } else {
+            beginOperation(creating.map { "Create • " + $0 } ?? "tart \(arguments[0])",
+                           stage: creating == nil ? "Running…" : arguments[0] == "clone" ? "Cloning disk…" : "Preparing disk and installing…")
+        }
         if completion == nil && ["list", "get", "ip", "pull"].contains(arguments[0]) {
             operation?.retryArguments = arguments
         }
@@ -733,11 +757,42 @@ final class LibraryStore: ObservableObject {
             DispatchQueue.main.async {
                 self.busyCount -= 1
                 self.record(result)
-                self.finishOperation(result.succeeded)
+                if self.creating == nil { self.finishOperation(result.succeeded) }
                 if !result.succeeded { self.errorMessage = result.output.isEmpty ? "Tart exited with status \(result.status)." : result.output }
                 completion?(result.succeeded)
                 if result.succeeded && refreshAfter { self.refresh() }
             }
+        }
+    }
+
+    func beginCreation(_ name: String) {
+        creating = name
+        completedVM = nil
+        beginOperation("Create • " + name,stage:"Beginning setup…")
+    }
+
+    func endCreation(_ success: Bool, key: String? = nil) {
+        guard let name = creating else { return }
+        creating = nil
+        let target = key ?? name
+        if revealName == target { revealName = nil }
+        completedVM = success ? target : nil
+        finishOperation(success)
+        operation?.stage = success ? "\(name) is ready in Local VMs" : "Couldn’t finish creating \(name)"
+        logStorage("Create • " + name, operation?.stage ?? "",success)
+        JobNotice.send("Create • " + name,success:success)
+    }
+
+    func endStorageInspection() {
+        storageBusy = false
+        inspectionDeferred = false
+    }
+
+    func waitForDiskReaders() async throws {
+        let deadline = ContinuousClock.now + .seconds(25)
+        while !tartRefresh.isIdle || !fetchingDetails.isEmpty {
+            guard ContinuousClock.now < deadline else { throw PCError("Disk inspection is busy. Try again shortly.") }
+            try await Task.sleep(for: .milliseconds(100))
         }
     }
 
@@ -994,7 +1049,7 @@ final class LibraryStore: ObservableObject {
                     source: source, pinnedImage: mode == .stacked && source.contains("@sha256:") ? source : nil,
                     includeShares: includeShares)
                 self.preferences.machines[target]?.machineIdentity = Self.identity(target)
-                self.revealName = target
+                if self.creating == nil { self.revealName = target }
                 guard self.savePreferences() else { completion?(false); return }
             }
             completion?(success)
@@ -1003,7 +1058,7 @@ final class LibraryStore: ObservableObject {
 
     private func cloneLocalStacked(_ vm: VM, as name: String, includeShares: Bool, completion: ((Bool) -> Void)?) {
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isBusy else {
+        guard busyCount == 0, creating == nil || creating == target else {
             errorMessage = "Wait for the current Tart operation to finish."
             completion?(false)
             return
@@ -1188,7 +1243,7 @@ final class LibraryStore: ObservableObject {
             preferences.machines[target] = base.cloneSettings(
                 source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
             preferences.machines[target]?.machineIdentity = Self.identity(target)
-            revealName = target
+            if creating == nil { revealName = target }
             guard savePreferences() else { return }
             success = true
         }
@@ -1246,7 +1301,7 @@ final class LibraryStore: ObservableObject {
                     self.preferences.machines[name] = settings
                 }
                 self.savePreferences()
-                self.revealName = target
+                if self.creating == nil { self.revealName = target }
             }
         }
     }

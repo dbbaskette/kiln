@@ -982,10 +982,21 @@ class Pipeline:
         self.save()
         self.log(f"Source {commit} • worktree {fingerprint[:12]}\n")
 
+    def check_storage(self):
+        policy = load(ROOT / "storage-policy.json", {})
+        minimum = policy.get("reserve", 0)
+        check(type(minimum) is int and 0 <= minimum <= 10000, "Invalid storage reserve.")
+        if minimum:
+            for folder in (ROOT, STORE, Path(os.environ.get("TART_HOME", HOME / ".tart"))):
+                if folder.exists():
+                    check(shutil.disk_usage(folder).free >= minimum * 1024**3,
+                          f"Below the {minimum} GiB free-space reserve. Review Storage in Kiln.")
+
     def run(self):
         outcome = "Failed"
         lock = (ROOT / "queue.lock").open("a")
         try:
+            self.check_storage()
             self.capture()
             while True:
                 self.watch()

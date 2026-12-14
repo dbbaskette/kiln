@@ -397,20 +397,31 @@ struct MacBuilder: View {
   }
   private func run(_ build: Bool) {
     var args = inputs
-    if build { args["identity"] = preview?.identity }
+    if build {
+      guard !store.isBusy else { message = "Wait for the current operation to finish."; return }
+      args["identity"] = preview?.identity
+      let library = store
+      library.beginCreation(name)
+      library.operation?.stage = "Provisioning a private clone…"
+      Task {
+        defer { library.refresh() }
+        do {
+          let result = try await DiscoveryAPI.call("build",args,as:DiscoveryAPI.Message.self)
+          library.endCreation(true)
+          library.operation?.detail = result.message
+        } catch {
+          library.endCreation(false)
+          library.errorMessage = error.localizedDescription
+        }
+      }
+      return
+    }
     busy = true
-    message = build ? "Building \(name)… See What’s Running for activity." : ""
+    message = ""
     Task {
       defer { busy = false }
       do {
-        if build {
-          message = try await DiscoveryAPI.call("build", args, as: DiscoveryAPI.Message.self)
-            .message
-          preview = nil
-          store.refresh()
-        } else {
-          preview = try await DiscoveryAPI.call("prepare", args, as: Preparation.self)
-        }
+        preview = try await DiscoveryAPI.call("prepare", args, as: Preparation.self)
       } catch { message = error.localizedDescription }
     }
   }

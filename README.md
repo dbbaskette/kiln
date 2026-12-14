@@ -24,6 +24,7 @@
 
 <p align="center">
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
+  <a href="#storage">Storage</a> &nbsp; · &nbsp;
   <a href="#golden-images">Golden Images</a> &nbsp; · &nbsp;
   <a href="#linux-containers">Containers</a> &nbsp; · &nbsp;
   <a href="#kiln-stacks">Stacks</a> &nbsp; · &nbsp;
@@ -76,6 +77,20 @@
 
 </details>
 
+## Storage
+
+**How much space would you actually get back?** Two clones can each show 40 GB on disk while sharing nearly every block. Open **VMs → Storage** to see which bytes belong to one machine, which are shared and where the rest of your Mac’s space is going.
+
+![Kiln Storage dashboard with exclusive and shared disk space, free space and cleanup suggestions](docs/images/storage.png)
+
+- **Review a disk** and choose **Analyze** to preview a rebuild. **Reclaim Space** checks the guest data and keeps the original if a replacement would cost more space. The VM keeps its full disk capacity.
+- **Follow dependencies** back to base images, check growth over time and set alerts for a busy development VM. Golden Images stay protected. Work on a maintenance clone instead.
+- **Make room for CI** with a free-space reserve, review old installers and interrupted jobs, or scan the stopped local registry for orphaned blobs. Cache budgets prompt a review.
+
+**New in 2.4** · Start creating a VM and the setup sheet gets out of the way. Keep browsing, then open **Activity** with **⌘⇧A** to check progress or jump to the new VM. Turn on **Notify when away** for a macOS notification when a creation or storage job finishes or needs attention. Leave Kiln running while it works.
+
+[Storage guide, disk formats and scratch space requirements →](docs/storage.md)
+
 ## Kiln Stacks
 
 **New in 2.1** · Open a Compose project, start its services and give a disposable Mac a private connection to them. No Docker daemon is needed for prebuilt images. Your existing Compose services stay in place. Add a Mac under `x-kiln` when you need one.
@@ -117,7 +132,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.3.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.3.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.3.0/Kiln-2.3.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.3.0/Kiln-2.3.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.3.0/SHA256SUMS)
+**[Download Kiln 2.4.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.0/Kiln-2.4.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.0/Kiln-2.4.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.0/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 

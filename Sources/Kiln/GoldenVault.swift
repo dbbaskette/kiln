@@ -289,17 +289,9 @@ struct GoldenVault {
         var result = Usage()
         for name in image.files {
             let file = dir.appendingPathComponent(name)
-            var info = stat()
-            guard lstat(file.path, &info) == 0 else { return nil }
-            let allocated = Int64(info.st_blocks) * 512
-            result.total += allocated
-            var attrs = attrlist()
-            attrs.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
-            attrs.forkattr = attrgroup_t(ATTR_CMNEXT_PRIVATESIZE)
-            var buffer = [UInt8](repeating: 0, count: 12)
-            let status = getattrlist(file.path, &attrs, &buffer, 12, UInt32(FSOPT_ATTR_CMN_EXTENDED))
-            let size = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: Int64.self) }
-            if status == 0, buffer[0] == 12, size >= 0, size <= allocated, let count = result.exclusive {
+            guard let disk = DiskFootprint.read(file) else { return nil }
+            result.total += disk.allocated
+            if let size = disk.exclusive, let count = result.exclusive {
                 result.exclusive = count + size
             } else { result.exclusive = nil }
         }

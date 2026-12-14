@@ -730,6 +730,7 @@ struct SettingsView: View {
                 storageMetric("Guest capacity", vm.diskCapacityLabel)
                 storageMetric("On this Mac", VMStorageUsage.format(store.allocatedStorage[vm.Name]))
             }
+            Button("Review storage & reclaim space…") { store.storageSelection = vm }.disabled(store.isBusy)
             Label(store.diskLayouts[vm.Name]?.label ?? "Unknown disk backing", systemImage: "internaldrive")
                 .font(.subheadline).foregroundStyle(.secondary)
             if store.diskLayouts[vm.Name] == .stacked {

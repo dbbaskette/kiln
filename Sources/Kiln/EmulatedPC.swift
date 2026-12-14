@@ -182,6 +182,10 @@ struct PCStorage {
         guard processID(pc) == nil, let prefix else { throw PCError("The PC is running or QEMU is unavailable.") }
         guard try read(pc.id) == pc else { throw PCError("The settings changed. Refresh the library and try again.") }
         let folder = directory(pc.id)
+        let gate = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard gate >= 0 else { throw PCError("Cannot open the PC folder.") }
+        defer { close(gate) }
+        guard flock(gate, LOCK_EX | LOCK_NB) == 0 else { throw PCError("Disk maintenance is active.") }
         let log = folder.appendingPathComponent("last-run.log")
         try Data().write(to: log, options: .atomic)
         let output = try FileHandle(forWritingTo: log)
@@ -207,7 +211,7 @@ extension LibraryStore {
         defer { busyCount -= 1 }
         let storage = pcStorage
         try await Task.detached(priority: .userInitiated) { try storage.create(pc) }.value
-        revealName = pc.key
+        if creating == nil { revealName = pc.key }
         refreshLocalState()
         if start { startPC(pc) }
     }
