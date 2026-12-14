@@ -87,7 +87,7 @@ x-kiln:
       depends_on: [web]
 ```
 
-Choose **Stacks → Templates → Integration check** for a first run without a VM base. Watch nginx turn healthy, then see Alpine fetch a page by service name. The check finishes and both guests disappear. Turn on **Trivy** to scan the exact images before launch.
+Choose **Stacks → Templates → Integration check** for a first run without a VM base. Watch nginx turn healthy, then see Alpine fetch a page by service name. The check finishes and both guests disappear. Turn on **Trivy** to scan the exact images before launch. Build a recipe visually, inspect the live dependency map, trace an HTTP endpoint, or reuse the integration check in **Local CI**, **Hybrid** and **Kiln Verify**.
 
 **[Explore Stacks](docs/stacks.md)** · [Compose compatibility](docs/stacks.md#what-works-in-21) · [CLI and CI examples](docs/stacks.md#cli-local-ci-and-assistants)
 

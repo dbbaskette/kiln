@@ -58,9 +58,19 @@ Review writable paths, resource requirements, images and permissions. Start the 
 cat "/Volumes/My Shared Files/KilnStack/services.json"
 ```
 
-Use the returned address under `web` and `80` with `curl http://ADDRESS:PORT/`. Kiln forwards each declared TCP port through a relay restricted to the guest’s IP on its virtual bridge. `expose` alone works for this link. Remove `ports` to omit the Mac listener. The Mac listener always uses loopback. Container peers use their service names on one private network, even across a single service restart. The VM uses the address book. Linux VMs may need to mount the shared directory first.
+Use the returned address under `web` and `80` with `curl http://ADDRESS:PORT/`. Kiln forwards each declared TCP port through a relay restricted to the guest’s IP on its virtual bridge. `expose` alone works for this link. Remove `ports` to omit the Mac listener. The Mac listener defaults to loopback. Turn on **Share on LAN** for a specific port at launch to allow access from your local network. Container peers use their service names on one private network, even across a single service restart. The VM uses the address book. Linux VMs may need to mount the shared directory first.
 
 **Stop** removes the stack’s guest disks. The base, project files and named volumes stay on the Mac. Choose **Snapshot volumes** while stopped to save a copy. Restore requires a matching plan, retains the previous data, and does not rewind VM disks, bind mounts or running processes. A named volume starts empty, including when mounted over image contents. To use a Tart stacked disk on a supported Mac, set `clone: stacked` and specify a pinned OCI base such as `localhost:5001/mac@sha256:…` with the full digest. The default creates a disposable standalone clone.
+
+## Visual editing and diagnostics
+
+Choose **Stacks → Templates → Build visually** to add containers or stopped Tart bases, set their memory and ports, and choose a dependency for each. Kiln generates a new editable draft. The YAML editor handles existing recipes. Select a node in the dependency map to focus its details. Branch previews and live status use the same map.
+
+The eight starters include a web server, integration test, Mac client, Spring Boot, Next.js, FastAPI, Kafka and an agent test. Adapt the app commands to your repository. The database starters expect a disposable URL-safe DB_PASSWORD in a local .env. Keep it out of Git. App templates bind the project read-only, including ignored files, and copy it into the guest.
+
+Select **Observe HTTP** on one published service and open its separate loopback HTTP gateway. For a registered project, **Develop → Observe** shows method, response status and latency for requests through that gateway. Configure **Mock** or telemetry before launch. Use the mock URL shown for each guest to reach the fixture server. A Mac guest also gets it in the shared address book. Tracing does not capture arbitrary connections between services.
+
+**Share on LAN** binds a selected TCP mapping to private en interfaces in addition to loopback. Anyone on that network may connect. Only share services with appropriate authentication. A file cannot turn this on. The CLI equivalents are --observe web:80 and --lan web:80. Both use the guest port.
 
 ## CLI, local CI and assistants
 
@@ -87,6 +97,22 @@ kiln stack restore --path "$PWD" --snapshot SNAPSHOT_ID
 - For CI, add a container that runs your test command, declare all its dependencies and set `x-kiln.lifecycle.exitFrom` to that service. Exit zero means success. A failed check or cleanup returns a failure. Inspect the run folder for logs. The project can use the same file from Claude Code or Codex.
 - With `--scan`, Kiln exports each distinct local image and architecture to a temporary OCI layout and runs Trivy in a separate guest. Review HIGH and CRITICAL findings in the run folder. Findings are advisory. A scanner error or changed image digest stops launch. Scanning needs a vulnerability database download on first use.
 - For a reviewed Dockerfile, check **Allow Docker Buildx** or pass `--build`. Requires a local Docker Buildx builder and a Docker engine that saves OCI layouts. Kiln creates a temporary Docker tag for the export and removes it after saving. Review its context and .dockerignore first. The resulting image is imported locally. Choose a unique image tag to avoid replacing a cached tag.
+
+### Run from a saved pipeline
+
+Choose **Pipeline → Add step → Compose integration check** or add a step in .tart-ci.yml.
+
+~~~yaml
+steps:
+  - name: Integration
+    platform: stack
+    file: compose.yaml
+    when: full
+~~~
+
+This step runs in Full CI, Release Test, Hybrid checks at the same level, and Kiln Verify. A review-only run skips checks. Use a single guest for an Isolated coding session. Verify can apply the resulting patch to its private test checkout and run this step there.
+
+Use a prebuilt stack with exitFrom. Each attempt uses its own disposable copy of the proposed files, fresh volumes and dynamic local ports. CI stacks reject local builds, MCP, packages and Keychain bindings. Approve specific clean test bases in the saved step with bases: [macos-base]. Never approve a signed-in VM. Add profiles: [test] to enable a test profile. The child stack reserves memory separately when it starts and follows parent cancellation. Its run ID and output appear in the parent log.
 
 ## What works in 2.1
 

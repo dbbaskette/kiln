@@ -138,7 +138,7 @@ def workspace(space):
         if owner:
             record = ci.load(ci.ROOT / "runs" / ci.identifier(owner) / "run.json", {})
             ci.check(
-                not record or record.get("cleaned") is True,
+                record.get("cleaned") is True,
                 "Recover the previous stack before reusing its volumes.",
             )
         yield
@@ -200,8 +200,59 @@ class Member:
             time.sleep(0.1)
 
 
+def check_plan(root, step):
+    plan = compose.compile_plan(root, step["file"], step.get("profiles", []))
+    ci.check(plan.get("exitFrom"), "CI stacks require x-kiln.lifecycle.exitFrom.")
+    for node in plan["nodes"]:
+        ci.check(
+            not node.get("build")
+            and not node.get("secrets")
+            and not node.get("mcp")
+            and not node.get("packages"),
+            "CI stacks require prebuilt images without interactive access grants.",
+        )
+        if node["kind"] == "vm":
+            ci.check(
+                node["image"] in step.get("bases", []),
+                "Allow this clean VM base explicitly in the saved CI step.",
+            )
+        for binding in node["ports"]:
+            binding["host"] = 0
+    return plan
+
+
+def run_check(parent, step, state):
+    # The test sees a fresh copy of the proposed changes. Writable mounts never
+    # modify the reviewed source or persist data across verification attempts.
+    with tempfile.TemporaryDirectory(dir=parent.dir) as temp:
+        source = Path(temp) / "checkout"
+        shutil.copytree(parent.source, source, symlinks=True)
+        plan = check_plan(source, step)
+        project = dict(id=parent.record["project"], path=str(parent.repo))
+        result = studio.launch(
+            Stack,
+            project,
+            {},
+            "stack",
+            stack=plan,
+            root=source,
+            parent=parent,
+            check_state=state,
+            scan=False,
+        )
+        ci.check(
+            result["status"] == "Passed" and result.get("cleaned"),
+            "Stack check interrupted.",
+        )
+
+
 class Stack(ci.Pipeline):
     group = None
+    parent = None
+    publish = ()
+    observe = ""
+    fixtures = None
+    gateway = None
 
     def stop_child(self, process):
         if isinstance(process, Member):
@@ -229,6 +280,8 @@ class Stack(ci.Pipeline):
                 )
 
     def watch(self):
+        if self.parent:
+            self.parent.watch()
         if (self.dir / "cancel").exists():
             raise ci.Cancelled("Stack stopped.")
         if self.deadline and time.monotonic() > self.deadline:
@@ -246,6 +299,12 @@ class Stack(ci.Pipeline):
         self.retries = {}
         self.instance = self.stack["branch"]
         self.space = project_space(self.record["project"], self.instance)
+        if self.parent:
+            self.space = self.root.parent / "data"
+            self.record["parent"] = self.parent.dir.name
+            self.check_state["stackRun"] = self.dir.name
+            self.parent.log("Stack run " + self.dir.name + "\n")
+            self.parent.save()
         self.record.update(
             mode="stack",
             branch=self.instance,
@@ -335,6 +394,27 @@ class Stack(ci.Pipeline):
                 return
             time.sleep(1)
 
+    def start_gateway(self):
+        if not self.observe:
+            return
+        import lab
+        import network
+
+        name, port = self.observe.split(":")
+        ci.check(name in self.addresses, "Select a running HTTP service to observe.")
+        self.lab = dict(lab.config(self.record["project"]), port=0)
+        self.timeline = lab.Timeline(self)
+        self.gateway = network.Gateway(self, self.addresses[name], int(port), False)
+        self.record.update(endpoint=self.gateway.endpoint, route=self.gateway.route)
+        if self.lab["mocks"] or self.lab["telemetry"]:
+            self.fixtures = lab.fixture_server(self)
+            self.record["mock"] = f"http://127.0.0.1:{self.fixtures.server_port}"
+            for service, ip in self.addresses.items():
+                relay = ci.Relay(ip, self.fixtures.server_address)
+                self.links[("mock", service)] = relay
+                self.states[service]["mock"] = f"http://{relay.host}:{relay.port}"
+        self.save()
+
     def connect_guests(self):
         for guest in self.stack["nodes"]:
             if guest["kind"] != "vm":
@@ -357,6 +437,8 @@ class Stack(ci.Pipeline):
                     services.setdefault(service, {})[str(port)] = (
                         f"{relay.host}:{relay.port}"
                     )
+            if self.states[name].get("mock"):
+                services["_kiln_mock"] = self.states[name]["mock"]
             ci.write(self.dir / "connections" / name / "services.json", services)
 
     def scan_images(self):
@@ -502,7 +584,11 @@ class Stack(ci.Pipeline):
         for p in n["ports"]:
             if not p["host"]:
                 p["host"] = host_port()
-            ports.append(dict(p, id=ci.new_id()))
+            binding = dict(p, id=ci.new_id())
+            if name + ":" + str(p["guest"]) in self.publish:
+                binding["access"] = {"lan": {}}
+                p["lan"] = True
+            ports.append(binding)
         spec = ci.recipe(
             n["image"],
             memory=n["memory"],
@@ -707,6 +793,7 @@ class Stack(ci.Pipeline):
                     for n in self.stack["nodes"]:
                         self.start_node(n)
                     self.deadline = None
+                    self.start_gateway()
                     self.connect_guests()
                     self.monitor()
                     self.record["status"] = "Passed"
@@ -726,9 +813,27 @@ class Stack(ci.Pipeline):
                 state["status"] = self.record["status"]
         self.record.update(cleaned=clean, finished=time.time())
         self.save()
+        if self.parent:
+            self.parent.log(ci.tail(self.dir / "console.log", 4096))
+            if not clean:
+                self.parent.log(
+                    "Recover child stack " + self.dir.name + " before retrying.\n"
+                )
         return self.record
 
     def cleanup(self):
+        if self.gateway:
+            self.gateway.close()
+            self.record.pop("endpoint", None)
+            self.record.pop("route", None)
+            with contextlib.suppress(OSError):
+                self.timeline.flush()
+        if self.fixtures:
+            self.fixtures.shutdown()
+            self.fixtures.server_close()
+            self.record.pop("mock", None)
+            for state in self.record["steps"]:
+                state.pop("mock", None)
         for link in self.links.values():
             link.close()
         for name in reversed(list(self.states)):
@@ -972,12 +1077,27 @@ def dispatch(action, args):
                 any(n["kind"] == "container" for n in plan["nodes"]),
                 "No container images to scan.",
             )
+        targets = {
+            n["name"] + ":" + str(port["guest"])
+            for n in plan["nodes"]
+            for port in n["ports"]
+        }
+        publish = args.get("lan", [])
+        observe = args.get("observe", "")
+        ci.check(
+            isinstance(publish, list)
+            and set(publish) <= targets
+            and (not observe or observe in targets),
+            "Choose a published TCP port as service:guest-port.",
+        )
         return studio.launch(
             Stack,
             project,
             {},
             "stack",
             scan=scan,
+            publish=publish,
+            observe=observe,
             stack=plan,
             root=location,
         )

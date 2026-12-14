@@ -304,3 +304,75 @@ x-kiln:
         self.assertFalse((self.repo / "outside").exists())
         self.assertFalse((output / "manifest.json").exists())
         self.assertEqual((output / "index.json").read_bytes(), b"{}")
+
+    def test_saved_stack_enforces_isolation(self):
+        step = dict(name="Integration", platform="stack", file="compose.yaml")
+        ci.validate(dict(steps=[step]))
+        self.save()
+        with self.assertRaisesRegex(ci.Issue, "exitFrom"):
+            stacks.check_plan(self.repo, step)
+        extra = {
+            "x-kiln": {
+                "machines": {"mac": {"base": "test-base"}},
+                "lifecycle": {"exitFrom": "web"},
+            }
+        }
+        self.save(**extra)
+        with self.assertRaisesRegex(ci.Issue, "clean VM base"):
+            stacks.check_plan(self.repo, step)
+        plan = stacks.check_plan(self.repo, dict(step, bases=["test-base"]))
+        self.assertEqual(plan["nodes"][0]["ports"][0]["host"], 0)
+        self.assertEqual(ci.reservation([step], {}), 0)
+        with self.assertRaises(ci.Issue):
+            ci.validate(dict(steps=[dict(step, file="../outside.yaml")]))
+        (self.repo / "compose.yaml").write_text(
+            json.dumps(
+                {
+                    "services": {"web": {"image": "alpine", "x-kiln": {"mcp": True}}},
+                    **extra,
+                }
+            )
+        )
+        with self.assertRaisesRegex(ci.Issue, "interactive access"):
+            stacks.check_plan(self.repo, step)
+
+    def test_ci_stack_uses_disposable_snapshot(self):
+        step = dict(name="Integration", platform="stack", file="compose.yaml")
+        self.save(**{"x-kiln": {"lifecycle": {"exitFrom": "web"}}})
+        self.directory.mkdir(parents=True)
+        parent = ci.Pipeline(
+            self.repo, dict(steps=[step]), "full", self.directory, self.id
+        )
+        parent.source = self.repo
+        paths = []
+
+        def fake(*args, **kwargs):
+            paths.append(kwargs["root"])
+            (kwargs["root"] / "file").write_text("changed")
+            return dict(status="Passed", cleaned=True)
+
+        with patch.object(studio, "launch", side_effect=fake):
+            stacks.run_check(parent, step, {})
+        self.assertFalse(paths[0].exists())
+        self.assertEqual((self.repo / "file").read_text(), "v1")
+
+    def test_lan_cannot_be_requested_from_recipe(self):
+        with self.assertRaises(ci.Issue):
+            self.plan(
+                dict(
+                    server=dict(
+                        image="alpine", ports=["80"], **{"x-kiln": {"lan": True}}
+                    )
+                )
+            )
+        args = self.save()
+        with self.assertRaisesRegex(ci.Issue, "published TCP port"):
+            stacks.dispatch("up", dict(args, lan=["web:9999"]))
+        with patch.object(studio, "launch", return_value={}) as launch:
+            stacks.dispatch("up", dict(args, lan=["web:80"], observe="web:80"))
+        self.assertEqual(launch.call_args.kwargs["publish"], ["web:80"])
+        self.assertEqual(launch.call_args.kwargs["observe"], "web:80")
+
+    def test_reject_duplicate_publication(self):
+        with self.assertRaisesRegex(ci.Issue, "only once"):
+            self.plan(dict(web=dict(image="nginx", ports=["8090:80", "8091:80"])))

@@ -31,13 +31,18 @@ struct StackPlan: Decodable {
 
 struct StackPort: Decodable, Hashable {
     let host, guest: Int
+    var lan: Bool?
     var title: String { "\(host == 0 ? "auto" : String(host)) → \(guest)" }
 }
 
 enum StackTemplate: String, CaseIterable {
     case web = "Web server", test = "Integration check", mixed = "Mac + web server"
+    case spring = "Spring Boot + Postgres + Redis", next = "Next.js + Postgres"
+    case python = "FastAPI + Redis", kafka = "Kafka + Postgres + API", agent = "Agent check"
     var icon: String {
         switch self {
+        case .spring, .next, .python, .kafka: return "server.rack"
+        case .agent: return "sparkles"
         case .web: return "globe"
         case .test: return "checkmark.seal"
         case .mixed: return "desktopcomputer"
@@ -45,12 +50,43 @@ enum StackTemplate: String, CaseIterable {
     }
     var summary: String {
         switch self {
+        case .spring: return "Maven and two data services. Set DB_PASSWORD in .env."
+        case .python: return "Run main:app with requirements.txt and a cache."
+        case .next: return "Start a locked Node project. Set DB_PASSWORD in .env."
+        case .kafka: return "Node API and one broker. Set DB_PASSWORD in .env."
+        case .agent: return "Run npm tests in a guest for Hybrid or Verify."
         case .web: return "Serve nginx on a free local port."
         case .test: return "Wait for nginx, then check it from Alpine."
         case .mixed: return "Clone a stopped Tart base with a private web link."
         }
     }
     var yaml: String {
+        let postgres = """
+          db:
+            image: postgres:17
+            environment:
+              POSTGRES_PASSWORD: "$DB_PASSWORD"
+            healthcheck:
+              test: ["CMD", "pg_isready", "-U", "postgres"]
+        """
+        let redis = """
+          redis:
+            image: redis:8-alpine
+        """
+        func app(_ image: String, _ command: String, _ port: Int, _ env: String, _ deps: String) -> String {
+            """
+            services:
+              api:
+                image: \(image)
+                mem_limit: 2g
+                working_dir: /tmp
+                volumes: [".:/src:ro"]
+                command: ["/bin/sh", "-ec", "cp -R /src/. /tmp/ && \(command)"]
+                ports: ["\(port)"]
+                environment: \(env)
+                depends_on: \(deps)
+            """ + "\n"
+        }
         let web = """
         services:
           web:
@@ -61,6 +97,46 @@ enum StackTemplate: String, CaseIterable {
               interval: 5s
         """
         switch self {
+        case .spring:
+            return app("maven:3.9-eclipse-temurin-21", "mvn spring-boot:run", 8080,
+                #"["SPRING_DATASOURCE_URL=jdbc:postgresql://db/postgres","SPRING_DATASOURCE_USERNAME=postgres","SPRING_DATASOURCE_PASSWORD=$DB_PASSWORD","SPRING_DATA_REDIS_HOST=redis"]"#,
+                "{db: {condition: service_healthy}, redis: {condition: service_started}}") + postgres + "\n" + redis + "\n"
+        case .next:
+            return app("node:22-bookworm", "npm ci && npm run dev -- --hostname 0.0.0.0", 3000,
+                #"["DATABASE_URL=postgresql://postgres:$DB_PASSWORD@db:5432/postgres"]"#,
+                "{db: {condition: service_healthy}}") + postgres + "\n"
+        case .python:
+            return app("python:3.13-slim", "pip install -r requirements.txt && uvicorn main:app --host 0.0.0.0", 8000,
+                #"["REDIS_URL=redis://redis:6379"]"#, "[redis]") + redis + "\n"
+        case .kafka:
+            return app("node:22-bookworm", "npm ci && npm start", 3000,
+                #"["KAFKA_BROKERS=broker:9092","DATABASE_URL=postgresql://postgres:$DB_PASSWORD@db:5432/postgres"]"#,
+                "{db: {condition: service_healthy}, broker: {condition: service_started}}") + postgres + "\n" + """
+              broker:
+                image: apache/kafka:3.9.1
+                mem_limit: 2g
+                environment:
+                  KAFKA_NODE_ID: 1
+                  KAFKA_PROCESS_ROLES: broker,controller
+                  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+                  KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:9092
+                  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+                  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker:9093
+                  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+                  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+            """ + "\n"
+        case .agent:
+            return """
+            services:
+              test:
+                image: node:22-bookworm
+                mem_limit: 2g
+                volumes: [".:/src:ro"]
+                command: ["/bin/sh", "-ec", "cp -R /src/. /tmp/ && cd /tmp && npm ci && npm test"]
+            x-kiln:
+              lifecycle:
+                exitFrom: test
+            """ + "\n"
         case .web: return web + "\n"
         case .test:
             return web + "\n" + """
@@ -103,6 +179,10 @@ struct StackDesk: View {
     private var busy: Bool { pendingProjects.contains(launchKey) }
     @State private var build = false
     @State private var scan = false
+    @State private var builder = false
+    @State private var focus: String?
+    @State private var lan = Set<String>()
+    @State private var observe = ""
     @State private var message = ""
     @State private var problem = ""
     @State private var draft = ""
@@ -123,7 +203,7 @@ struct StackDesk: View {
     }
     private var inputs: [String: Any] {
         ["path": path, "file": file, "branch": branch, "profiles": profiles.sorted(),
-         "digest": plan?.digest ?? "", "snapshot": snapshot, "build": build, "scan": scan]
+         "digest": plan?.digest ?? "", "snapshot": snapshot, "build": build, "scan": scan, "lan": lan.sorted(), "observe": observe]
     }
 
     var body: some View {
@@ -184,7 +264,7 @@ struct StackDesk: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(pending == "restore" ? "Kiln keeps the previous data in the stack folder." :
-                 "Review the YAML, image sources, build contexts, shared folders and access grants first. Guests can change writable folders. Stopping deletes guest disks and keeps named volumes.")
+                 (lan.isEmpty ? "" : "LAN access for \(lan.sorted().joined(separator: ", ")). Anyone on the local network may connect. ") + "Review the YAML, image sources, build contexts, shared folders and access grants first. Guests can change writable folders. Stopping deletes guest disks and keeps named volumes.")
         }
     }
 
@@ -209,7 +289,11 @@ struct StackDesk: View {
 
     private var templates: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Start with a template").font(.title3.bold())
+            HStack {
+                Text("Start with a template").font(.title3.bold())
+                Spacer()
+                Button("Build visually…") { choose(.web, visual: true) }.buttonStyle(CIActionStyle())
+            }
             Text("Choose a project folder, edit the recipe, then save a new compose.yaml.").foregroundStyle(.secondary)
             ForEach(StackTemplate.allCases, id: \.self) { item in
                 HStack(spacing: 15) {
@@ -272,6 +356,9 @@ struct StackDesk: View {
                     .buttonStyle(CIActionStyle())
                     .disabled(busy || current != nil || (plan.nodes.contains(where: \.buildRequired) && !build))
             }
+            if !lan.isEmpty {
+                Label("Public on your LAN · " + lan.sorted().joined(separator: ", "), systemImage: "network").foregroundStyle(.orange)
+            }
             if let job = plan.exitFrom { Label("Stop all guests when \(job) finishes", systemImage: "flag.checkered") }
             if plan.nodes.contains(where: \.buildRequired) {
                 Toggle("Allow Docker Buildx for reviewed build contexts", isOn: $build)
@@ -279,7 +366,9 @@ struct StackDesk: View {
             if !plan.legacy && plan.nodes.contains(where: { $0.kind == "container" }) {
                 Toggle("Scan container images with Trivy before launch", isOn: $scan)
             }
-            ForEach(plan.nodes) { node in
+            StackMap(nodes: plan.nodes, live: current, focus: $focus)
+            if focus != nil { Button("Show all workloads") { focus = nil }.buttonStyle(.link) }
+            ForEach(plan.nodes.filter { focus == nil || focus == $0.name }) { node in
                 HStack(alignment: .top, spacing: 14) {
                     badge(node.kind == "vm" ? "desktopcomputer" : "shippingbox.fill",
                           tint: node.kind == "vm" ? LibraryTheme.berry : LibraryTheme.mint)
@@ -293,6 +382,11 @@ struct StackDesk: View {
                         Text(node.image).textSelection(.enabled)
                         if !node.depends.isEmpty {
                             Label("After " + node.depends.joined(separator: ", "), systemImage: "arrow.turn.down.right")
+                        }
+                        if !plan.legacy {
+                            ForEach(node.ports, id: \.self) { port in
+                                access(node.name + ":" + String(port.guest))
+                            }
                         }
                         let facts = features(node)
                         if !facts.isEmpty { Text(facts).foregroundStyle(.secondary) }
@@ -321,6 +415,17 @@ struct StackDesk: View {
         }
     }
 
+    private func access(_ key: String) -> some View {
+        HStack {
+            Toggle("Share \(key) on LAN", isOn: Binding(get: { lan.contains(key) }, set: { enabled in
+                if enabled { lan.insert(key) } else { lan.remove(key) }
+            }))
+            Toggle("Observe HTTP", isOn: Binding(get: { observe == key }, set: { enabled in
+                observe = enabled ? key : ""
+            }))
+        }.font(.callout).disabled(current != nil)
+    }
+
     private func features(_ node: StackPlan.Node) -> String {
         var items = node.ports.map { "Mac " + $0.title }
         items += (node.expose ?? []).map { "Internal \($0)" }
@@ -342,7 +447,14 @@ struct StackDesk: View {
                 Button("Stop", role: .destructive) { operate("down", run: run) }
             }
             Text(run.detail ?? run.status).foregroundStyle(.secondary)
-            if let url = run.endpoint.flatMap(URL.init(string:)) { Link("Open application", destination: url) }
+            if let url = run.endpoint.flatMap(URL.init(string:)) {
+                HStack {
+                    Link("Open HTTP gateway", destination: url)
+                    if desk.snapshot.projects.contains(where: { $0.id == run.project }) {
+                        Button("Observe") { desk.studioID = run.project; desk.select("Observe") }
+                    }
+                }
+            }
             ForEach(run.steps, id: \.name) { step in
                 Divider()
                 HStack {
@@ -364,8 +476,14 @@ struct StackDesk: View {
                     }
                     Button("Logs") { operate("logs", run: run, service: step.name) }
                 }
+                if let mock = step.mock { Text("Mock from \(step.name) · \(mock)").textSelection(.enabled) }
                 ForEach(step.ports ?? [], id: \.self) { port in
                     if port.host > 0, let url = URL(string: "http://127.0.0.1:\(port.host)") {
+                        if port.lan == true {
+                            ForEach(MacInterface.current().filter(\.lan)) { interface in
+                                Text("LAN · \(interface.address):\(port.host)").textSelection(.enabled)
+                            }
+                        }
                         Link("127.0.0.1:\(port.host) → \(port.guest)", destination: url)
                     }
                 }
@@ -392,7 +510,7 @@ struct StackDesk: View {
         return items.joined(separator: "  ·  ")
     }
 
-    private func choose(_ template: StackTemplate?) {
+    private func choose(_ template: StackTemplate?, visual: Bool = false) {
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -403,8 +521,9 @@ struct StackDesk: View {
         file = template == nil ? "" : "compose.yaml"
         branch = ""
         invalidate()
+        builder = visual
         if let template {
-            draft = template.yaml
+            draft = visual ? "" : template.yaml
             original = nil
             editing = true
         } else { refresh() }
@@ -413,12 +532,17 @@ struct StackDesk: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(path + "/" + file).font(.headline).lineLimit(1).truncationMode(.middle)
-            TextEditor(text: $draft).font(.system(.body, design: .monospaced))
+            if builder {
+                RecipeBuilder(source: $draft, bases: store.machines.filter { $0.isTart && $0.State.lowercased() == "stopped" }.map(\.Name))
+                    .onChange(of: draft) { _ in builder = false }
+            } else {
+                TextEditor(text: $draft).font(.system(.body, design: .monospaced))
+            }
             if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
             HStack {
                 Button("Cancel") { editing = false }
                 Spacer()
-                Button("Save and preview") { save() }.keyboardShortcut(.defaultAction)
+                if !builder { Button("Save and preview") { save() }.keyboardShortcut(.defaultAction) }
             }
         }.padding(20).frame(minWidth: 610, minHeight: 460)
     }
@@ -439,6 +563,7 @@ struct StackDesk: View {
     }
 
     private func edit() {
+        builder = false
         if file.isEmpty { file = plan?.file ?? "compose.yaml" }
         do {
             let url = try document()
@@ -473,6 +598,9 @@ struct StackDesk: View {
         profileInput = ""
         build = false
         scan = false
+        lan.removeAll()
+        observe = ""
+        focus = nil
         message = ""
         problem = ""
     }
@@ -485,6 +613,9 @@ struct StackDesk: View {
         plan = nil
         build = false
         scan = false
+        lan.removeAll()
+        observe = ""
+        focus = nil
         problem = ""
         Task {
             do {
@@ -508,6 +639,7 @@ struct StackDesk: View {
         args["service"] = service
         let long = run == nil
         let key = launchKey
+        if action == "up" { lan.removeAll(); observe = ""; build = false }
         if long { pendingProjects.insert(key) }
         message = ""
         problem = ""

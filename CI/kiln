@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Standalone stack commands for the signed app or source checkout."""
+"""Standalone stack commands for Kiln."""
 
 import argparse
 import json
@@ -36,6 +36,17 @@ parser.add_argument("--path", default=os.getcwd())
 parser.add_argument("-f", "--file", default="")
 parser.add_argument("--profile", dest="profiles", action="append", default=[])
 parser.add_argument("--branch", default="")
+parser.add_argument(
+    "--lan",
+    action="append",
+    default=[],
+    help="Publish a service:guest-port to private LAN interfaces",
+)
+parser.add_argument(
+    "--observe",
+    default="",
+    help="Inspect HTTP through a separate local service:guest-port gateway",
+)
 parser.add_argument("--scan", action="store_true")
 parser.add_argument("--build", action="store_true")
 parser.add_argument("--service", default="")

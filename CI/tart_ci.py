@@ -187,6 +187,17 @@ def validate(config):
         check(isinstance(env, dict) and all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k)
               and isinstance(v, str) for k, v in env.items()), "Use string environment values.")
     for step in steps:
+        if step.get("platform") == "stack":
+            keys(step, "name platform file when profiles bases")
+            string(step.get("name"))
+            check(step.get("when", "quick") in SLOTS, "Choose quick, full or release.")
+            check(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml", string(step.get("file"))),
+                  "Choose a root-level Compose file.")
+            for key in ("profiles", "bases"):
+                items = step.get(key, [])
+                check(isinstance(items, list) and len(items) <= 24 and all(string(v) for v in items),
+                      "Use a list of profiles or exact base names.")
+            continue
         keys(step, "name run guest image platform when memory cpus services secrets")
         secret_bindings(step)
         string(step.get("name"))
@@ -303,6 +314,8 @@ def reservation(steps, services):
     # Service guests stay up from their first use until cleanup. Checks run serially.
     live = estimate = 0
     for step in steps:
+        if step.get("platform") == "stack":
+            continue  # Child stacks join the live budget at launch, using the edited snapshot.
         if step.get("services", True):
             live = services
         size = 0 if step.get("platform") == "macos" else 128 + step.get("memory", 1024)
@@ -904,6 +917,12 @@ class Pipeline:
             try:
                 output = self.dir / "results" / f"{i+1:02}"
                 output.mkdir(parents=True)
+                if step.get("platform") == "stack":
+                    import stacks
+                    stacks.run_check(self,step,state)
+                    self.watch()
+                    state.update(status="Passed")
+                    continue
                 if step.get("services", True) and not services:
                     for name, service in self.config.get("services", {}).items():
                         services.update(self.ready(name, service))
@@ -1422,9 +1441,20 @@ def dispatch(command, value, mode):
     if command == "preview":
         steps = plan(project["config"], mode)
         services = project["config"].get("services", {})
-        return dict(memory=reservation(steps, services), checks=[
-            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("image",project["config"].get("base",BASE)),
-                 services=sorted(services) if s.get("services", True) else [], secrets=sorted(s.get("secrets", {})))
+        extra = []
+        if any(s.get("platform") == "stack" for s in steps):
+            sys.dont_write_bytecode = True
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            if __name__ == "__main__":
+                sys.modules["tart_ci"] = sys.modules[__name__]
+            import stacks
+            for s in steps:
+                if s.get("platform") == "stack":
+                    recipe_plan = stacks.check_plan(Path(project["path"]),s)
+                    extra.append(recipe_plan["memory"])
+        return dict(memory=reservation(steps, services)+max(extra,default=0), checks=[
+            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",project["config"].get("base",BASE)),
+                 services=sorted(services) if s.get("services", True) and s.get("platform")!="stack" else [], secrets=sorted(s.get("secrets", {})))
             for s in steps])
     if command == "run":
         check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")

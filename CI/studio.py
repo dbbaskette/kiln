@@ -348,7 +348,7 @@ def launch(cls, project, config, mode, **attrs):
         for key, value in attrs.items():
             setattr(job, key, value)
         old = {}
-        if threading.current_thread() == threading.main_thread():
+        if not attrs.get("parent") and threading.current_thread() == threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
                 old[sig] = signal.signal(sig, lambda *_: (folder / "cancel").touch())
         try:

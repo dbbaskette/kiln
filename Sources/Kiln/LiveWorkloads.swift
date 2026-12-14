@@ -20,7 +20,7 @@ struct RunPreviewSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Review \(plan.args.last?.capitalized ?? "") run", systemImage: "play.circle.fill")
                 .font(.system(.title, design: .rounded).bold())
-            Text("\(plan.memory) MiB Linux peak including VM overhead · Mac memory comes from the base.")
+            Text("\(plan.memory) MiB guest budget including stacks · Separate Mac steps use their base settings.")
             ScrollView {
                 ForEach(plan.checks.indices, id: \.self) { i in
                     let check = plan.checks[i]

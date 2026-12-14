@@ -9,7 +9,7 @@ For a standalone security check, use `$kiln-scan` in Codex or `/kiln-scan` in Cl
 
 ## Compose stacks
 
-For a requested stack, use the bundled CLI at /Applications/Kiln.app/Contents/Resources/CI/kiln. Run `kiln stack plan --path PROJECT` first. Report images, writable shares, requested grants, memory and the idle limit. For authorized testing run `kiln stack up --path PROJECT` in the foreground with the same profiles and branch. A lifecycle exitFrom job sets the result and tears down the stack. Otherwise identify your own run with `kiln stack list`, collect `kiln stack logs RUN_ID` and use `kiln stack down RUN_ID` on every exit. Check cleaned in status. Do not interrupt unrelated runs or enable local builds, change permissions or restore volumes without authorization. Use --scan when the user wants Trivy image findings.
+For a saved platform=stack pipeline step, use the normal CI, Hybrid or Verify workflow. It creates private volumes and a disposable source snapshot for each attempt. For a requested standalone stack, use the bundled CLI at /Applications/Kiln.app/Contents/Resources/CI/kiln. Run `kiln stack plan --path PROJECT` first. Report images, writable shares, requested grants, memory and the idle limit. For authorized testing run `kiln stack up --path PROJECT` in the foreground with the same profiles and branch. A lifecycle exitFrom job sets the result and tears down the stack. Otherwise identify your own run with `kiln stack list`, collect `kiln stack logs RUN_ID` and use `kiln stack down RUN_ID` on every exit. Check cleaned in status. Do not interrupt unrelated runs, share ports on the LAN, enable local builds, change permissions or restore volumes without authorization. Use --scan when the user wants Trivy image findings.
 
 ## Kiln Verify
 

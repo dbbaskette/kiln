@@ -440,6 +440,10 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
             len(bindings_ports) <= 32 and len(spec.get("expose", [])) <= 32,
             "Too many ports.",
         )
+        ci.check(
+            len({p["guest"] for p in bindings_ports}) == len(bindings_ports),
+            "Publish each guest port only once per service.",
+        )
         for mapping in bindings_ports:
             if branch:
                 mapping["host"] = 0

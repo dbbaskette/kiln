@@ -22,6 +22,7 @@ struct CIStep: Decodable {
     var used, cpuMicros, networkBytes: UInt64?
     var paused, healthy: Bool?
     var imageFindings: Int?
+    var mock: String?
     var ports: [StackPort]?
     var findings, memory, exit: Int?
     var changes: [String: Int]?
