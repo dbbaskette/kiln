@@ -7,7 +7,7 @@ struct ImportVMSheet: View {
     @State private var name = ""
 
     private var validation: String? {
-        LibraryDrop.importNameValidation(name, existing: Set(store.machines.filter(\.isLocal).map(\.Name)))
+        store.nameProblem(name)
     }
 
     var body: some View {

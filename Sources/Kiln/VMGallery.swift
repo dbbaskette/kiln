@@ -148,8 +148,11 @@ struct VMGallery<Actions: View>: View {
         let display = VMIdentity.displayName(vm.Name, preference: info?.displayName)
         let relation = store.relationship(for: vm)
         let fallback = vm.isEmulated ? "Emulated PC · x86-64" : store.diskLayouts[vm.key]?.label ?? "Local VM"
-        let subtitle = relation.map { "\($0.isInferred ? "Likely clone" : "Clone") of \($0.sourceName)" }
-            ?? info?.purpose ?? (display != vm.Name ? vm.Name : fallback)
+        let subtitle: String
+        if let image = store.golden.image(vm.key) { subtitle = "Golden \(image.label) · Protected" }
+        else if store.temporaryGuests[vm.key] != nil { subtitle = "Disposable · Deleted on shutdown" }
+        else if info?.maintenanceFamily != nil { subtitle = "Maintenance clone" }
+        else { subtitle = relation?.label ?? info?.purpose ?? (display != vm.Name ? vm.Name : fallback) }
         return VStack(alignment: .leading, spacing: 4) {
             Text(display).font(.system(size: compact ? 14 : 17, weight: .semibold, design: .rounded))
             Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -178,6 +181,13 @@ struct VMGallery<Actions: View>: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("More actions for \(vm.Name)").help("More actions")
+            if let image = store.golden.image(vm.key) {
+                Button {
+                    select(vm)
+                } label: {
+                    Label("View base", systemImage: "lock.fill")
+                }.buttonStyle(.borderedProminent).help("View " + image.label + " and create a clone")
+            } else {
             if vm.Running {
                 Button { stop(vm) } label: {
                     Image(systemName: "stop.fill").font(.system(size: 10)).frame(width: 26, height: 26)
@@ -196,6 +206,7 @@ struct VMGallery<Actions: View>: View {
             }.buttonStyle(.plain).fixedSize()
                 .disabled((store.isBusy && !vm.Running) || store.signingIn.contains(vm.key))
                 .accessibilityLabel("\(vm.launchTitle) \(vm.Name)")
+            }
         }.fixedSize()
     }
 
@@ -213,6 +224,9 @@ struct VMGallery<Actions: View>: View {
             Button { select(vm) } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     poster(vm).aspectRatio(2.4, contentMode: .fit)
+                        .overlay(alignment: .topTrailing) {
+                            if let image = store.golden.image(vm.key) { GoldenBadge(image: image).padding(11) }
+                        }
                         .overlay(alignment: .topLeading) {
                             Label(badge,
                                   systemImage: os == "darwin" ? "apple.logo" : os == "linux" ? "terminal" : "desktopcomputer")

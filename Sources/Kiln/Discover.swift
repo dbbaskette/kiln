@@ -334,11 +334,11 @@ struct MacBuilder: View {
       Picker("Source", selection: $base) {
         Text("Choose a stopped base").tag("")
         ForEach(
-          store.machines.filter {
-            $0.isTart && $0.State.lowercased() == "stopped"
+          store.cloneSources.filter {
+            $0.State.lowercased() == "stopped"
               && store.operatingSystems[$0.Name] != "linux"
           }
-        ) { vm in Text(vm.Name).tag(vm.Name) }
+        ) { vm in Text(store.sourceLabel(vm)).tag(vm.Name) }
       }
       TextField("New VM name", text: $name).textFieldStyle(.roundedBorder)
       HStack {

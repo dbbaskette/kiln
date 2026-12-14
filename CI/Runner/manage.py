@@ -44,7 +44,7 @@ def main():
         if live: parser.error('Stop the service before updating its installed code')
         os.umask(0o077)
         INSTALL.mkdir(parents=True,exist_ok=True)
-        for name in ['service.py','controller.py','configuration.py','demand.py','public_policy.py']:
+        for name in ['service.py','controller.py','golden.py','configuration.py','demand.py','public_policy.py']:
             shutil.copyfile(ROOT/name,INSTALL/name)
         if config != INSTALL/'config.json': shutil.copyfile(config,INSTALL/'config.json')
         shutil.copytree(ROOT/'profiles',INSTALL/'profiles',dirs_exist_ok=True)

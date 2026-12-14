@@ -54,6 +54,7 @@ def remove_vm(record, name, process=None):
     path = vm_root() / name
     if not path.exists() and not path.is_symlink():
         return
+    ci.check_golden(name, cleanup=True)
     token = record["stackVMs"][name]
     ci.check(
         token and identity(path) == token,
@@ -338,6 +339,7 @@ class Stack(ci.Pipeline):
         vm = "kiln-" + self.dir.name + "-" + uuid.uuid4().hex[:8]
         local = n["clone"] != "stacked"
         if local:
+            ci.check_golden(base)
             items = json.loads(tart("list", "--source", "local", "--format", "json"))
             ci.check(
                 any(

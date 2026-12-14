@@ -220,6 +220,7 @@ extension LibraryStore {
     }
 
     func savePC(_ pc: EmulatedPC) {
+        guard canModify(pc.key), temporaryGuests[pc.key] == nil else { return }
         do {
             try requireStopped(pc)
             try pcStorage.update(pc)
@@ -229,7 +230,7 @@ extension LibraryStore {
     }
 
     func startPC(_ pc: EmulatedPC) {
-        guard pcProcesses[pc.id] == nil else { return }
+        guard canModify(pc.key), pcProcesses[pc.id] == nil else { return }
         do {
             let process = try pcStorage.launch(pc)
             pcProcesses[pc.id] = process
@@ -244,6 +245,7 @@ extension LibraryStore {
                     }
                 }
                 pcProcesses[pc.id] = nil
+                cleanQuickGuest(pc.key, pc: pc)
                 refreshLocalState()
                 if process.terminationStatus != 0 && process.terminationStatus != SIGTERM {
                     let url = pcStorage.directory(pc.id).appendingPathComponent("last-run.log")
@@ -273,6 +275,7 @@ extension LibraryStore {
     }
 
     func stopMachine(_ vm: VM) {
+        guard canModify(vm.key) else { return }
         if vm.isTart { run(["stop", vm.Name]); return }
         defer { refreshLocalState() }
         guard let pc = pcs[vm.key], let pid = pcStorage.processID(pc),

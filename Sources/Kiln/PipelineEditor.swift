@@ -163,8 +163,8 @@ struct PipelineEditor: View {
                 HStack {
                     TextField("Stopped macOS base", text: $base)
                     Menu("Choose base") {
-                        ForEach(store.machines.filter { $0.isTart && !$0.Running && store.operatingSystems[$0.Name] == "darwin" }) { vm in
-                            Button(vm.Name) { base = vm.Name }
+                        ForEach(store.cloneSources.filter { !$0.Running && store.operatingSystems[$0.Name] == "darwin" }) { vm in
+                            Button(store.sourceLabel(vm)) { base = vm.Name }
                         }
                     }.fixedSize()
                 }

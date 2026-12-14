@@ -24,7 +24,8 @@ final class GalleryPreviewTests: XCTestCase {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temporary))
+        let vault = GoldenVault(root: temporary.appendingPathComponent("vms"), pcStorage: PCStorage(root: temporary), projectDirectory: temporary.appendingPathComponent("projects"))
+        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temporary), vault: vault)
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let app = try XCTUnwrap(Bundle(url: project.appendingPathComponent("dist/Kiln.app")),
                                 "Build Kiln with scripts/build-app.sh before rendering the gallery.")
@@ -67,6 +68,33 @@ final class GalleryPreviewTests: XCTestCase {
             try await render(root, size: size, dark: mode == "dark", output: output)
         }
         let file = URL(fileURLWithPath: destination).deletingPathExtension()
+        let old = store.golden
+        store.preferences.machines[names[4]]?.cloneSource = nil
+        store.preferences.machines[names[5]]?.cloneSource = nil
+        for i in [0, 4] {
+            let vm = vms[i], dir = vault.root.appendingPathComponent(vm.Name)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for name in ["config.json", "disk.img", "nvram.bin"] {
+                try Data("{}".utf8).write(to: dir.appendingPathComponent(name))
+            }
+            store.golden = try vault.promote(vm, identity: XCTUnwrap(ToolCatalog.vm(dir)), details: XCTUnwrap(snapshot.details[vm.key]),
+                parent: nil, note: i == 0 ? "macOS 27 with Xcode and Swift" : "Ubuntu 24.04 with Node and Go")
+        }
+        for dark in [false, true] {
+            let size = dark ? CGSize(width: 960, height: 640) : CGSize(width: 1190, height: 720)
+            let root = LibraryView(showGolden: true, resources: resources).environmentObject(store)
+                .defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width: size.width, height: size.height)
+            try await render(root, size: size, dark: dark, output: file.appendingPathExtension(dark ? "golden-dark.png" : "golden.png"))
+        }
+        store.selectedID = vms[0].id
+        let versionView = LibraryView(showGallery: false, resources: resources).environmentObject(store)
+            .defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width: 1024, height: 730)
+        try await render(versionView, size: CGSize(width: 1024, height: 730), dark: true,
+                         output: file.appendingPathExtension("history.png"))
+        store.golden = old
+        store.selectedID = vms[3].id
+        store.preferences.machines[names[4]]?.cloneSource = names[1]
+        if ProcessInfo.processInfo.environment["KILN_GOLDEN_PREVIEW"] != nil { return }
         let guide = StudioGuide(resources: resources, navigate: { _ in }).background(LibraryBackdrop())
         try await render(guide, size: NSHostingView(rootView: guide).fittingSize, dark: true,
                          output: file.appendingPathExtension("studio.png"))

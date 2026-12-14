@@ -98,6 +98,7 @@ private enum LibraryFilter: String, CaseIterable {
     case favorites = "Favorites"
     case running = "Running"
     case clones = "Clones"
+    case golden = "Golden Images"
     case images = "VM Images"
     case containers = "Containers"
     case ci = "Kiln"
@@ -108,6 +109,7 @@ private enum LibraryFilter: String, CaseIterable {
         case .favorites: return "star"
         case .running: return "play.circle"
         case .clones: return "square.on.square"
+        case .golden: return "lock.shield"
         case .images: return "shippingbox"
         case .containers: return "cube.transparent"
         case .ci: return "point.3.connected.trianglepath.dotted"
@@ -145,13 +147,13 @@ struct LibraryView: View {
     private let sampleLog: String
     @State private var showGallery: Bool
     private let resources: LibraryResources
-    init(showGallery: Bool = true, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
+    init(showGallery: Bool = true, showGolden: Bool = false, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
         _ci = StateObject(wrappedValue: previewCI ?? CIDesk())
         self.sampleLog = sampleLog
         self.resources = resources
         self.previewContainers = previewContainers != nil
         _containers = StateObject(wrappedValue: previewContainers ?? ContainerDesk())
-        _filter = State(initialValue: previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
+        _filter = State(initialValue: showGolden ? .golden : previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
         _showGallery = State(initialValue: showGallery)
     }
     @State private var filter: LibraryFilter = .all
@@ -189,6 +191,7 @@ struct LibraryView: View {
             let metadata = store.preferences.machines[vm.key]
             switch filter {
             case .all: break
+            case .golden: guard store.golden.image(vm.key) != nil else { return false }
             case .favorites: guard metadata?.favorite == true else { return false }
             case .running: guard vm.Running else { return false }
             case .clones: guard store.relationship(for: vm) != nil else { return false }
@@ -380,7 +383,7 @@ struct LibraryView: View {
                 sidebarSearch
                 if area == .machines {
                 VStack(spacing: 1) {
-                    ForEach([LibraryFilter.all, .favorites, .running, .clones, .images], id: \.self) { item in
+                    ForEach([LibraryFilter.all, .golden, .favorites, .running, .clones, .images], id: \.self) { item in
                         Button {
                             filter = item
                             search = ""
@@ -583,6 +586,8 @@ struct LibraryView: View {
                 LibraryImageDetailView(image: image) { cloneImage = image }
             } else if filter == .images {
                 emptyState("Select an image", message: "Choose a cached or published image to see its references.", icon: "shippingbox")
+            } else if filter == .golden && showGallery {
+                goldenLibrary(nil)
             } else if showGallery && !filteredMachines.isEmpty {
                 VMGallery(title: search.isEmpty ? filter.rawValue : "Search results",
                           machines: filteredMachines, select: open, stop: { stopVM = $0 }) { vm in machineMenu(for: vm) }
@@ -609,6 +614,9 @@ struct LibraryView: View {
                         Button("Browse local VMs") { filter = .all; showGallery = true }
                     }
                 }
+            } else if let vm = store.selectedVM, let image = store.golden.image(vm.key),
+                      filteredMachines.contains(where: { $0.id == vm.id }) {
+                goldenLibrary(image).id(image.id)
             } else if let vm = store.selectedVM, let pc = store.pcs[vm.key],
                       filteredMachines.contains(where: { $0.id == vm.id }) {
                 PCDetailView(vm: vm, pc: pc, stop: { stopVM = vm }) { machineMenu(for: vm) }
@@ -717,6 +725,7 @@ struct LibraryView: View {
         .onChange(of: store.libraryImages) { _ in
             if filter == .images { selectVisibleItem() }
         }
+        .sheet(item: $store.goldenSheet) { request in GoldenSheet(request: request).environmentObject(store) }
         .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
         .sheet(item: $store.artworkVM) { vm in
             ArtworkPicker(vm: vm, preferences: store.preferences.machines[vm.key]).environmentObject(store)
@@ -738,7 +747,7 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
         .sheet(item: $cloneVM) { vm in
-            CloneVMSheet(sourceVM: vm, preferStacked: store.supportsStacking(vm.Name))
+            CloneVMSheet(sourceVM: vm, preferStacked: store.golden.image(vm.key) == nil && store.supportsStacking(vm.Name))
                 .environmentObject(store)
         }
         .sheet(item: $cloneImage) { image in
@@ -878,6 +887,7 @@ struct LibraryView: View {
         case .all: return store.machines.filter(\.isLocal).count
         case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.key]?.favorite == true }.count
         case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
+        case .golden: return store.golden.current.count
         case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
         case .images: return store.libraryImages.count
         case .containers: return containers.items.count
@@ -907,9 +917,35 @@ struct LibraryView: View {
         .padding(30)
     }
 
+    private func createFromBase(_ vm: VM) {
+        if vm.isEmulated { store.goldenSheet = GoldenRequest(action: .copy, image: store.golden.image(vm.key)) }
+        else { cloneVM = vm }
+    }
+
+    private func goldenLibrary(_ image: GoldenImage?) -> some View {
+        GoldenLibrary(selected: image, search: search, create: createFromBase, publish: { publishVM = $0 }) { vm in
+            filter = .all
+            search = ""
+            open(vm)
+        }
+    }
+
     @ViewBuilder
     private func machineMenu(for vm: VM) -> some View {
-        if vm.isLocal {
+        if let image = store.golden.image(vm.key) {
+            Group {
+                Button("Create from Base…") { createFromBase(vm) }
+                Button("Quick Launch…") { store.goldenSheet = GoldenRequest(action: .quick, image: image) }
+                Button("Create Maintenance Clone…") { store.goldenSheet = GoldenRequest(action: .maintenance, image: image) }
+                if vm.isTart {
+                    Button("Publish to registry…") { publishVM = vm }
+                    Button("Export…") { exportVM(vm) }
+                }
+            }.disabled(store.isBusy || vm.Running)
+            Button("Version History") { open(vm) }
+            Button("Restore as New VM…") { store.goldenSheet = GoldenRequest(action: .restore, image: image) }
+                .disabled(store.isBusy)
+        } else if vm.isLocal {
             if vm.Running {
                 Button("Connect") { store.connect(vm) }
                 if vm.isTart {
@@ -925,7 +961,8 @@ struct LibraryView: View {
             }
             ArtworkMenu(vm: vm)
             Divider()
-            Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running)
+            GoldenPromotionMenu(vm: vm)
+            Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running || store.temporaryGuests[vm.key] != nil)
             if vm.isTart {
                 Button("Clone…") { cloneVM = vm }.disabled(store.isBusy || vm.Running)
                 Button("Guest login…") { store.loginVM = vm }
@@ -961,6 +998,7 @@ struct LibraryView: View {
 }
 
 private struct VMRow: View {
+    @EnvironmentObject var store: LibraryStore
     let vm: VM
     let relationship: CloneRelationship?
     let preferences: VMPreferences?
@@ -974,6 +1012,9 @@ private struct VMRow: View {
                 HStack(spacing: 5) {
                     Text(VMIdentity.displayName(vm.Name, preference: preferences?.displayName))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    if store.golden.image(vm.key) != nil {
+                        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.orange).accessibilityLabel("Protected")
+                    }
                     if preferences?.favorite == true {
                         Image(systemName: "star.fill").font(.caption2).foregroundStyle(.orange).accessibilityLabel("Favorite")
                     }
@@ -984,10 +1025,14 @@ private struct VMRow: View {
                         Text("Running").fixedSize()
                         if vm.isEmulated || relationship != nil || isBase || preferences?.purpose?.isEmpty == false { Text("·") }
                     }
-                    if relationship != nil { Image(systemName: "arrow.turn.down.right") }
+                    if relationship != nil && store.golden.image(vm.key) == nil { Image(systemName: "arrow.turn.down.right") }
+                    if let image = store.golden.image(vm.key) {
+                        Text("Golden " + image.label + (store.golden.preferred(image) ? " · Current" : ""))
+                    } else {
                     Text(vm.isEmulated ? "x86-64 · Emulated" : relationship.map { "\($0.isInferred ? "Likely clone of" : "Clone of") \($0.sourceName)" }
                          ?? (isBase ? "Base VM" : preferences?.purpose ?? (vm.Running ? "" : vm.State.capitalized)))
                         .lineLimit(1).truncationMode(.middle)
+                }
                 }.font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
