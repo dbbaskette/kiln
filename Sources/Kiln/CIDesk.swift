@@ -139,6 +139,8 @@ enum CITool {
 @MainActor
 final class CIDesk: ObservableObject {
     @Published var snapshot = CISnapshot()
+    var pendingKit: String?
+    var pendingImage: String?
     @Published var studioID: String?
     @Published var reportID: String?
     @Published var selection: String?

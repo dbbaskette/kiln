@@ -1266,11 +1266,14 @@ def windowed_runs(limit, compact=False):
 
 
 def dispatch(command, value, mode):
-    if command == "stack":
+    if command in ("stack", "discover"):
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         if __name__ == "__main__":
             sys.modules["tart_ci"] = sys.modules[__name__]
+        if command == "discover":
+            import discovery
+            return discovery.dispatch(value, json.loads(sys.stdin.buffer.read(262145) or b"{}"))
         import stacks
         return stacks.dispatch(value, json.loads(sys.stdin.buffer.read(262145) or b"{}"))
     if command == "hub":
@@ -1420,7 +1423,17 @@ def dispatch(command, value, mode):
             project = dict(path=str(root), config=config)
     check(project, "Register the project first.")
     if command == "forget":
-        project_file(value).unlink()
+        if (ROOT / "skills/library.json").is_file():
+            with (ROOT / "skills/lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                db = load(ROOT / "skills/library.json")
+                for client in ("claude", "codex"):
+                    db["bindings"].pop("agent:" + client + ":" + identifier(value), None)
+                db["revision"] = uuid.uuid4().hex
+                write(ROOT / "skills/library.json", db)
+                project_file(value).unlink()
+        else:
+            project_file(value).unlink()
         return dict(removed=True)
     if command == "clear-cache":
         with (ROOT / "queue.lock").open("a") as lock:
@@ -1492,7 +1505,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status stack verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

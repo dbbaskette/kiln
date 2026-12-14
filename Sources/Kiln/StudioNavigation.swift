@@ -61,16 +61,18 @@ struct StudioTool: Identifiable {
     }
     static let all: [Self] = [
         .init(.stacks, "stacks", "Stacks", "square.3.layers.3d", "Compose projects and machines", "docker compose yaml recipe branch stack"),
+        .init(.stacks, "kits", "Development Kits", "shippingbox.fill", "Analyze a project and build a kit", "discover compose recipes environment share"),
         .init(.stacks, "templates", "Templates", "rectangle.stack.badge.plus", "Start from a recipe", "examples compose"),
         .init(
             .machines, "vms", "Local VMs", "desktopcomputer", "Virtual machines and clones",
             "guest boot mac linux emulation qemu softnet"),
+        .init(.machines, "discover", "Discover VMs", "safari", "Find base images and build a Mac", "tart macOS ubuntu linux IPSW xcode"),
         .init(.machines, "images", "VM Images", "shippingbox", "Registry and cached bases", "publish pull oci stacked"),
         .init(
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",
             "logs terminal ports"),
         .init(
-            .containers, "catalog", "Container images", "square.stack.3d.up", "Pull and browse images", "oci registry"),
+            .containers, "catalog", "Container images", "square.stack.3d.up", "Pull and browse images", "discover docker hub chainguard ghcr oci registry"),
         .init(
             .projects, "Dashboard", "Dashboard", "rectangle.3.group", "Project activity and shortcuts", "overview home"),
         .init(
@@ -86,6 +88,7 @@ struct StudioTool: Identifiable {
         .init(
             .agents, "skills", "Agent workspaces", "sparkles", "Connect Codex or Claude",
             "hybrid isolated chat assistant"),
+        .init(.agents, "skill-library", "Skill Library", "books.vertical", "Discover, review and assign skills", "chainguard codex claude profiles kits"),
         .init(.agents, "mcp", "MCP tools", "switch.2", "Profiles and access", "servers permissions assignments tools guest connect HTTP OAuth"),
         .init(
             .develop, "Environments", "Environments", "square.stack.3d.up", "Launch a local app stack", "start preview"),
@@ -140,6 +143,7 @@ struct StudioTool: Identifiable {
 }
 
 struct StudioRail: View {
+    static let width: CGFloat = 90
     let selected: StudioArea
     let choose: (StudioArea) -> Void
     let find: () -> Void
@@ -154,7 +158,7 @@ struct StudioRail: View {
                         Image(systemName: area.icon).font(.system(size: 18, weight: .medium)).frame(height: 22)
                         Text(area.rawValue).font(.system(size: 10, weight: current ? .bold : .medium)).lineLimit(1)
                             .minimumScaleFactor(0.8)
-                    }.frame(width: 60, height: 55).contentShape(Rectangle())
+                    }.frame(width: 72, height: 55).contentShape(Rectangle())
                         .foregroundStyle(current ? Color.white : Color.primary.opacity(0.78))
                         .background {
                             if current { RoundedRectangle(cornerRadius: 14).fill(LibraryTheme.action.gradient) }
@@ -169,7 +173,7 @@ struct StudioRail: View {
                     Text("⌘K").font(.caption.weight(.medium))
                 }.frame(width: 58, height: 46).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Search all of Kiln (⌘K)").accessibilityLabel("Search all of Kiln")
-        }.padding(.vertical, 9).frame(width: 70)
+        }.padding(.vertical, 9).frame(width: Self.width)
             .background(Color.primary.opacity(0.035))
     }
 }

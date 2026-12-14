@@ -37,8 +37,14 @@ struct CreateVMSheet: View {
     @State private var startPC = false
     @State private var failure: String?
 
-    init(emulate: Bool = false) {
+    init(emulate: Bool = false, preset: BaseChoice? = nil) {
         _emulate = State(initialValue: emulate)
+        if let preset {
+            _kind = State(initialValue:preset.source == .apple ? .macOS : preset.source == .linux ? .linux : .image)
+            _step = State(initialValue:1)
+            _source = State(initialValue:preset.source.image(preset.version))
+            _cloneMode = State(initialValue:.standalone)
+        }
     }
 
     @State private var step = 0
@@ -218,6 +224,7 @@ struct CreateVMSheet: View {
                         TextField("latest or IPSW URL", text: $ipsw).textFieldStyle(.roundedBorder)
                         Button("Choose IPSW…") { chooseFile(extension: "ipsw") { ipsw = $0 } }
                     }
+                    Link("Apple downloads ↗",destination:BaseSource.apple.link)
                     Text("“latest” downloads the newest compatible macOS restore image.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -230,6 +237,7 @@ struct CreateVMSheet: View {
                         TextField("Choose an .iso file", text: $installerISO).textFieldStyle(.roundedBorder)
                         Button("Choose ISO…") { chooseFile(extension: "iso") { installerISO = $0; startAfterCreation = true } }
                     }
+                    Link("Get Ubuntu Server for ARM ↗",destination:BaseSource.linux.link)
                     Text("Choose ARM64 even for Intel app support. Eject the ISO after installation.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -245,6 +253,7 @@ struct CreateVMSheet: View {
                 CloneSharing(source: source, includeShares: $includeShares)
                 Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
             case .image:
+                Link("Browse Tart images ↗",destination:BaseSource.mac.link)
                 TextField("OCI image, such as ghcr.io/org/image:tag", text: $source)
                     .textFieldStyle(.roundedBorder)
                 cloneModePicker(selection: $cloneMode)

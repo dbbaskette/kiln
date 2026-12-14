@@ -158,6 +158,7 @@ struct LibraryView: View {
     @State private var search = ""
     @State private var tab: DetailTab = .overview
     @State private var showCreate = false
+    @State private var showDiscover = false
     @State private var cloneVM: VM?
     @State private var showRename = false
     @State private var showDelete = false
@@ -292,7 +293,8 @@ struct LibraryView: View {
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
-            case "stacks", "templates": return nil
+            case "stacks", "templates", "kits": return nil
+            case "skill-library": return "Search skills"
             case "live": return "Search workloads"
             case "network": return "Search services or ports"
             case "packages": return "Search packages"
@@ -403,7 +405,11 @@ struct LibraryView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.bottom, 8)
+                Button { showDiscover = true } label: {
+                    Label("Discover VMs…",systemImage:"safari")
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(.horizontal,23).padding(.vertical,7).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(LibraryTheme.berry).padding(.bottom,6)
                 }
                 Divider()
                 HStack {
@@ -552,7 +558,7 @@ struct LibraryView: View {
                 importURL = url; showImport = true
                 return true
             } isTargeted: { importTargeted = $0 }
-            .navigationSplitViewColumnWidth(min: 262, ideal: 296, max: 362)
+            .navigationSplitViewColumnWidth(min: 282, ideal: 316, max: 382)
             .background(.bar)
         } detail: {
             if filter == .ci, ci.selection == "live" {
@@ -569,7 +575,10 @@ struct LibraryView: View {
             } else if filter == .ci {
                 CIWorkspace(desk: ci, query: search)
             } else if filter == .containers {
-                ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers)
+                ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers) { image in
+                    ci.pendingImage = image
+                    openPage("kits")
+                }
             } else if filter == .images, let image = selectedImage {
                 LibraryImageDetailView(image: image) { cloneImage = image }
             } else if filter == .images {
@@ -587,6 +596,7 @@ struct LibraryView: View {
                         emptyState("Create your first VM", message: "Install macOS or Linux, clone an image, or import a Tart archive.")
                             .fixedSize(horizontal: false, vertical: true)
                         HStack {
+                            Button("Discover bases…") { showDiscover = true }
                             Button("Import…", action: importVM)
                             Button("New VM…") { showCreate = true }.buttonStyle(LibraryPrimaryButtonStyle())
                         }.disabled(store.isBusy)
@@ -715,6 +725,17 @@ struct LibraryView: View {
         .sheet(isPresented: $showImport) {
             if let importURL { ImportVMSheet(url: importURL).environmentObject(store) }
         }
+        .sheet(isPresented: $showDiscover) {
+            VStack(spacing:12) {
+                BaseGallery()
+                HStack {
+                    Link("Tart quick start ↗",destination:BaseSource.mac.link)
+                    Spacer()
+                    Button("Done") { showDiscover = false }.keyboardShortcut(.cancelAction)
+                }
+            }.padding(20).frame(minWidth:690,idealWidth:780,minHeight:530,idealHeight:620)
+                .background(LibraryBackdrop()).environmentObject(store)
+        }
         .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
         .sheet(item: $cloneVM) { vm in
             CloneVMSheet(sourceVM: vm, preferStacked: store.supportsStacking(vm.Name))
@@ -814,6 +835,7 @@ struct LibraryView: View {
             return
         }
         switch page {
+        case "discover": showDiscover = true
         case "vms": filter = .all
         case "images": filter = .images
         case "containers", "catalog":

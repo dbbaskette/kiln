@@ -742,8 +742,33 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private var pendingSkillChecks = Set<String>()
+
     func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
-        guard checkIdentity(name) else { return }
+        guard checkIdentity(name), !pendingSkillChecks.contains(name) else { return }
+        guard !recovery, provisioning == nil,
+              FileManager.default.fileExists(atPath:ToolCatalog.root.appendingPathComponent("skills/library.json").path),
+              let target = ToolCatalog.vm(CloneInference.vmRoot.appendingPathComponent(name))
+        else {
+            launchNamedVM(name,headless:headless,recovery:recovery,provisioning:provisioning,skillMount:nil)
+            return
+        }
+        pendingSkillChecks.insert(name)
+        Task {
+            defer { pendingSkillChecks.remove(name) }
+            do {
+                let mount = try await Task.detached(priority:.userInitiated) {
+                    try SkillMount.resolve([target],resources:Bundle.main.resourceURL)
+                }.value
+                guard ToolCatalog.vm(CloneInference.vmRoot.appendingPathComponent(name)) == target, checkIdentity(name) else {
+                    throw ContainerIssue("The selected VM changed. Refresh before starting.")
+                }
+                launchNamedVM(name,headless:headless,recovery:false,provisioning:nil,skillMount:mount)
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func launchNamedVM(_ name:String, headless:Bool, recovery:Bool, provisioning:GuestProvisioning?, skillMount:URL?) {
         let settings = preferences.machines[name] ?? VMPreferences()
         do {
             if let problem = settings.unavailableAttachment { errorMessage = problem; return }
@@ -773,6 +798,12 @@ final class LibraryStore: ObservableObject {
                 let packages = try PackageSession(resources: Bundle.main.resourceURL)
                 session?.packages = packages
                 args.insert(contentsOf: ["--dir", "KilnPackages:" + packages.directory.path + ":ro"], at: args.count - 1)
+            }
+            if let mount = skillMount {
+                guard !options.suspendable, !settings.shares.contains(where: { $0.name.lowercased() == "kilnskills" }) else {
+                    throw ContainerIssue("Skill sharing needs suspension off and the KilnSkills share name available.")
+                }
+                args.insert(contentsOf: ["--dir", "KilnSkills:" + mount.path + ":ro"], at: args.count-1)
             }
             var bridge: ToolBridge?
             if !recovery, provisioning == nil, let target = ToolCatalog.vm(CloneInference.vmRoot.appendingPathComponent(name)),

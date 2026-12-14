@@ -16,6 +16,7 @@ import time
 import uuid
 
 import compose
+import discovery
 import studio
 import tart_ci as ci
 
@@ -208,6 +209,7 @@ def check_plan(root, step):
             not node.get("build")
             and not node.get("secrets")
             and not node.get("mcp")
+            and not node.get("skills")
             and not node.get("packages"),
             "CI stacks require prebuilt images without interactive access grants.",
         )
@@ -372,6 +374,8 @@ class Stack(ci.Pipeline):
                 + str(host)
                 + (":ro" if mount["readOnly"] else ""),
             ]
+        if n.get("skills"):
+            args += ["--dir", "KilnSkills:" + str(self.skill_path(n)) + ":ro"]
         links = folder(self.dir / "connections", name)
         ci.write(links / "services.json", {})
         args += ["--dir", "KilnStack:" + str(links) + ":ro", vm]
@@ -570,6 +574,11 @@ class Stack(ci.Pipeline):
                     check=True,
                 )
 
+    def skill_path(self, n):
+        p = n["skills"]
+        ci.check(p in discovery.library()["profiles"],"Skill profile changed. Review the plan again.")
+        return discovery.materialize(p)
+
     def container(self, n):
         name = n["name"]
         mounts = []
@@ -580,6 +589,9 @@ class Stack(ci.Pipeline):
                 else compose.directory(self.root, m["source"])
             )
             mounts.append(ci.mount(host, m["target"], m["readOnly"]))
+        if n.get("skills"):
+            ci.check(not any(m["guest"].split("/")[1] == "kiln-skills" for m in mounts),"Reserve /kiln-skills for skills.")
+            mounts.append(ci.mount(self.skill_path(n),"/kiln-skills"))
         ports = []
         for p in n["ports"]:
             if not p["host"]:
@@ -1067,6 +1079,8 @@ def dispatch(action, args):
                 tls=False,
                 share_addresses=[],
             )
+        ci.check(not any(n.get("skills") for n in plan["nodes"]) or args.get("allowSkills") is True,
+                 "Review and allow this stack's read-only skill mounts first.")
         scan = args.get("scan") is True
         ci.check(
             not any(n.get("build") for n in plan["nodes"]) or args.get("build") is True,

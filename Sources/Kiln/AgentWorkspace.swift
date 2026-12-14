@@ -71,6 +71,11 @@ struct AgentWorkspace: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 banner
+                HStack {
+                    Label("Give a project its own reviewed skills.",systemImage:"books.vertical")
+                    Spacer()
+                    Button("Skill Library") { desk.select("skill-library") }
+                }
                 if !query.isEmpty || runs.contains(where: { $0.active || $0.patch != nil }) { activity }
                 commands
                 if query.isEmpty && !runs.contains(where: { $0.active || $0.patch != nil }) { activity }
