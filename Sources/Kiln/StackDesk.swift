@@ -33,6 +33,7 @@ struct StackPort: Decodable, Hashable {
     let host, guest: Int
     var lan: Bool?
     var title: String { "\(host == 0 ? "auto" : String(host)) → \(guest)" }
+    var loopback: String { "127.0.0.1:\(host)" }
 }
 
 enum StackTemplate: String, CaseIterable {
@@ -476,15 +477,15 @@ struct StackDesk: View {
                     }
                     Button("Logs") { operate("logs", run: run, service: step.name) }
                 }
-                if let mock = step.mock { Text("Mock from \(step.name) · \(mock)").textSelection(.enabled) }
+                if let mock = step.mock { Text(verbatim: "Mock from \(step.name) · \(mock)").textSelection(.enabled) }
                 ForEach(step.ports ?? [], id: \.self) { port in
-                    if port.host > 0, let url = URL(string: "http://127.0.0.1:\(port.host)") {
+                    if port.host > 0, let url = URL(string: "http://" + port.loopback) {
                         if port.lan == true {
                             ForEach(MacInterface.current().filter(\.lan)) { interface in
-                                Text("LAN · \(interface.address):\(port.host)").textSelection(.enabled)
+                                Text(verbatim: "LAN · \(interface.address):\(port.host)").textSelection(.enabled)
                             }
                         }
-                        Link("127.0.0.1:\(port.host) → \(port.guest)", destination: url)
+                        Link(destination: url) { Text(verbatim: "\(port.loopback) → \(port.guest)") }
                     }
                 }
             }
@@ -591,32 +592,23 @@ struct StackDesk: View {
         } catch { problem = error.localizedDescription }
     }
 
-    private func invalidate() {
+    private func invalidate(keepProfiles: Bool = false) {
         previewID = UUID()
         plan = nil
-        profiles = []
-        profileInput = ""
+        if !keepProfiles { profiles = []; profileInput = ""; message = "" }
         build = false
         scan = false
         lan.removeAll()
         observe = ""
         focus = nil
-        message = ""
         problem = ""
     }
 
     private func refresh() {
         profiles = Set(profileInput.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
-        let token = UUID()
-        previewID = token
         let args = inputs
-        plan = nil
-        build = false
-        scan = false
-        lan.removeAll()
-        observe = ""
-        focus = nil
-        problem = ""
+        invalidate(keepProfiles: true)
+        let token = previewID
         Task {
             do {
                 let data = try await invoke("plan", args)

@@ -117,7 +117,7 @@ final class GalleryPreviewTests: XCTestCase {
             fingerprint:"d8379f2a41667",verification:evidence,steps:checks),at:0)
         let palette = StudioPalette(desk: ci, select: { _ in }).background(LibraryBackdrop())
         try await render(palette, size: CGSize(width:508,height:445),dark:false,output:file.appendingPathExtension("palette.png"))
-        for page in ["verify","Dashboard","secrets","mcp","lab","Environments","Resources","Mock","Detective","Gateway","Data services","Checkpoints","Dependencies","Performance","Artifacts","github"] {
+        for page in ["templates","stacks","verify","Dashboard","secrets","mcp","lab","Environments","Resources","Mock","Detective","Gateway","Data services","Checkpoints","Dependencies","Performance","Artifacts","github"] {
             ci.visit(page,project:"Kiln")
             for narrow in [false,true] {
                 let size = narrow ? CGSize(width:960,height:640) : CGSize(width:1280,height:820)
@@ -286,6 +286,7 @@ final class GalleryPreviewTests: XCTestCase {
                          output: URL(fileURLWithPath: destination).deletingPathExtension().appendingPathExtension("clone.png"))
     }
 
+    @MainActor
     @MainActor
     private func render(_ content: some View, size: CGSize, dark: Bool, output: URL) async throws {
         let view = NSHostingView(rootView: content)

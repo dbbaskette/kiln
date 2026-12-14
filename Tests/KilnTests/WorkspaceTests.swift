@@ -37,6 +37,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(run.active)
         XCTAssertEqual(run.steps.first?.networkBytes, 5000000000)
         XCTAssertEqual(run.steps.first?.ports?.first?.title, "8090 → 80")
+        XCTAssertEqual(run.steps.first?.ports?.first?.loopback, "127.0.0.1:8090")
     }
 
     func testStudioMenuShortcutsAreDistinct() {
