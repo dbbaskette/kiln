@@ -56,6 +56,17 @@ struct VMDetailView: View {
                     HStack(spacing: 9) { vmActions }.fixedSize()
                 }
 
+                if store.temporaryGuests[vm.key] != nil {
+                    Label("Disposable session. Save your work outside this VM before shutdown.", systemImage: "bolt.fill")
+                        .font(.callout.weight(.medium)).foregroundStyle(LibraryTheme.berry)
+                } else if info?.maintenanceFamily != nil {
+                    HStack {
+                        Label("Maintenance clone", systemImage: "wrench.and.screwdriver")
+                        Spacer()
+                        if vm.Running { Text("Shut down to promote this version.").foregroundStyle(.secondary) }
+                        else { GoldenPromotionMenu(vm: vm) }
+                    }
+                }
                 if vm.Running {
                     HStack {
                         Label(store.clipboardEnabledVMs.contains(vm.Name) ? "Clipboard sharing on"
@@ -192,6 +203,7 @@ struct VMDetailView: View {
                         Button("First boot provisioning…") { showProvisioning = true }.disabled(store.isBusy)
                     }
                     Divider()
+                    GoldenPromotionMenu(vm: vm)
                     Button("Publish to registry…", action: onPublish).disabled(store.isBusy)
                     Button("Rename VM…", action: onRename).disabled(store.isBusy)
                 }

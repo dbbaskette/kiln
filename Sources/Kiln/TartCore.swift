@@ -50,6 +50,7 @@ struct VMPreferences: Codable {
     var artworkFit: Bool?
     var favorite: Bool?
     var cloneSource: String? = nil
+    var maintenanceFamily: UUID?
     var cloneImageReference: String? = nil
     var publishedImageFingerprint: String? = nil
     var publishedImageDigest: String? = nil
@@ -287,10 +288,10 @@ enum LocalVMRevision {
         var errorDescription: String? { "The VM changed while its disk was being read. Stop it and try again." }
     }
 
-    static func fingerprint(name: String, root: URL = CloneInference.vmRoot) throws -> String {
+    static func fingerprint(name: String, root: URL = CloneInference.vmRoot, files: [String] = ["config.json", "nvram.bin", "disk.img"]) throws -> String {
         let directory = root.appendingPathComponent(name, isDirectory: true)
         var hash = SHA256()
-        for filename in ["config.json", "nvram.bin", "disk.img"] {
+        for filename in files {
             let url = directory.appendingPathComponent(filename)
             hash.update(data: Data(filename.utf8) + Data([0]))
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -461,6 +462,18 @@ struct CommandResult {
         return CommandResult(arguments: args, output: text, status: status)
     }
 
+    var vmLaunchError: String {
+        let detail = redactedForActivity.output
+        guard detail.contains("VZErrorDomain Code=1 "), detail.contains("failed to start") else {
+            return detail.isEmpty ? "Tart exited with status \(status)." : detail
+        }
+        let provisioning = arguments.contains { $0 == "--provisioning-opts" || $0.hasPrefix("--provisioning-opts=") }
+        let retry = provisioning
+            ? "If setup hasn’t begun, choose More → First boot provisioning to retry with the saved login."
+            : "Wait for any disk activity to finish, then try starting again."
+        return "macOS couldn’t start the VM. Its disk may still be in use. \(retry) See Activity for details."
+    }
+
     // Disk inspection can remain unavailable for the entire VM run. Callers
     // must fall back to metadata rather than leave the library stale.
     var isTransientDiskImageBusy: Bool {
@@ -480,6 +493,7 @@ enum TartProcess {
 
     static func run(_ arguments: [String], input: String? = nil, inputFile: FileHandle? = nil, timeout: TimeInterval? = nil, onOutput: ((String) -> Void)? = nil) -> CommandResult {
         let process = Process()
+        process.environment = ProcessInfo.processInfo.environment.merging(["TART_NO_AUTO_PRUNE": "1"]) { _, new in new }
         if executable == "tart" {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["tart"] + arguments
@@ -525,6 +539,7 @@ enum TartProcess {
 
     static func launchVM(_ arguments: [String], onStart: ((pid_t) -> Void)? = nil, onExit: @escaping (CommandResult) -> Void) -> CommandResult? {
         let process = Process()
+        process.environment = ProcessInfo.processInfo.environment.merging(["TART_NO_AUTO_PRUNE": "1"]) { _, new in new }
         process.executableURL = URL(fileURLWithPath: executable == "tart" ? "/usr/bin/env" : executable)
         process.arguments = executable == "tart" ? ["tart"] + arguments : arguments
         let pipe = Pipe()

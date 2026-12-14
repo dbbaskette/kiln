@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 from public_policy import public_workflows_approved
+from golden import check_image
 from demand import authorized_run
 import re
 import shutil
@@ -180,6 +181,7 @@ class Service:
                 or vm in {lane['base'] for lane in self.project['platforms'].values()}):
             raise LifecycleError('Invalid owned VM record')
         if record.get('clone_created'):
+            check_image(Path.home()/'.tart', vm, cleanup=True)
             root = Path.home()/'.tart/vms'/vm
             try:
                 self.call(['tart', 'stop', vm], timeout=30)
@@ -279,6 +281,7 @@ class Service:
             self.require_public_demand(demand)
         lane = self.project['platforms'][platform]
         base = lane['base']
+        check_image(Path.home()/'.tart', base)
         info = json.loads(self.call(['tart', 'get', base, '--format', 'json']))
         expected = 'darwin' if platform == 'macos' else 'linux'
         if info['Running'] or info['OS'] != expected:

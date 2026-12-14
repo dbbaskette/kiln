@@ -72,15 +72,25 @@ final class LibraryStore: ObservableObject {
     @Published var artworkVM: VM?
     let artworkLibrary: ArtworkLibrary
 
+    let goldenVault: GoldenVault
+    @Published var golden = GoldenCatalog()
+    @Published var goldenProblem: String?
+    @Published var goldenSheet: GoldenRequest?
+    @Published var promoting: String?
+    @Published var temporaryGuests: [String: String] = [:]
     let pcStorage: PCStorage
     @Published var intelLaunches: [String: IntelCompatibility.Launch] = [:]
     @Published var pcs: [String: EmulatedPC] = [:]
     @Published var vmPorts: [String: VMPortSession] = [:]
     @Published var pcProcesses: [UUID: Process] = [:]
 
-    init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard) {
+    init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard, vault: GoldenVault? = nil) {
         self.pcStorage = pcStorage
         self.artworkLibrary = artworkLibrary
+        goldenVault = vault ?? GoldenVault(root: CloneInference.vmRoot, pcStorage: pcStorage)
+        do { golden = try goldenVault.load() }
+        catch { goldenProblem = "Golden Images couldn’t be read. Changes are paused. " + error.localizedDescription }
+        if let goldenProblem { errorMessage = goldenProblem }
         if PreferenceFile.needsRepair {
             errorMessage = "Some settings are unreadable. Library edits are paused to protect library.json. Restore a known good backup in ~/Library/Application Support/Tart Library."
         }
@@ -93,6 +103,7 @@ final class LibraryStore: ObservableObject {
     @Published var signInMessages: [String: String] = [:]
 
     func setSignInOnConnect(_ enabled: Bool, for vm: VM) {
+        guard canModify(vm.key) else { return }
         var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.signInOnConnect = enabled
         preferences.machines[vm.key] = settings
@@ -101,7 +112,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func signIn(_ vm: VM, waitForAgent: Bool = false) {
-        guard checkIdentity(vm.Name), vm.isTart, vm.Running, !signingIn.contains(vm.Name) else { return }
+        guard canModify(vm.key), checkIdentity(vm.Name), vm.isTart, vm.Running, !signingIn.contains(vm.Name) else { return }
         do {
             guard let id = preferences.machines[vm.key]?.credentialID,
                   let credentials = try GuestCredentialStore.load(id: id) else { loginVM = vm; return }
@@ -146,7 +157,7 @@ final class LibraryStore: ObservableObject {
 
     /// By name, for a VM created moments ago that the library hasn't listed yet.
     func saveGuestLogin(_ credentials: GuestCredentials, forName name: String) throws {
-        guard checkIdentity(name) else { throw ContainerIssue("Review the machine identity first.") }
+        guard canModify(name), checkIdentity(name) else { throw ContainerIssue("Review the machine identity first.") }
         guard credentials.isValid else { throw GuestLogin.LoginError(message: "Enter a valid guest username and a nonempty password without line breaks.") }
         var settings = preferences.machines[name] ?? VMPreferences()
         // Editing a clone's login must not change its base or siblings.
@@ -160,7 +171,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func useGuestLogin(from source: String, for vm: VM) throws {
-        guard checkIdentity(source), checkIdentity(vm.Name), let id = preferences.machines[source]?.credentialID else { return }
+        guard canModify(vm.key), checkIdentity(source), checkIdentity(vm.Name), let id = preferences.machines[source]?.credentialID else { return }
         var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.credentialID = id
         settings.machineIdentity = Self.identity(vm.Name)
@@ -169,6 +180,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func forgetGuestLogin(for vm: VM) throws {
+        guard canModify(vm.key) else { return }
         guard let id = preferences.machines[vm.key]?.credentialID else { return }
         preferences.machines[vm.key]?.credentialID = nil
         try PreferenceFile.save(preferences)
@@ -179,6 +191,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func connect(_ vm: VM) {
+        guard canModify(vm.key) else { return }
         guard vm.isLocal, vm.Running else { return }
         if vm.isEmulated { showPC(vm); return }
         do {
@@ -209,6 +222,10 @@ final class LibraryStore: ObservableObject {
     private var nativeDetailNames: Set<String> = []
     private var fetchedDetails: [String: VMDetails] = [:]
     private var fetchingDetails: Set<String> = []
+    // Tart's list/get can open an ASIF disk through diskutil. Virtualization
+    // needs exclusive access during startup. Keep the cheap directory poll live.
+    private(set) var startingVMs: [String: UUID] = [:]
+    private var inspectionDeferred = false
     private var reportedInventoryFailure = false
     private var lastBackgroundRefresh = Date.distantPast
     private lazy var localRefresh = RefreshCoalescer { [unowned self] finished in self.runLocalPass(finished) }
@@ -227,7 +244,7 @@ final class LibraryStore: ObservableObject {
     }()
 
     func relationship(for vm: VM) -> CloneRelationship? {
-        guard vm.isTart else { return nil }
+        guard vm.isLocal else { return nil }
         let settings = preferences.machines[vm.key]
         if settings?.suppressCloneInference == true { return nil }
         if let recorded = settings?.cloneSource, !recorded.isEmpty {
@@ -274,10 +291,15 @@ final class LibraryStore: ObservableObject {
 
     /// The progress indicator stays up until Tart's answer has been merged into the list.
     private func endRefreshIfSettled() {
-        if refreshing, tartRefresh.isIdle, localRefresh.isIdle { refreshing = false }
+        if refreshing, !inspectionDeferred, tartRefresh.isIdle, localRefresh.isIdle { refreshing = false }
     }
 
     private func runTartPass(_ finished: @escaping () -> Void) {
+        guard startingVMs.isEmpty else {
+            inspectionDeferred = true
+            finished()
+            return
+        }
         lastBackgroundRefresh = Date()
         let needsVersion = tartVersion.isEmpty
         let userRequested = refreshing
@@ -569,7 +591,9 @@ final class LibraryStore: ObservableObject {
     /// This asks Tart only about a VM it lists but whose config could not be read here.
     func loadDetails() {
         guard hasLoadedInventory, let vm = selectedVM, vm.isTart,
-              !nativeDetailNames.contains(vm.Name), fetchingDetails.insert(vm.Name).inserted else { return }
+              !nativeDetailNames.contains(vm.Name), !fetchingDetails.contains(vm.Name) else { return }
+        guard startingVMs.isEmpty else { inspectionDeferred = true; return }
+        fetchingDetails.insert(vm.Name)
         let name = vm.Name
         Task {
             let result = await Task.detached(priority: .userInitiated) {
@@ -587,40 +611,114 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    private func finishStartup(_ name: String, token: UUID) {
+        guard startingVMs[name] == token else { return }
+        startingVMs[name] = nil
+        if startingVMs.isEmpty && inspectionDeferred {
+            inspectionDeferred = false
+            tartRefresh.request()
+        }
+    }
+
+    private func launchAfterInspection(_ arguments: [String], bridge: ToolBridge?, portSession: VMPortSession?,
+                                       onLaunch: ((pid_t) -> Void)?, completion: ((Bool) -> Void)?) {
+        guard let name = arguments.last, startingVMs[name] == nil else {
+            bridge?.close()
+            portSession?.stop()
+            completion?(false)
+            return
+        }
+        let token = UUID()
+        startingVMs[name] = token
+        let identity = Self.identity(name)
+        busyCount += 1
+        Task { [self] in
+            defer { busyCount -= 1 }
+            // Drain an existing list/get before opening the VM. A hung inspector
+            // should produce a retryable error, never an unsafe concurrent boot.
+            let deadline = ContinuousClock.now + .seconds(20)
+            while !tartRefresh.isIdle || !fetchingDetails.isEmpty {
+                if ContinuousClock.now >= deadline {
+                    bridge?.close()
+                    portSession?.stop()
+                    finishStartup(name, token: token)
+                    errorMessage = "Tart is still inspecting disks. Try starting the VM again after refresh finishes."
+                    completion?(false)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard Self.identity(name) == identity, golden.image(name) == nil, promoting != name else {
+                bridge?.close()
+                portSession?.stop()
+                finishStartup(name, token: token)
+                errorMessage = "The selected VM changed. Refresh before starting."
+                completion?(false)
+                return
+            }
+            let launchError = TartProcess.launchVM(arguments, onStart: onLaunch) { result in
+                bridge?.close()
+                portSession?.stop()
+                if let portSession, self.vmPorts[name] === portSession { self.vmPorts[name] = nil }
+                self.record(result)
+                if !result.succeeded { self.errorMessage = result.vmLaunchError }
+                self.suspendableRunningNames.remove(name)
+                self.cleanQuickGuest(name)
+                self.refresh()
+                self.finishStartup(name, token: token)
+            }
+            if let launchError {
+                bridge?.close()
+                portSession?.stop()
+                finishStartup(name, token: token)
+                record(launchError)
+                errorMessage = launchError.vmLaunchError
+                completion?(false)
+            } else {
+                record(CommandResult(arguments: arguments, output: "Tart started. Waiting for the VM.", status: 0))
+                // The config lock precedes Virtualization opening the disk.
+                // Allow startup to settle before resuming full inspections.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    self?.finishStartup(name, token: token)
+                }
+                for delay in [0.3, 0.8, 1.5, 3.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard self?.startingVMs[name] == token else { return }
+                        self?.refreshLocalState()
+                    }
+                }
+                completion?(true)
+            }
+        }
+    }
+
+    func runAdvanced(_ arguments: [String]) {
+        if let problem = golden.commandProblem(arguments, advanced: true) {
+            errorMessage = problem
+            return
+        }
+        run(arguments)
+    }
+
     func run(_ arguments: [String], refreshAfter: Bool = true, completion: ((Bool) -> Void)? = nil) {
         run(arguments, refreshAfter: refreshAfter, onLaunch: nil, completion: completion)
     }
 
     private func run(_ arguments: [String], refreshAfter: Bool = true, bridge: ToolBridge? = nil, portSession: VMPortSession? = nil, onLaunch: ((pid_t) -> Void)?, completion: ((Bool) -> Void)? = nil) {
         guard !arguments.isEmpty else { return }
+        if let issue = goldenProblem ?? golden.commandProblem(arguments) ?? (promoting == nil ? nil : "Wait for Golden Image verification to finish.") {
+            errorMessage = issue
+            bridge?.close()
+            portSession?.stop()
+            completion?(false)
+            return
+        }
         if arguments[0] == "login" {
             errorMessage = "Use Registry login in Tart commands to enter credentials securely."
             return
         }
         if arguments[0] == "run" {
-            let name = arguments.last
-            let launchError = TartProcess.launchVM(arguments, onStart: onLaunch) { result in
-                bridge?.close()
-                portSession?.stop()
-                if let name, let portSession, self.vmPorts[name] === portSession { self.vmPorts[name] = nil }
-                self.record(result)
-                if !result.succeeded { self.errorMessage = result.redactedForActivity.output }
-                if let name, self.suspendableRunningNames.contains(name) { self.suspendableRunningNames.remove(name) }
-                self.refresh()
-            }
-            if let launchError {
-                bridge?.close()
-                record(launchError)
-                errorMessage = launchError.output
-                completion?(false)
-            } else {
-                record(CommandResult(arguments: arguments, output: "VM launched. Tart opened its display window.", status: 0))
-                // The VM counts as running once Tart takes its lock, usually within a second.
-                for delay in [0.3, 0.8, 1.5, 3.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.refreshLocalState() }
-                }
-                completion?(true)
-            }
+            launchAfterInspection(arguments, bridge: bridge, portSession: portSession, onLaunch: onLaunch, completion: completion)
             return
         }
         busyCount += 1
@@ -637,13 +735,13 @@ final class LibraryStore: ObservableObject {
                 self.record(result)
                 self.finishOperation(result.succeeded)
                 if !result.succeeded { self.errorMessage = result.output.isEmpty ? "Tart exited with status \(result.status)." : result.output }
-                if result.succeeded && refreshAfter { self.refresh() }
                 completion?(result.succeeded)
+                if result.succeeded && refreshAfter { self.refresh() }
             }
         }
     }
 
-    private func beginOperation(_ title: String, stage: String) {
+    func beginOperation(_ title: String, stage: String) {
         pendingOutput = ""
         operation = OperationStatus(title: title, stage: stage)
     }
@@ -667,7 +765,7 @@ final class LibraryStore: ObservableObject {
         operation = status
     }
 
-    private func finishOperation(_ success: Bool) {
+    func finishOperation(_ success: Bool) {
         flushOperationOutput()
         guard var status = operation else { return }
         status.finishedAt = Date()
@@ -742,10 +840,10 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private var pendingSkillChecks = Set<String>()
+    private(set) var pendingSkillChecks = Set<String>()
 
     func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
-        guard checkIdentity(name), !pendingSkillChecks.contains(name) else { return }
+        guard canModify(name), startingVMs[name] == nil, checkIdentity(name), !pendingSkillChecks.contains(name) else { return }
         guard !recovery, provisioning == nil,
               FileManager.default.fileExists(atPath:ToolCatalog.root.appendingPathComponent("skills/library.json").path),
               let target = ToolCatalog.vm(CloneInference.vmRoot.appendingPathComponent(name))
@@ -773,6 +871,10 @@ final class LibraryStore: ObservableObject {
         do {
             if let problem = settings.unavailableAttachment { errorMessage = problem; return }
             var options = settings.runOptions ?? VMRunOptions()
+            if let problem = goldenVault.attachmentProblem(options, shares: settings.shares, catalog: golden) {
+                errorMessage = problem
+                return
+            }
             let os = operatingSystems[name] ?? VMIdentity.operatingSystem(name: name)
             if os == "darwin" { options.rosettaTag = "" }
             let tag = options.rosettaTag.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -842,7 +944,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func setArtwork(_ choice: ArtworkChoice, image: ArtworkLibrary.Prepared?, fit: Bool, for vm: VM) throws {
-        guard machines.contains(where: { $0.isLocal && $0.id == vm.id }) else {
+        guard canModify(vm.key), machines.contains(where: { $0.isLocal && $0.id == vm.id }) else {
             throw ArtworkLibrary.ArtworkError.unavailableVM
         }
         preferences = try artworkLibrary.replacing(name: vm.key, in: preferences, choice: choice,
@@ -856,7 +958,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func nameProblem(_ name: String) -> String? {
-        LibraryDrop.importNameValidation(name, existing: Set(machines.filter(\.isLocal).map(\.Name)))
+        LibraryDrop.importNameValidation(name, existing: Set(machines.filter(\.isLocal).map(\.Name) + golden.images.map(\.name)))
     }
 
     func supportsStacking(_ name: String) -> Bool {
@@ -866,6 +968,11 @@ final class LibraryStore: ObservableObject {
     func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let image = golden.image(trimmedSource), !goldenVault.isIntact(image) {
+            errorMessage = "The Golden Image has changed. Restore a copy from version history."
+            completion?(false)
+            return
+        }
         if machines.contains(where: { $0.isTart && $0.Name == trimmedSource }), !checkIdentity(trimmedSource) {
             completion?(false)
             return
@@ -922,8 +1029,8 @@ final class LibraryStore: ObservableObject {
                 busyCount -= 1
                 cloneWorkflowStage = nil
                 finishOperation(success)
-                if success { refresh() }
                 completion?(success)
+                if success { refresh() }
             }
 
             let getResult = await Task.detached(priority: .userInitiated) {
@@ -1101,6 +1208,11 @@ final class LibraryStore: ObservableObject {
     }
 
     func publish(_ vm: VM, as reference: String, allowHTTP: Bool, completion: ((Bool) -> Void)? = nil) {
+        if let image = golden.image(vm.key), !goldenVault.isIntact(image) {
+            errorMessage = "The Golden Image has changed. Restore a copy before publishing."
+            completion?(false)
+            return
+        }
         let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard reference.contains("/"), !reference.hasPrefix("/") else {
             errorMessage = "Enter a registry image reference, such as localhost:5001/golden-gate:base."
@@ -1116,6 +1228,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func rename(_ vm: VM, to name: String) {
+        guard canModify(vm.key), temporaryGuests[vm.key] == nil else { return }
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = nameProblem(target) { errorMessage = problem; return }
         if vm.isEmulated {
@@ -1139,6 +1252,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func delete(_ vm: VM) {
+        guard canModify(vm.key), temporaryGuests[vm.key] == nil else { return }
         if vm.isEmulated {
             guard let pc = pcs[vm.key] else { return }
             do {
@@ -1209,6 +1323,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func persistMachine(_ value: VMPreferences, for vm: VM) -> Bool {
+        guard canModify(vm.key) else { return false }
         let previous = preferences.machines[vm.key]
         var value = value
         if vm.isTart {

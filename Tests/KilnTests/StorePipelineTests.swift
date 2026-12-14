@@ -26,7 +26,11 @@ final class StorePipelineTests: XCTestCase {
         echo "$1" >> "$TART_STUB_LOG"
         case "$1" in
           --version) echo "9.9.9" ;;
-          list) sleep 0.4; cat "$TART_STUB_LIST" ;;
+          list) sleep 0.4; cat "$TART_STUB_LIST"; echo list-end >> "$TART_STUB_LOG" ;;
+          clone) cp -R "$TART_HOME/vms/$2" "$TART_HOME/vms/$3" ;;
+          delete) case "$2" in kiln-quick-*) mv "$TART_HOME/vms/$2" "$TART_HOME/removed" ;; *) exit 2 ;; esac ;;
+          run) sleep 0.25; echo run-end >> "$TART_STUB_LOG"
+               if [ -f "$TART_HOME/fail" ]; then echo 'Error Domain=VZErrorDomain Code=1 "The virtual machine failed to start."'; exit 1; fi ;;
           chatter) i=0; while [ $i -lt 60 ]; do i=$((i+1)); echo "pushing disk… $((i*100/60))%"; sleep 0.01; done ;;
         esac
         """)
@@ -80,6 +84,73 @@ final class StorePipelineTests: XCTestCase {
         store.refresh()
         await wait(for: { store.hasLoadedInventory && !store.refreshing }, "the first full refresh")
         return store
+    }
+
+    func testProtectedStartAndQuickLaunchOnlyDeleteSessionCopy() async throws {
+        let store = await settledStore()
+        store.preferences = LibraryPreferences()
+        let base = try XCTUnwrap(store.machines.first { $0.Name == "ci-asif" })
+        store.preparePromotion(base)
+        let request = try XCTUnwrap(store.goldenSheet)
+        store.protect(request, note: "CI")
+        await wait(for: { !store.isBusy }, "promotion")
+        let image = try XCTUnwrap(store.golden.image(base.key))
+        store.start(base)
+        store.delete(base)
+        store.runAdvanced(["set", "ci-asif", "--memory", "2048"])
+        store.runAdvanced(["prune", "--entries", "vms"])
+        XCTAssertEqual(try tartCalls("run"), 0)
+        XCTAssertEqual(try tartCalls("delete"), 0)
+        XCTAssertEqual(try tartCalls("set"), 0)
+        XCTAssertEqual(try tartCalls("prune"), 0)
+        store.errorMessage = nil
+        store.copyGolden(GoldenRequest(action: .quick, image: image), name: "")
+        try await wait(for: { try self.tartCalls("delete") == 1 && !store.refreshing &&
+            FileManager.default.fileExists(atPath: self.home.appendingPathComponent("removed").path) }, "quick launch cleanup")
+        XCTAssertTrue(store.goldenVault.isIntact(image))
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(try tartCalls("clone"), 1)
+        XCTAssertEqual(try tartCalls("run"), 1)
+        XCTAssertTrue(store.temporaryGuests.isEmpty)
+        let reloaded = LibraryStore()
+        XCTAssertEqual(reloaded.golden, store.golden)
+    }
+
+    func testFirstBootDrainsInspectionAndReplaysRefreshOnce() async throws {
+        let store = LibraryStore()
+        store.preferences = LibraryPreferences()
+        store.refresh()
+        let account = GuestProvisioning(fullName: "Demo", username: "demo", password: UUID().uuidString,
+                                       automaticLogin: true, remoteLogin: false)
+        store.startNamedVM("ci-asif", provisioning: account)
+        store.startNamedVM("ci-asif", provisioning: account)
+        store.refresh()
+        try await wait(for: { try self.tartCalls("run") == 1 }, "the queued launch")
+        store.refresh()
+        store.refresh()
+        try await wait(for: { try self.tartCalls("run-end") == 1 && !store.refreshing }, "deferred inventory")
+        let events = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").filter { $0 != "--version" }
+        XCTAssertEqual(events, ["list", "list-end", "run", "run-end", "list", "list-end"])
+        XCTAssertFalse(store.activity.contains { $0.arguments.joined().contains(account.password) })
+    }
+
+    func testConfigurationLaunchPrecedesRefreshAndFailureUnblocksInventory() async throws {
+        let store = LibraryStore()
+        store.preferences = LibraryPreferences()
+        let placeholder = UUID().uuidString
+        try Data().write(to: home.appendingPathComponent("fail"))
+        store.run(["set", "ci-asif", "--cpu", "4"]) { success in
+            XCTAssertTrue(success)
+            store.run(["run", "--provisioning-opts", "password=\(placeholder)", "ci-asif"])
+        }
+        try await wait(for: { try self.tartCalls("list-end") == 1 && !store.refreshing }, "refresh after failure")
+        let events = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").filter { $0 != "--version" }
+        XCTAssertEqual(events, ["set", "run", "run-end", "list", "list-end"])
+        XCTAssertTrue(store.errorMessage?.contains("First boot provisioning") == true)
+        XCTAssertTrue(store.activity.first?.output.contains("VZErrorDomain") == true)
+        let other = CommandResult(arguments: ["run", "--provisioning-opts", "password=\(placeholder)", "vm"],
+                                  output: "Invalid option \(placeholder)", status: 1)
+        XCTAssertEqual(other.vmLaunchError, "Invalid option <redacted>")
     }
 
     func testLibraryAndDetailsAppearBeforeTartAnswers() async throws {

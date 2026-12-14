@@ -24,6 +24,7 @@
 
 <p align="center">
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
+  <a href="#golden-images">Golden Images</a> &nbsp; · &nbsp;
   <a href="#linux-containers">Containers</a> &nbsp; · &nbsp;
   <a href="#kiln-stacks">Stacks</a> &nbsp; · &nbsp;
   <a href="#local-ci">Local CI</a> &nbsp; · &nbsp;
@@ -44,7 +45,7 @@
 
 5. 📦 **[Shared Package Library](#package-library)** — Fresh machines, warm caches. Let guests reuse verified downloads from your Mac across **npm, Maven, pip, Gradle, SwiftPM, Cargo and Go**.
 
-6. 🧬 **[Disposable VM clones](#clone-a-test-machine)** — Keep a base with your favorite tools installed. Make a standalone copy or, on macOS 27+, try a lightweight stacked clone that stores only changes to the disk.
+6. 🧬 **[Golden Images](#golden-images)** — Lock a known-good VM, launch disposable copies and test an update before making it the new default. Restore an earlier version into a fresh VM whenever you need it.
 
 7. 🧪 **[Stacks](#kiln-stacks) and [Developer Lab](#developer-lab)** — Run Compose services alongside a disposable Mac. Launch your app with PostgreSQL and Redis. Give a mock payment API a two-second delay and a 503 response, then trace what happens at checkout.
 
@@ -116,7 +117,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.2.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.2.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/Kiln-2.2.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/Kiln-2.2.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/SHA256SUMS)
+**[Download Kiln 2.3.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.3.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.3.0/Kiln-2.3.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.3.0/Kiln-2.3.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.3.0/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 
@@ -143,6 +144,30 @@ Move **Kiln.app** into **Applications** and open it. The first build downloads S
 ## Virtual machines
 
 Choose **Gallery** for a visual library or **List** for a larger collection. Star the VMs you use most, filter by **Running**, or search by guest OS, notes and clone source. The resource totals show what you’ve allocated across all running machines, even when a filter hides some of them.
+
+### Golden Images
+
+**Get one Mac exactly right. Try the next Xcode beta in a copy.**
+
+Shut down a standalone VM and choose **VMs → Golden Images → Promote VM**. Kiln takes an APFS copy of the disk, configuration and firmware and checks it against the original with SHA-256. Once verification succeeds, Kiln locks the original against starting, changing or deleting it. The gold lock follows it back to the library.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/golden-dark.png">
+  <img src="docs/images/golden.png" width="100%" alt="Kiln Golden Images showing protected macOS and Linux bases, recovery status and actions for disposable or permanent copies">
+</picture>
+
+| I want to… | Choose |
+| --- | --- |
+| Try something once | **Quick Launch** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
+| Keep a new workspace | **Create from Base** defaults to an independent local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [stacked clone](#clone-a-test-machine). |
+| Update the base | **Maintenance** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
+| Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
+
+The version list shows notes, linked clones, registered macOS CI projects and how much recovery storage is shared or exclusive. New copies from the family use its current version. Existing clones, stacks and CI jobs keep their original sources. Pick a clean Tart base with the Guest Agent for macOS checks in CI and agent workspaces.
+
+**Before promoting**, remove personal accounts and secrets from the guest, disconnect extra disks and eject installers. Protection applies inside Kiln. External Tart commands and direct filesystem changes can still affect the source. Keep a separate backup for disk failure. [See storage, recovery and supported VM types](docs/golden-images.md).
+
+**Startup fix in 2.3** · Kiln waits for disk inspection before launch and defers full inventory during startup. If a new macOS 27 guest hasn’t begun setup, choose **More → First boot provisioning → Use saved login** to reuse the account stored in Keychain.
 
 ### Choose a virtual machine
 

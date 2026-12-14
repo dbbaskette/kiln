@@ -406,6 +406,17 @@ def cache_key(source, project, step):
     return key.hexdigest()[:24]
 
 
+def check_golden(name, *, cleanup=False):
+    directory = str(Path(__file__).resolve().parent / "Runner")
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    import golden
+    try:
+        golden.check_image(os.environ.get("TART_HOME", HOME / ".tart"), name, cleanup=cleanup)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise Issue(f"Check Golden Image {name}. {exc}") from exc
+
+
 def environment():
     nodes = sorted((HOME / ".nvm/versions/node").glob("v*/bin"), reverse=True)
     return dict(os.environ, PATH=":".join(["/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -856,6 +867,7 @@ class Pipeline:
             time.sleep(2)
         check(RUNNER.is_file(), f"Install the shared macos-test-suite runner at {RUNNER}.")
         base = self.config.get("base", BASE)
+        check_golden(base)
         check(shutil.which("node", path=environment()["PATH"]), "Install Node.js for the macOS runner.")
         if "guest" in step:
             check((self.source / step["guest"]).is_file(), "Missing Mac guest script.")

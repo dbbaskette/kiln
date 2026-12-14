@@ -127,6 +127,22 @@ struct VMProvisioningSheet: View {
     @State private var automaticLogin = true
     @State private var remoteLogin = false
     @State private var rememberLogin = true
+    @State private var loginError: String?
+
+    private func loadSavedLogin() {
+        guard store.checkIdentity(vm.Name), let id = store.preferences.machines[vm.key]?.credentialID else { return }
+        do {
+            guard let login = try GuestCredentialStore.load(id: id) else {
+                loginError = "The saved login is no longer in Keychain."
+                return
+            }
+            if fullName.trimmingCharacters(in: .whitespaces).isEmpty { fullName = login.username }
+            username = login.username
+            password = login.password
+            rememberLogin = false
+            loginError = nil
+        } catch { loginError = error.localizedDescription }
+    }
 
     private var provisioning: GuestProvisioning {
         GuestProvisioning(fullName: fullName, username: username, password: password,
@@ -142,12 +158,17 @@ struct VMProvisioningSheet: View {
             }
             Text("Creates the first macOS account, an administrator, when a new macOS 27 VM boots for the first time. It has no effect after setup has begun.")
                 .font(.subheadline).foregroundStyle(.secondary)
+            if store.preferences.machines[vm.key]?.credentialID != nil {
+                Button("Use saved login", action: loadSavedLogin)
+                if let loginError { Text(loginError).foregroundStyle(.red).font(.caption) }
+            }
             TextField("Full name", text: $fullName).textFieldStyle(.roundedBorder)
             TextField("Username", text: $username).textFieldStyle(.roundedBorder)
             SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
             Toggle("Log in automatically", isOn: $automaticLogin)
             Toggle("Enable Remote Login (SSH)", isOn: $remoteLogin)
-            Toggle("Remember guest login in Keychain", isOn: $rememberLogin)
+            Toggle(store.preferences.machines[vm.key]?.credentialID == nil
+                   ? "Remember guest login in Keychain" : "Update saved login in Keychain", isOn: $rememberLogin)
             Text("Remembered logins stay in this Mac's Keychain and can be inherited by clones. Tart's first-boot API requires the password as a launch argument; it is hidden from Activity.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {

@@ -180,7 +180,7 @@ struct CreateVMSheet: View {
             shareName = ""
             allowHTTPRegistry = false
             kind = item
-            source = item == .localClone ? store.machines.first(where: \.isTart)?.Name ?? "" : ""
+            source = item == .localClone ? store.cloneSources.first?.Name ?? "" : ""
             cloneMode = .standalone
             startAfterCreation = item == .linux && !installerISO.isEmpty
         } label: {
@@ -243,7 +243,7 @@ struct CreateVMSheet: View {
                 }
             case .localClone:
                 Picker("Source VM", selection: $source) {
-                    ForEach(store.machines.filter(\.isTart)) { vm in Text(vm.Name).tag(vm.Name) }
+                    ForEach(store.cloneSources) { vm in Text(store.sourceLabel(vm)).tag(vm.Name) }
                 }
                 .onChange(of: source) { _ in
                     includeShares = false
@@ -444,10 +444,11 @@ struct CreateVMSheet: View {
         if asif { args += ["--disk-format", "asif"] }
         if kind == .linux { args.append("--linux") }
         else { args += ["--from-ipsw", ipsw] }
-        store.run(args) { success in
+        store.run(args, refreshAfter: false) { success in
             guard success else { return }
             self.store.run(["set", trimmedName, "--cpu", cpu, "--memory", memory]) { configured in
                 if configured { finish(name: trimmedName) }
+                else { self.store.refresh() }
             }
         }
     }
@@ -729,7 +730,7 @@ struct AdvancedSheet: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Tart commands").font(.title2.weight(.semibold))
-                    Text("Run any installed Tart subcommand with its native options. Arguments are passed directly to Tart.")
+                    Text(store.golden.images.isEmpty ? "Run any installed Tart subcommand with its native options. Arguments are passed directly to Tart." : "Golden Images are protected. Use the library for exports, attachments and commands with paths.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -830,7 +831,7 @@ struct AdvancedSheet: View {
                 store.errorMessage = "Replace the example placeholders with real values."
                 return
             }
-            store.run(args)
+            store.runAdvanced(args)
         } catch {
             store.errorMessage = error.localizedDescription
         }

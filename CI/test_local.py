@@ -30,6 +30,29 @@ class LocalTests(unittest.TestCase):
     def pipeline(self):
         return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
 
+    def test_golden_base_checks_do_not_change_vm_or_allow_cleanup(self):
+        home = ci.HOME / ".tart"
+        name = "gold"
+        vm = home / "vms" / name
+        vm.mkdir(parents=True)
+        files = ["config.json", "nvram.bin", "disk.img"]
+        stamps = []
+        for filename in files:
+            path = vm / filename
+            path.write_text("fixture")
+            info = path.stat()
+            stamps.append(f"{info.st_ino}:{info.st_size}:{info.st_mtime_ns // 10**9}:{info.st_mtime_ns % 10**9}")
+        ci.write(home / "kiln-golden/catalog.json", dict(images=[dict(name=name, files=files, stamp=stamps)]))
+        with patch.dict("os.environ", TART_HOME=str(home)):
+            ci.check_golden(name)
+            ci.check_golden("clone", cleanup=True)
+            with self.assertRaises(ci.Issue):
+                ci.check_golden("GOLD", cleanup=True)
+            (vm / "disk.img").write_text("modified disk")
+            with self.assertRaises(ci.Issue):
+                ci.check_golden(name)
+        self.assertTrue(vm.exists())
+
     def test_history_preserves_pending_patches_and_direct_log_access(self):
         ci.write(ci.project_file(self.id), ci.project_for(self.repo, self.config))
         for index in range(1, 5):
