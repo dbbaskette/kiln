@@ -54,7 +54,8 @@ codesign --verify --deep --strict "$app"
 for binary in "$app"/Contents/MacOS/*; do lipo -verify_arch arm64 "$binary"; done
 ditto -c -k --norsrc --keepParent "$app" "$name.zip"
 pkgbuild --analyze --root "$root" components.plist
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' -c 'Set :0:BundleOverwriteAction upgrade' components.plist
+plutil -replace 0.BundleIsRelocatable -bool false components.plist
+plutil -replace 0.BundleOverwriteAction -string upgrade components.plist
 pkgbuild --root "$root" --component-plist components.plist --install-location /Applications \
     --identifier dev.kiln.pkg.app --version "$version" --ownership recommended Kiln.pkg
 cat > Distribution.xml <<EOF
