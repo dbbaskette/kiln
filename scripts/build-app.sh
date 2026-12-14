@@ -32,9 +32,9 @@ cp -R CI/Runner/profiles "$ci_dir/Runner/"
 # Icon Composer provides layered appearances plus an .icns fallback for older macOS.
 icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
 trap 'rm -rf "$icon_build_dir"' EXIT
-xcrun actool --compile "$icon_build_dir" --platform macosx \
+(cd / && xcrun actool --compile "$icon_build_dir" --platform macosx \
   --minimum-deployment-target 13.0 --app-icon KilnIcon \
-  --output-partial-info-plist "$icon_build_dir/icon-info.plist" Resources/KilnIcon.icon
+  --output-partial-info-plist "$icon_build_dir/icon-info.plist" "$project_dir/Resources/KilnIcon.icon")
 cp "$icon_build_dir/Assets.car" "$icon_build_dir/KilnIcon.icns" "$app_dir/Contents/Resources/"
 rm -f "$app_dir/Contents/Resources/AppIcon.icns"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
