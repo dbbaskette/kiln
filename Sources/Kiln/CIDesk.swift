@@ -18,7 +18,11 @@ struct CIProject: Decodable, Identifiable {
 struct CIStep: Decodable {
     let name, platform, status: String
     var started, finished: Double?
-    var cache, image, vm, base: String?
+    var cache, image, vm, base, container: String?
+    var used, cpuMicros, networkBytes: UInt64?
+    var paused, healthy: Bool?
+    var imageFindings: Int?
+    var ports: [StackPort]?
     var findings, memory, exit: Int?
     var changes: [String: Int]?
     var blocked: Int?
@@ -31,7 +35,7 @@ struct CIRun: Decodable, Identifiable {
     var cleaned: Bool?
     var commit, fingerprint, detail: String?
     var execution, client, patch: String?
-    var path: String?
+    var path, branch: String?
     var packageCount, estimate: Int?
     var verification: Verification?
     var services: [String:String]?
@@ -44,11 +48,11 @@ struct CIRun: Decodable, Identifiable {
         status == "Failed" && bisect == nil && reproducing == nil && ["quick","full","release"].contains(mode)
     }
     var steps: [CIStep]
-    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment"].contains(mode) }
+    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment", "stack"].contains(mode) }
     var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
     var title: String {
         if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
-        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment"][mode] ?? mode
+        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment", "stack": "Stack"][mode] ?? mode
     }
     var duration: String {
         guard let finished = finished ?? (active ? Date().timeIntervalSince1970 : nil) else { return "—" }

@@ -622,7 +622,7 @@ struct ProjectHub: View {
 
     private var limits: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Linux guest budget").font(.title3.bold())
+            Text("Guest budget").font(.title3.bold())
             Text(
                 "Your Mac has \(data.total / 1024) GB. CI is serialized. New jobs that exceed the configured limit will fail before starting guests."
             ).foregroundStyle(.secondary)

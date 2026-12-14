@@ -1,0 +1,58 @@
+#!/usr/bin/python3 -I
+"""Standalone stack commands for the signed app or source checkout."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here))
+import stacks  # noqa: E402
+
+parser = argparse.ArgumentParser(prog="kiln")
+parser.add_argument("stack", choices=["stack"])
+parser.add_argument(
+    "action",
+    choices=[
+        "list",
+        "plan",
+        "up",
+        "status",
+        "logs",
+        "down",
+        "restart",
+        "pause",
+        "resume",
+        "extend",
+        "snapshot",
+        "restore",
+    ],
+)
+parser.add_argument("run", nargs="?")
+parser.add_argument("--path", default=os.getcwd())
+parser.add_argument("-f", "--file", default="")
+parser.add_argument("--profile", dest="profiles", action="append", default=[])
+parser.add_argument("--branch", default="")
+parser.add_argument("--scan", action="store_true")
+parser.add_argument("--build", action="store_true")
+parser.add_argument("--service", default="")
+parser.add_argument("--snapshot", default="")
+args = vars(parser.parse_args())
+action = args.pop("action")
+os.umask(0o077)
+try:
+    if action in ("up", "snapshot", "restore"):
+        report = stacks.dispatch("plan", args)
+        args["digest"] = report["digest"]
+        if action == "up":
+            print(json.dumps(report), flush=True)
+    result = stacks.dispatch(action, args)
+    print(json.dumps(result, indent=2))
+    if action == "up" and result["status"] == "Cancelled":
+        sys.exit(130)
+except Exception as error:
+    print(stacks.ci.redact(str(error))[:600], file=sys.stderr)
+    sys.exit(1)

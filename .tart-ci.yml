@@ -7,7 +7,7 @@ steps:
       apt-get update -qq
       apt-get install -y ruby
       cd CI
-      python -m unittest -v test_local test_workspace test_chat test_packages test_shared test_security test_verify test_studio test_secrets test_lab test_mcp
+      python -m unittest -v test_local test_workspace test_chat test_packages test_shared test_security test_verify test_studio test_secrets test_lab test_mcp test_stacks
   - name: GitHub runner lifecycle fixtures
     image: python:3.13-bookworm
     run: cd CI/Runner && python -m unittest discover -s tests -v

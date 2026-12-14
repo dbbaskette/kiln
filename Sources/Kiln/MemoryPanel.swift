@@ -46,7 +46,7 @@ struct MemoryPanel: View {
             ProgressView(value: Double(min(allocated, limit)), total: Double(max(1, limit)))
                 .tint(limit <= allocated ? .orange : .mint)
             Text(
-                "App footprint excludes helpers and guests. Reservations cover Linux checks and development environments. The limit previews your settings."
+                "App footprint excludes helpers and guests. Reservations cover Linux checks, development environments and stacks. The limit previews your settings."
             ).font(.callout)
                 .foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
         }.padding(18).foregroundStyle(.white)

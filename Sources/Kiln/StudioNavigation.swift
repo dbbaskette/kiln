@@ -8,6 +8,7 @@ enum StudioArea: String, CaseIterable, Identifiable {
     case develop = "Develop"
     case quality = "Quality"
     case manage = "Manage"
+    case stacks = "Stacks"
     var id: Self { self }
     var icon: String {
         switch self {
@@ -17,13 +18,14 @@ enum StudioArea: String, CaseIterable, Identifiable {
         case .agents: return "sparkles"
         case .develop: return "hammer"
         case .quality: return "checkmark.seal"
+        case .stacks: return "square.3.layers.3d"
         case .manage: return "slider.horizontal.3"
         }
     }
     var tint: Color {
         switch self {
         case .machines, .quality: return LibraryTheme.berry
-        case .containers, .develop: return LibraryTheme.mint
+        case .stacks, .containers, .develop: return LibraryTheme.mint
         case .agents, .manage: return LibraryTheme.violet
         case .projects: return .blue
         }
@@ -58,6 +60,8 @@ struct StudioTool: Identifiable {
         self.subpage = subpage
     }
     static let all: [Self] = [
+        .init(.stacks, "stacks", "Stacks", "square.3.layers.3d", "Compose projects and machines", "docker compose yaml recipe branch stack"),
+        .init(.stacks, "templates", "Templates", "rectangle.stack.badge.plus", "Start from a recipe", "examples compose"),
         .init(
             .machines, "vms", "Local VMs", "desktopcomputer", "Virtual machines and clones",
             "guest boot mac linux emulation qemu softnet"),

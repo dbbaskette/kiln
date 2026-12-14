@@ -74,7 +74,7 @@ struct LiveWorkloads: View {
                 }
                 ForEach(jobs) { job in
                     row(job.name, job.title + " · " + job.status + " · " + job.duration,
-                        job.estimate, job.needsCleanup ? "exclamationmark.triangle" : "hammer", "job:" + job.id)
+                        job.estimate, job.needsCleanup ? "exclamationmark.triangle" : "hammer", job.mode == "stack" ? "stacks" : "job:" + job.id)
                 }
                 ForEach(machines) { vm in
                     let type = vm.isEmulated ? "QEMU" : store.preferences.machines[vm.key]?.cloneSource.map { "Clone of " + $0 } ?? "Tart"
