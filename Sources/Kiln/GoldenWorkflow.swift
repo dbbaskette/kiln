@@ -14,6 +14,18 @@ struct GoldenRequest: Identifiable {
     var vm: VM?
     var image: GoldenImage?
     var identity: String?
+    var installers: [VMDiskAttachment] = []
+
+    var confirmationTitle: String {
+        guard !installers.isEmpty else { return action.rawValue }
+        return installers.count == 1 ? "Eject ISO & Promote" : "Eject ISOs & Promote"
+    }
+}
+
+private extension VMDiskAttachment {
+    var canEjectForPromotion: Bool {
+        isInstaller && readOnly && path.hasPrefix("/") && URL(fileURLWithPath: path).pathExtension.lowercased() == "iso"
+    }
 }
 
 extension LibraryStore {
@@ -42,9 +54,19 @@ extension LibraryStore {
         return true
     }
 
-    func promotionIssue(_ vm: VM) -> String? {
+    private func promotionMedia(_ vm: VM) -> [VMDiskAttachment] {
+        if let pc = pcs[vm.key], let path = pc.iso {
+            // QEMU always mounts this drive as a read-only CD-ROM.
+            return [VMDiskAttachment(id: pc.id, path: path, isInstaller: true)]
+        }
+        return preferences.machines[vm.key]?.runOptions?.disks ?? []
+    }
+
+    // Storage maintenance also uses this preflight and never ejects media.
+    func promotionIssue(_ vm: VM, allowInstallerEjection: Bool = false) -> String? {
         if let goldenProblem { return goldenProblem }
         if !vm.isLocal || golden.image(vm.key) != nil { return "Choose a local VM that isn’t already protected." }
+        if isQueued(vm.key) { return "Cancel the queued start before promoting this VM." }
         if vm.State.lowercased() != "stopped" || vm.Running || startingVMs[vm.key] != nil || pendingSkillChecks.contains(vm.key) {
             return "Shut down the VM completely before promoting it."
         }
@@ -52,19 +74,49 @@ extension LibraryStore {
             return "This is a disposable VM. Make a permanent copy first."
         }
         if vm.isTart && diskLayouts[vm.key] != .standalone { return "Choose a standalone disk. A stacked overlay needs its registry base." }
-        if let pc = pcs[vm.key], pc.iso != nil { return "Eject the installer before promoting this PC." }
-        if preferences.machines[vm.key]?.runOptions?.disks.isEmpty == false {
-            return "Detach external disks before promoting this VM."
+        let media = promotionMedia(vm)
+        let blocked = !media.isEmpty && (!allowInstallerEjection || !media.allSatisfy(\.canEjectForPromotion))
+        if vm.isEmulated {
+            guard pcs[vm.key] != nil else { return "Refresh the library to read the PC settings." }
+            if blocked || preferences.machines[vm.key]?.runOptions?.disks.isEmpty == false {
+                return "Detach external disks and eject the installer in PC settings first."
+            }
+        } else if blocked {
+            return "Remove external disks in Settings → Boot & devices and save. Kiln can eject read-only installer ISOs during promotion."
         }
         if detailsByName[vm.key] == nil { return "Refresh the library to read the hardware settings." }
         return nil
     }
 
     func preparePromotion(_ vm: VM, upgrade: Bool = false) {
-        if let issue = promotionIssue(vm) { errorMessage = issue; return }
+        if let issue = promotionIssue(vm, allowInstallerEjection: true) { errorMessage = issue; return }
         let dir = vm.pcID.map(pcStorage.directory) ?? goldenVault.root.appendingPathComponent(vm.Name)
         let update = upgrade || preferences.machines[vm.key]?.maintenanceFamily != nil
-        goldenSheet = GoldenRequest(action: update ? .upgrade : .promote, vm: vm, identity: ToolCatalog.vm(dir))
+        goldenSheet = GoldenRequest(action: update ? .upgrade : .promote, vm: vm, identity: ToolCatalog.vm(dir),
+                                    installers: promotionMedia(vm))
+    }
+
+    // Only change the attachment list. Other launch options, including Intel support, stay intact.
+    private func setPromotionMedia(_ disks: [VMDiskAttachment], for vm: VM, identity: String) throws {
+        if var pc = pcs[vm.key] {
+            try requireStopped(pc)
+            pc.iso = disks.first?.path
+            try pcStorage.update(pc)
+            pcs[vm.key] = pc
+            return
+        }
+        let dir = goldenVault.root.appendingPathComponent(vm.Name)
+        guard vm.isTart, try VMInventory.state(at: dir) == "stopped",
+              preferences.machines[vm.key]?.machineIdentity == identity,
+              let previous = preferences.machines[vm.key]?.runOptions?.disks else {
+            throw PCError("The VM changed or started. Refresh before continuing.")
+        }
+        preferences.machines[vm.key]?.runOptions?.disks = disks
+        do { try writePreferences(preferences) }
+        catch {
+            preferences.machines[vm.key]?.runOptions?.disks = previous
+            throw PCError("Couldn’t save the installer settings. \(error.localizedDescription)")
+        }
     }
 
     func protect(_ request: GoldenRequest, note: String) {
@@ -73,8 +125,12 @@ extension LibraryStore {
             errorMessage = "The VM is unavailable. Refresh before promoting it."
             return
         }
-        if let issue = promotionIssue(live) { errorMessage = issue; return }
-        guard live.Name == vm.Name else { errorMessage = "The selected VM changed. Select it again."; return }
+        if let issue = promotionIssue(live, allowInstallerEjection: true) { errorMessage = issue; return }
+        let dir = live.pcID.map(pcStorage.directory) ?? goldenVault.root.appendingPathComponent(live.Name)
+        guard live.Name == vm.Name, ToolCatalog.vm(dir) == identity, promotionMedia(live) == request.installers else {
+            errorMessage = "The VM or its attached media changed. Review the selection again."
+            return
+        }
         if let pc = pcs[vm.key] {
             do { try requireStopped(pc) } catch { errorMessage = error.localizedDescription; return }
         } else if !checkIdentity(vm.key) { return }
@@ -82,6 +138,12 @@ extension LibraryStore {
         let upgrade = request.action == .upgrade
         if upgrade && parent == nil { errorMessage = "Choose a maintenance clone."; return }
         let vault = goldenVault
+        let installers = request.installers
+        if !installers.isEmpty {
+            guard canModify(vm.key) else { return }
+            do { try setPromotionMedia([], for: live, identity: identity) }
+            catch { errorMessage = error.localizedDescription; return }
+        }
         promoting = vm.key
         busyCount += 1
         beginOperation("Protect \(vm.Name)", stage: "Verifying the APFS recovery copy…")
@@ -92,11 +154,25 @@ extension LibraryStore {
                     try vault.promote(live, identity: identity, details: details,
                                       parent: upgrade ? parent : nil, note: note)
                 }.value
+                if !installers.isEmpty {
+                    let key = "\(vm.id)/\(SettingsSection.boot.rawValue)"
+                    settingsDrafts[key]?.runOptions.disks.removeAll { disk in installers.contains(disk) }
+                }
                 finishOperation(true)
                 revealName = vm.key
             } catch {
                 finishOperation(false)
-                errorMessage = error.localizedDescription
+                let failure = error.localizedDescription
+                errorMessage = failure
+                guard !installers.isEmpty else { return }
+                // Restore only our own ejection, never overwrite replacement media.
+                do {
+                    guard ToolCatalog.vm(dir) == identity, promotionMedia(live).isEmpty,
+                          try vault.load().image(vm.key) == nil else { throw PCError("The VM changed.") }
+                    try setPromotionMedia(installers, for: live, identity: identity)
+                } catch {
+                    errorMessage = "\(failure) Couldn’t reattach the installer. \(error.localizedDescription) The ISO files are unchanged."
+                }
             }
         }
     }

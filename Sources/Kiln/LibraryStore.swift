@@ -65,6 +65,7 @@ final class LibraryStore: ObservableObject {
     @Published var errorMessage: String?
     @Published var busyCount = 0
     @Published var preferences = PreferenceFile.load()
+    let writePreferences: (LibraryPreferences) throws -> Void
     @Published var inferredCloneSources: [String: String] = [:]
     @Published var diskLayouts: [String: VMDiskLayout] = [:]
     @Published var registryContainers: [RegistryImage] = []
@@ -97,7 +98,9 @@ final class LibraryStore: ObservableObject {
     @Published var vmPorts: [String: VMPortSession] = [:]
     @Published var pcProcesses: [UUID: Process] = [:]
 
-    init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard, vault: GoldenVault? = nil) {
+    init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard, vault: GoldenVault? = nil,
+         writePreferences: @escaping (LibraryPreferences) throws -> Void = PreferenceFile.save) {
+        self.writePreferences = writePreferences
         self.pcStorage = pcStorage
         self.artworkLibrary = artworkLibrary
         goldenVault = vault ?? GoldenVault(root: CloneInference.vmRoot, pcStorage: pcStorage)
@@ -1450,7 +1453,7 @@ final class LibraryStore: ObservableObject {
 
     @discardableResult
     func savePreferences() -> Bool {
-        do { try PreferenceFile.save(preferences); return true }
+        do { try writePreferences(preferences); return true }
         catch { errorMessage = "Could not save library settings: \(error.localizedDescription)"; return false }
     }
 

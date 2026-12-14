@@ -79,8 +79,8 @@ final class StorePipelineTests: XCTestCase {
         XCTFail("Timed out waiting for \(message)", file: file, line: line)
     }
 
-    private func settledStore() async -> LibraryStore {
-        let store = LibraryStore()
+    private func settledStore(_ fixture: LibraryStore? = nil) async -> LibraryStore {
+        let store = fixture ?? LibraryStore()
         store.refresh()
         await wait(for: { store.hasLoadedInventory && !store.refreshing }, "the first full refresh")
         return store
@@ -198,6 +198,120 @@ final class StorePipelineTests: XCTestCase {
         try JSONEncoder().encode(["id":id,"name":"Notes"]).write(to: dir.appendingPathComponent("run.json"))
         XCTAssertEqual(MacOccupancy.owner("kiln-" + id + "-12345678", runs: home), "Notes · Kiln")
         XCTAssertEqual(MacOccupancy.owner("tart-ci-cccccccccc-test-20261214202010-88197-a9e2a175", runs: home), "Notes · Kiln")
+    }
+
+    func testPromotionConfirmsMediaAndPreservesInstallerAndLaunchOptions() async throws {
+        let settings = home.appendingPathComponent("library.json")
+        let store = await settledStore(LibraryStore(writePreferences: {
+            try JSONEncoder().encode($0).write(to: settings)
+        }))
+        let vm = try XCTUnwrap(store.machines.first { $0.Name == "ci-asif" })
+        let iso = home.appendingPathComponent("Ubuntu 26.ISO")
+        let payload = Data("installer".utf8)
+        try payload.write(to: iso)
+        var options = VMRunOptions()
+        options.disks = [VMDiskAttachment(path: iso.path, isInstaller: true)]
+        options.noAudio = true
+        options.rosettaTag = "rosetta"
+        store.preferences = LibraryPreferences()
+        store.preferences.machines[vm.key] = VMPreferences(machineIdentity: LibraryStore.identity(vm.Name), runOptions: options)
+        let draft = "\(vm.id)/\(SettingsSection.boot.rawValue)"
+        store.settingsDrafts[draft] = VMSettingsDraft(runOptions: options)
+        XCTAssertNotNil(store.promotionIssue(vm)) // Storage maintenance still requires manual ejection.
+        store.preparePromotion(vm)
+        let request = try XCTUnwrap(store.goldenSheet)
+        XCTAssertEqual(request.confirmationTitle, "Eject ISO & Promote")
+        XCTAssertEqual(request.installers, options.disks)
+        store.goldenSheet = nil
+        XCTAssertEqual(store.preferences.machines[vm.key]?.runOptions, options)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: settings.path))
+        store.preparePromotion(vm)
+        store.protect(try XCTUnwrap(store.goldenSheet), note: "Ubuntu")
+        await wait(for: { !store.isBusy }, "promotion with installer")
+        let image = try XCTUnwrap(store.golden.image(vm.key), store.errorMessage ?? "")
+        XCTAssertTrue(store.goldenVault.isIntact(image))
+        options.disks = []
+        XCTAssertEqual(try PreferenceFile.read(settings).machines[vm.key]?.runOptions, options)
+        XCTAssertEqual(store.settingsDrafts[draft]?.runOptions, options)
+        XCTAssertEqual(try Data(contentsOf: iso), payload)
+    }
+
+    func testPromotionRejectsDataDisksAndUnconfirmedChanges() async throws {
+        let store = await settledStore(LibraryStore(writePreferences: { _ in XCTFail("Unexpected write") }))
+        let vm = try XCTUnwrap(store.machines.first { $0.Name == "ci-raw" })
+        let iso = VMDiskAttachment(path: "/tmp/a.iso", isInstaller: true)
+        store.preferences = LibraryPreferences()
+        store.preferences.machines[vm.key] = VMPreferences(machineIdentity: LibraryStore.identity(vm.Name), runOptions: VMRunOptions())
+        for disk in [VMDiskAttachment(path: "/tmp/disk.img"), VMDiskAttachment(path: "/tmp/data.iso"),
+                     VMDiskAttachment(path: "/tmp/a.iso", readOnly: false, isInstaller: true),
+                     VMDiskAttachment(path: "/tmp/data.img", isInstaller: true)] {
+            store.preferences.machines[vm.key]?.runOptions?.disks = [iso, disk]
+            store.preparePromotion(vm)
+            XCTAssertNil(store.goldenSheet)
+            XCTAssertEqual(store.preferences.machines[vm.key]?.runOptions?.disks, [iso, disk])
+        }
+        store.preferences.machines[vm.key]?.runOptions?.disks = [iso]
+        store.preparePromotion(vm)
+        let replacement = VMDiskAttachment(path: iso.path, isInstaller: true)
+        store.preferences.machines[vm.key]?.runOptions?.disks = [replacement]
+        store.protect(try XCTUnwrap(store.goldenSheet), note: "")
+        XCTAssertTrue(store.errorMessage?.contains("changed") == true)
+        store.preparePromotion(vm)
+        try Data().write(to: home.appendingPathComponent("vms/ci-raw/state.vzvmsave"))
+        store.protect(try XCTUnwrap(store.goldenSheet), note: "")
+        XCTAssertFalse(store.isBusy)
+        XCTAssertTrue(store.golden.images.isEmpty)
+        XCTAssertEqual(store.preferences.machines[vm.key]?.runOptions?.disks, [replacement])
+    }
+
+    func testPromotionRestoresMediaOnSaveAndVaultFailures() async throws {
+        var fail = true
+        var writes: [[VMDiskAttachment]] = []
+        let store = await settledStore(LibraryStore(writePreferences: { library in
+            if fail { throw PCError("Read only") }
+            writes.append(library.machines["ci-asif"]?.runOptions?.disks ?? [])
+        }))
+        let vm = try XCTUnwrap(store.machines.first { $0.Name == "ci-asif" })
+        var options = VMRunOptions()
+        options.disks = ["a.iso", "b.iso"].map { VMDiskAttachment(path: "/tmp/" + $0, isInstaller: true) }
+        store.preferences = LibraryPreferences()
+        store.preferences.machines[vm.key] = VMPreferences(machineIdentity: LibraryStore.identity(vm.Name),
+                                                            maintenanceFamily: UUID(), runOptions: options)
+        store.preparePromotion(vm)
+        let request = try XCTUnwrap(store.goldenSheet)
+        XCTAssertEqual(request.action, .upgrade)
+        XCTAssertEqual(request.confirmationTitle, "Eject ISOs & Promote")
+        store.protect(request, note: "")
+        XCTAssertFalse(store.isBusy)
+        XCTAssertEqual(store.preferences.machines[vm.key]?.runOptions, options)
+        fail = false
+        store.protect(request, note: "") // No matching maintenance family in this vault.
+        await wait(for: { !store.isBusy }, "rollback")
+        XCTAssertEqual(writes, [[], options.disks])
+        XCTAssertEqual(store.preferences.machines[vm.key]?.runOptions, options)
+        XCTAssertTrue(store.golden.images.isEmpty)
+    }
+
+    func testPCPromotionEjectsCDFromSourceAndRecoveryCopy() async throws {
+        let storage = PCStorage(root: home.appendingPathComponent("PCs"))
+        let pc = EmulatedPC(name: "Test PC", iso: "/tmp/installer.iso")
+        let dir = storage.directory(pc.id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(pc).write(to: dir.appendingPathComponent("machine.json"))
+        for file in ["disk.qcow2", "nvram.fd"] { try Data().write(to: dir.appendingPathComponent(file)) }
+        let store = await settledStore(LibraryStore(pcStorage: storage, writePreferences: { _ in XCTFail("Unexpected write") }))
+        let vm = try XCTUnwrap(store.machines.first { $0.pcID == pc.id })
+        store.preparePromotion(vm)
+        let request = try XCTUnwrap(store.goldenSheet)
+        XCTAssertEqual(request.confirmationTitle, "Eject ISO & Promote")
+        XCTAssertEqual(try storage.read(pc.id), pc)
+        store.protect(request, note: "")
+        await wait(for: { !store.isBusy }, "PC promotion")
+        let image = try XCTUnwrap(store.golden.image(vm.key), store.errorMessage ?? "")
+        XCTAssertNil(try storage.read(pc.id).iso)
+        XCTAssertNil(store.pcs[vm.key]?.iso)
+        let file = store.goldenVault.snapshot(image).appendingPathComponent("machine.json")
+        XCTAssertNil(try JSONDecoder().decode(EmulatedPC.self, from: Data(contentsOf: file)).iso)
     }
 
     func testProtectedStartAndQuickLaunchOnlyDeleteSessionCopy() async throws {

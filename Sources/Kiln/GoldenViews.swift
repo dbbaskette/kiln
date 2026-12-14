@@ -31,7 +31,7 @@ struct GoldenLibrary: View {
     }
 
     private var candidates: [VM] {
-        store.machines.filter { store.promotionIssue($0) == nil }
+        store.machines.filter { store.promotionIssue($0, allowInstallerEjection: true) == nil }
     }
 
     var body: some View {
@@ -91,7 +91,7 @@ private struct GoldenIntro: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("Ready to promote").font(.headline)
             if candidates.isEmpty {
-                Text("Shut down a local VM, disconnect extra disks and eject any installer. Temporary guests and stacked overlays can’t be promoted.")
+                Text("Shut down a local VM and disconnect data disks. You can eject installer ISOs when you promote. Temporary guests and stacked overlays can’t be promoted.")
                     .foregroundStyle(.secondary)
             }
             ForEach(candidates) { vm in
@@ -316,6 +316,24 @@ struct GoldenSheet: View {
                 .font(.system(size: 22, weight: .bold, design: .rounded))
             Text(request.vm?.Name ?? request.image?.name ?? "").font(.headline).textSelection(.enabled)
             if promoting {
+                if !request.installers.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Installer media", systemImage: "eject.fill")
+                            .font(.headline).foregroundStyle(.tint)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(request.installers.indices, id: \.self) { i in
+                                    let path = request.installers[i].path
+                                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "opticaldisc")
+                                        .lineLimit(1).truncationMode(.middle).help(path)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(height: min(90, CGFloat(request.installers.count) * 23))
+                        Text("Finish installing the OS first. Kiln will eject the media and keep your ISO files on this Mac.")
+                            .foregroundStyle(.secondary)
+                    }.padding(14)
+                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                }
                 Text("Kiln will verify an APFS recovery copy before locking this VM. You’ll use clones for changes. Kiln will keep every protected version.")
                 Text("Remove personal accounts and secrets first. Anything on the guest disk goes into every copy. Direct Tart commands outside Kiln can still change it.")
                     .foregroundStyle(.secondary)
@@ -332,7 +350,7 @@ struct GoldenSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(request.action.rawValue) {
+                Button(request.confirmationTitle) {
                     if promoting { store.protect(request, note: String(note.prefix(240))) }
                     else { store.copyGolden(request, name: name) }
                     dismiss()
