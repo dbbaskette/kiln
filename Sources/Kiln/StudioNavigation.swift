@@ -33,6 +33,14 @@ enum StudioArea: String, CaseIterable, Identifiable {
     var shortcut: Character { Character(String(Self.allCases.firstIndex(of: self)! + 1)) }
 }
 
+extension String {
+    func containsSearchTerms(_ query: String) -> Bool {
+        query.split(whereSeparator: \.isWhitespace).allSatisfy {
+            localizedCaseInsensitiveContains(String($0))
+        }
+    }
+}
+
 struct StudioTool: Identifiable {
     let id, title, icon, hint, terms: String
     let area: StudioArea
@@ -74,7 +82,7 @@ struct StudioTool: Identifiable {
         .init(
             .agents, "skills", "Agent workspaces", "sparkles", "Connect Codex or Claude",
             "hybrid isolated chat assistant"),
-        .init(.agents, "mcp", "MCP tools", "switch.2", "Profiles and access", "servers permissions assignments tools"),
+        .init(.agents, "mcp", "MCP tools", "switch.2", "Profiles and access", "servers permissions assignments tools guest connect HTTP OAuth"),
         .init(
             .develop, "Environments", "Environments", "square.stack.3d.up", "Launch a local app stack", "start preview"),
         .init(
@@ -121,9 +129,7 @@ struct StudioTool: Identifiable {
     static func find(_ id: String?) -> Self? { all.first { $0.id == id } }
     func matches(_ query: String) -> Bool {
         let fields = "\(area.rawValue) \(title) \(hint) \(terms)"
-        return query.split(whereSeparator: \.isWhitespace).allSatisfy {
-            fields.localizedCaseInsensitiveContains(String($0))
-        }
+        return fields.containsSearchTerms(query)
     }
 }
 
@@ -156,7 +162,7 @@ struct StudioRail: View {
                     Image(systemName: "magnifyingglass").font(.title3)
                     Text("⌘K").font(.caption.weight(.medium))
                 }.frame(width: 58, height: 46).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Find a tool or project (⌘K)").accessibilityLabel("Find a tool or project")
+            }.buttonStyle(.plain).help("Search all of Kiln (⌘K)").accessibilityLabel("Search all of Kiln")
         }.padding(.vertical, 9).frame(width: 70)
             .background(Color.primary.opacity(0.035))
     }

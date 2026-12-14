@@ -22,6 +22,8 @@ final class ImageLibraryTests: XCTestCase {
                                         registryImages: [RegistryImage(repository: "base", tag: "current", digest: digest)],
                                         cacheRoot: root)
         XCTAssertEqual(images.count, 1)
+        XCTAssertTrue(images[0].searchIndex.containsSearchTerms("current cached published sha256:aaa"))
+        XCTAssertFalse(images[0].searchIndex.containsSearchTerms("current sha256:bbb"))
         XCTAssertEqual(images[0].cachedReferences.count, 2)
         XCTAssertEqual(images[0].registryTags, ["current"])
         XCTAssertEqual(images[0].pinnedReference, "localhost:5001/base@\(digest)")

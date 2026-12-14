@@ -43,6 +43,8 @@ struct StudioGuide: View {
                             startPoint: .leading, endPoint: .trailing))
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            Label("Press ⌘K to find a machine, port, project, run or tool.", systemImage: "magnifyingglass")
+                .foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(StudioDestination.allCases) { destination in
                     if destination != .machines { Divider().padding(.leading, 54) }

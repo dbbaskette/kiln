@@ -1138,6 +1138,8 @@ def windowed_runs(limit, compact=False):
         if compact:
             continue
         # Older failures needing cleanup and latest reports must remain actionable.
+        if run.get("patch") and run["mode"] == "workspace":
+            latest[("patch", run["id"])] = run
         if run.get("cleaned") is False:
             latest[("cleanup", run["id"])] = run
         if pid in projects or pid == "0" * 32:
@@ -1216,10 +1218,21 @@ def dispatch(command, value, mode):
                 shutil.rmtree(directory)
         return dict(cleared=True)
     if command == "inspect":
-        for item in history():
+        # The log tail refreshes every few seconds. Avoid rescanning unrelated runs.
+        if re.fullmatch(r"[a-f0-9]{32}", value):
+            directory = ROOT / "runs" / value
+            record = directory / "run.json"
+            check(not directory.is_symlink() and not record.is_symlink()
+                  and load(record, {}).get("id") == value, "Run no longer available.")
+            entries = (dict(id=value, directory=directory),)
+        else:
+            entries = external_history()
+        for item in entries:
             if item["id"] == value:
                 folder = Path(item["directory"])
                 for filename in ("console.log", "runner.log", "guest-console.log", "bootstrap.log", "tart.log", "run.txt"):
+                    if (folder / filename).is_symlink():
+                        continue
                     log = tail(folder / filename)
                     if log:
                         return dict(log=redact(log))

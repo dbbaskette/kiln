@@ -72,6 +72,14 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
 ## Get started
 
+**[Download Kiln 1.8.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v1.8.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v1.8.0/Kiln-1.8.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v1.8.0/Kiln-1.8.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v1.8.0/SHA256SUMS)
+
+Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
+
+The app requires macOS 13 or later. Containers and the managed registry require macOS 26 or later. Install Tart separately for Tart VMs. Local CI and agent tools use Python 3.9 or later at `/usr/bin/python3`, available with Xcode Command Line Tools.
+
+### Build from source
+
 To build the full app, use an **Apple silicon Mac with macOS 26 or later and Xcode 26 or later**. Skip the Homebrew command if you already have Tart.
 
 ```sh
@@ -290,7 +298,7 @@ In Codex, start with `$kiln-isolated`. The worker edits a disposable copy. Ask t
 
 ## More tools
 
-Press **⌘K** to find a project or tool by name. Try “RAM”, “scan” or “trace”. Click the Kiln logo in the sidebar to open the guide.
+Press **⌘K** to jump to a VM, container, VM image, project, recent run or tool. Try “running linux”, a forwarded port, or part of a run ID. Click the Kiln logo in the sidebar to open the guide.
 
 | I want to… | Open |
 | --- | --- |
@@ -427,7 +435,9 @@ Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) onc
 
 </details>
 
-Start with five read-only Kiln tools in **Agents → MCP tools**. You can also connect trusted local stdio servers. External tools execute as your Mac user. Connected chats see every profile assigned to that client. Managed workers use the matching project profile. [Set up a guest and review permissions →](docs/developer-lab.md#give-a-workload-a-small-set-of-tools)
+Start with five read-only Kiln tools in **Agents → MCP tools**. Add trusted local executables or public HTTPS servers and inspect their tools. The **Connect** tab checks a saved assignment and gives you a command to paste inside the guest for Codex or Claude Code. There’s also optional Streamable HTTP for guests without Python.
+
+Local servers run as your Mac user. Remote calls can send data off your Mac. Connected chats see every profile assigned to that client. Managed workers use the matching project profile. [Set up a guest and review permissions →](docs/developer-lab.md#give-a-workload-a-small-set-of-tools)
 
 ## Upgrading to Kiln
 
@@ -454,7 +464,7 @@ Kiln keeps the original preferences, Keychain service, container disks and CI hi
 | ⌃ ⌘ 5 / 6 / 7 | Develop / Quality / Manage |
 | ⌘ N | Create a VM in VMs, a container in Containers, or add a project in other areas |
 | ⇧ ⌘ I | Import a VM |
-| ⌘ K | Find a tool or project |
+| ⌘ K | Search machines, images, projects, runs and tools |
 | ⌘ F / ⌘ R | Search / refresh |
 | ⌘ 0 | Switch between the library and details |
 | ⌘ 1–7 | Jump to a Tart detail page |

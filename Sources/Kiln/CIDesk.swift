@@ -55,9 +55,21 @@ struct CIRun: Decodable, Identifiable {
         let t = max(0, Int(finished - started))
         return t >= 60 ? "\(t / 60)m \(t % 60)s" : "\(t)s"
     }
+    var inProgress: Bool { active || status == "Allocated" }
+    var needsCleanup: Bool { local && !active && cleaned == false }
+    var hasIssue: Bool {
+        needsCleanup || ["Failed", "Runner error", "Interrupted", "Cleanup failed"].contains(status)
+    }
     func matches(_ query: String) -> Bool {
-        query.isEmpty || ([name, title, status, commit ?? "", detail ?? ""] + steps.flatMap { [$0.platform, $0.name] })
-            .contains { $0.localizedCaseInsensitiveContains(query) }
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty else { return true }
+        var fields = [id, name, mode, title, status, commit ?? "", detail ?? "", fingerprint ?? ""]
+        if needsCleanup { fields.append("cleanup") }
+        for step in steps {
+            fields += [step.platform, step.name, step.status, step.image ?? "", step.vm ?? "", step.base ?? ""]
+        }
+        let index = fields.joined(separator: " ")
+        return terms.allSatisfy { index.localizedCaseInsensitiveContains(String($0)) }
     }
 }
 
@@ -179,10 +191,15 @@ final class CIDesk: ObservableObject {
     func runs(_ search: String = "") -> [CIRun] {
         snapshot.runs.filter { run in
             let scope = agentSelected ? run.mode == "GitHub" : selection == nil || run.project == selection
-            let state = filter == "All" || (filter == "Active" && run.active) ||
-                (filter == "Issues" && ["Failed", "Runner error", "Interrupted", "Cleanup failed"].contains(run.status))
+            let state = filter == "All" || (filter == "Active" && run.inProgress) ||
+                (filter == "Issues" && run.hasIssue) || (filter == "Cleanup" && run.needsCleanup)
             return scope && state && run.matches(search)
         }
+    }
+
+    func openRun(_ id: String) {
+        select("runs")
+        selectedRun = id
     }
 
     func select(_ id: String?) {
@@ -225,7 +242,8 @@ final class CIDesk: ObservableObject {
             do {
                 let data = try await CITool.invoke(["inspect", id])
                 guard !Task.isCancelled, logID == id else { return }
-                log = try JSONDecoder().decode(CITool.Output.self, from: data).log
+                let output = try JSONDecoder().decode(CITool.Output.self, from: data).log
+                if log != output { log = output }
             } catch {
                 if !Task.isCancelled && logID == id { log = error.localizedDescription }
             }

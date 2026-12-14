@@ -749,7 +749,7 @@ final class LibraryStore: ObservableObject {
             let bindings = try PortBinding.plan(recovery ? [] : options.forwards)
             try PortBinding.checkAvailable(bindings)
             let sharing = options.sharedPackages && !recovery && provisioning == nil
-            let session = bindings.isEmpty && !sharing ? nil : VMPortSession()
+            var session = bindings.isEmpty && !sharing ? nil : VMPortSession()
             if sharing {
                 guard options.network == .shared, !options.suspendable,
                       !settings.shares.contains(where: { $0.name == "KilnPackages" }) else {
@@ -768,6 +768,10 @@ final class LibraryStore: ObservableObject {
                 }
                 bridge = session
                 args.insert(contentsOf: ["--dir", "StudioMCP:" + session.directory.path], at: args.count-1)
+            }
+            if let bridge, bridge.wantsHTTP, options.network == .shared {
+                if session == nil { session = VMPortSession() }
+                session?.tools = bridge
             }
             run(args, bridge:bridge, portSession: session, onLaunch: { [self] pid in
                 if let session {

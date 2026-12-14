@@ -30,6 +30,24 @@ class LocalTests(unittest.TestCase):
     def pipeline(self):
         return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
 
+    def test_history_preserves_pending_patches_and_direct_log_access(self):
+        ci.write(ci.project_file(self.id), ci.project_for(self.repo, self.config))
+        for index in range(1, 5):
+            item = dict(id=str(index)*32, project=self.id, mode="workspace", status="Passed",
+                        cleaned=True, steps=[], started=index, finished=index+1)
+            if index == 1:
+                item["patch"] = "review"
+            ci.write(ci.ROOT/"runs"/item["id"]/"run.json", item)
+        selected, more = ci.windowed_runs(1)
+        self.assertTrue(more)
+        self.assertEqual([r["started"] for r in selected], [4, 1])
+        self.assertEqual(len(ci.windowed_runs(1, compact=True)[0]), 1)
+        (self.directory/"console.log").write_text("result token=example")
+        with patch.object(ci, "history", side_effect=AssertionError):
+            self.assertEqual(ci.dispatch("inspect", "1"*32, "quick")["log"], "result token=[hidden]")
+            with self.assertRaises(ci.Issue):
+                ci.dispatch("inspect", "9"*32, "quick")
+
     def test_yaml_and_stored_plan_by_path(self):
         config = self.repo / ".tart-ci.yml"
         config.write_text("steps:\n  - name: Verify\n    image: alpine:3.22\n    run: echo test\n")

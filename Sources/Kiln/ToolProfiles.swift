@@ -11,7 +11,9 @@ private struct CatalogResponse: Decodable {
     let audit: [ToolAudit]
 }
 struct HubCommand {
-    static func request<T: Decodable>(_ operation: String, _ input: some Encodable, as: T.Type) async throws -> T {
+    static func request<T: Decodable>(_ operation: String, _ input: some Encodable, as: T.Type)
+        async throws -> T
+    {
         let json = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         let data = try await CITool.invoke(["hub", operation], input: json)
         return try JSONDecoder().decode(T.self, from: data)
@@ -37,7 +39,8 @@ private struct ToolTarget: Identifiable {
                 if let id = UUID(uuidString: f.lastPathComponent), id != ContainerSpec.registryID,
                     let spec = try? paths.read(id)
                 {
-                    items.append(Self(id: "container:" + id.uuidString, title: spec.name, group: "Containers"))
+                    items.append(
+                        Self(id: "container:" + id.uuidString, title: spec.name, group: "Containers"))
                 }
             }
         }
@@ -55,6 +58,8 @@ struct ToolProfiles: View {
     @State private var images = [ToolTarget]()
     @State private var page = "Profiles"
     @State private var adding = false
+    @State private var reconnect: ToolServer?
+    @State private var checks = [String: String]()
     @State private var busy = false
     @State private var loaded = false
     @State private var error = ""
@@ -78,11 +83,15 @@ struct ToolProfiles: View {
                 [
                     ("studio_observe", "Request timings and guest memory"),
                     ("studio_detective", "Failed checks and replay evidence"),
-                    ("studio_gateway", "Local application addresses"), ("studio_mock", "Mock route inventory"),
+                    ("studio_gateway", "Local application addresses"),
+                    ("studio_mock", "Mock route inventory"),
                     ("studio_checks", "Recent pipeline outcomes"),
                 ]
             )
-        ] + catalog.servers.map { s in (s.name, s.tools.map { (s.name + "__" + $0.name, $0.description) }) }
+        ]
+            + catalog.servers.map { s in
+                (s.name, s.tools.map { (s.name + "__" + $0.name, $0.description) })
+            }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -97,7 +106,9 @@ struct ToolProfiles: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }.help("Refresh").disabled(changed)
-                if page == "Servers" { Button("Add server…") { adding = true }.buttonStyle(CIActionStyle()) }
+                if page == "Servers" {
+                    Button("Add server…") { adding = true }.buttonStyle(CIActionStyle())
+                }
                 if page == "Profiles" {
                     Button("New profile") { newProfile() }.buttonStyle(CIActionStyle()).disabled(
                         changed || desk.snapshot.projects.isEmpty)
@@ -133,7 +144,7 @@ struct ToolProfiles: View {
                                 }.buttonStyle(.plain).disabled(changed)
                             }
                         }
-                        Button("Guest setup…") { confirm = "help" }.buttonStyle(.link)
+
                     }.frame(width: 162)
                     Divider()
                     editor(Binding(get: { draft ?? current }, set: { draft = $0 }))
@@ -155,21 +166,23 @@ struct ToolProfiles: View {
         }.disabled(busy).onChange(of: changed) { desk.unsaved = $0 ? "MCP profile" : nil }
             .onDisappear { desk.unsaved = nil }
             .task { await load() }
+            .onChange(of: catalog.servers) { _ in checks = [:] }
             .sheet(isPresented: $adding) {
-                ServerForm { server in
-                    var data = catalog
-                    data.servers.append(server)
-                    save(data)
-                }
+                ServerForm(catalog: $catalog)
+            }
+            .sheet(item: $reconnect) { server in
+                ServerForm(catalog: $catalog, existing: server)
             }
             .alert(
-                confirm == "help" ? "Connect a guest" : confirm == "save" ? "Apply tool access?" : "Remove this entry?",
-                isPresented: Binding(get: { !confirm.isEmpty }, set: { if !$0 { confirm = "" } }), presenting: confirm
+                confirm == "save" ? "Apply tool access?" : "Remove this entry?",
+                isPresented: Binding(get: { !confirm.isEmpty }, set: { if !$0 { confirm = "" } }),
+                presenting: confirm
             ) { action in
-                if action == "help" {
-                    Button("OK", role: .cancel) {}
-                } else {
-                    Button(action == "save" ? "Save profile" : "Remove", role: action == "save" ? nil : .destructive) {
+                Group {
+                    Button(
+                        action == "save" ? "Save profile" : "Remove",
+                        role: action == "save" ? nil : .destructive
+                    ) {
                         var data = catalog
                         if action.hasPrefix("server:") {
                             data.servers.removeAll { "server:" + $0.name == action }
@@ -182,13 +195,9 @@ struct ToolProfiles: View {
                     Button("Cancel", role: .cancel) {}
                 }
             } message: { action in
-                if action == "help" {
+                if action == "save" {
                     Text(
-                        "Start the assigned guest from Kiln. Use python3 with /studio-mcp/studio.py in Linux containers or /Volumes/My Shared Files/StudioMCP/studio.py on a Mac guest. Linux VMs use the StudioMCP folder on the Tart share. The guest needs Python 3.9 or newer and write access to the folder."
-                    )
-                } else if action == "save" {
-                    Text(
-                        "All processes in an assigned guest can call these tools. An image grant covers every manually launched container using that digest. External tools run as your Mac user and may change files or services. Only approve trusted tools. Saving changes disconnects existing guest sessions. Restart assigned guests to reconnect."
+                        "All processes in an assigned guest can call these tools. An image grant covers every manually launched container using that digest. Local servers run as your Mac user. External tools may modify data or send it off this Mac. Existing guests see tool edits on the next request. Restart after changing a guest’s profile, project or transport."
                     )
                 } else {
                     Text("Remove this configuration and revoke associated access? Existing calls may finish.")
@@ -210,23 +219,36 @@ struct ToolProfiles: View {
                 }.frame(maxWidth: 230)
             }
             HStack(spacing: 10) {
-                Label("\(p.wrappedValue.tools.count) tools", systemImage: "wrench.and.screwdriver").fixedSize()
+                Label("\(p.wrappedValue.tools.count) tools", systemImage: "wrench.and.screwdriver")
+                    .fixedSize()
                 Rectangle().frame(height: 1).opacity(0.55)
                 Image(systemName: "slider.horizontal.3").font(.title2).foregroundStyle(.mint)
                 Rectangle().frame(height: 1).opacity(0.55)
-                Label("\(p.wrappedValue.targets.count) recipients", systemImage: "rectangle.connected.to.line.below")
-                    .fixedSize()
+                Label(
+                    "\(p.wrappedValue.targets.count) recipients",
+                    systemImage: "rectangle.connected.to.line.below"
+                )
+                .fixedSize()
             }.font(.headline).padding(18).foregroundStyle(.white).background(
                 LinearGradient(
-                    colors: [Color(red: 0.09, green: 0.13, blue: 0.23), Color(red: 0.22, green: 0.19, blue: 0.46)],
+                    colors: [
+                        Color(red: 0.09, green: 0.13, blue: 0.23), Color(red: 0.22, green: 0.19, blue: 0.46),
+                    ],
                     startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 15))
             Picker("Access", selection: $tab) {
                 Text("Tools").tag("Tools")
                 Text("Assign access").tag("Assign access")
+                Text("Connect").tag("Connect")
             }.pickerStyle(.segmented).labelsHidden()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if tab == "Tools" {
+                    if tab == "Connect" {
+                        GuestSetup(
+                            profile: p, changed: changed,
+                            names: Dictionary(targets.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+                        )
+                        .id(p.wrappedValue.id)
+                    } else if tab == "Tools" {
                         ForEach(groups.indices, id: \.self) { i in
                             let group = groups[i]
                             Text(group.0).font(.headline)
@@ -257,7 +279,9 @@ struct ToolProfiles: View {
                                 }
                             }
                         }
-                        ForEach(p.wrappedValue.targets.filter { id in !targets.contains { $0.id == id } }, id: \.self) {
+                        ForEach(
+                            p.wrappedValue.targets.filter { id in !targets.contains { $0.id == id } }, id: \.self
+                        ) {
                             key in
                             Toggle("Saved · " + key, isOn: member(p.targets, key)).lineLimit(2)
                         }
@@ -280,7 +304,27 @@ struct ToolProfiles: View {
             }
         }
     }
-    private func matches(_ text: String) -> Bool { query.isEmpty || text.localizedCaseInsensitiveContains(query) }
+    private func matches(_ text: String) -> Bool {
+        query.split(whereSeparator: \.isWhitespace).allSatisfy {
+            text.localizedCaseInsensitiveContains(String($0))
+        }
+    }
+    private func test(_ server: ToolServer) {
+        busy = true
+        checks[server.id] = "Checking tools…"
+        Task {
+            defer { busy = false }
+            do {
+                let tools = try await HubCommand.request("inspect", server, as: [ToolDefinition].self)
+                let missing = server.tools.filter { !tools.contains($0) }
+                let added = tools.filter { !server.tools.contains($0) }
+                checks[server.id] =
+                    missing.isEmpty && added.isEmpty
+                    ? "Connected · \(tools.count) tools match the saved definitions."
+                    : "\(missing.count) changed or missing · \(added.count) new or updated. Remove and add again to review changes."
+            } catch { checks[server.id] = error.localizedDescription }
+        }
+    }
     private func member(_ list: Binding<[String]>, _ key: String) -> Binding<Bool> {
         Binding(
             get: { list.wrappedValue.contains(key) },
@@ -291,29 +335,44 @@ struct ToolProfiles: View {
     private var servers: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Label("Kiln · 5 built-in tools", systemImage: "app.connected.to.app.below.fill").font(.headline)
+                Label("Kiln · 5 built-in tools", systemImage: "app.connected.to.app.below.fill").font(
+                    .headline)
                 Text(
-                    "Add a trusted stdio executable to make its tools available for selection. Each call starts a fresh process. Server arguments are stored locally in plain text. Keep credentials out of them."
+                    "Add a trusted local executable or HTTPS endpoint. Assign individual tools in Profiles. Testing starts a session and lists tools without calling them."
                 ).foregroundStyle(.secondary)
-                ForEach(catalog.servers) { server in
+                ForEach(
+                    catalog.servers.filter {
+                        matches(
+                            [$0.name, $0.path, $0.tools.map(\.name).joined(separator: " ")].joined(separator: " ")
+                        )
+                    }
+                ) { server in
                     Divider()
                     HStack {
-                        Text(server.name).font(.headline)
+                        Label(server.name, systemImage: server.isHTTPS ? "network" : "terminal").font(.headline)
                         Spacer()
+                        Button("Test connection") { test(server) }
+                        if server.credential != nil { Button("Reconnect…") { reconnect = server } }
                         Button("Remove…", role: .destructive) { confirm = "server:" + server.name }
                             .disabled(
-                                catalog.profiles.contains { p in p.tools.contains { $0.hasPrefix(server.name + "__") } }
+                                catalog.profiles.contains { p in
+                                    p.tools.contains { $0.hasPrefix(server.name + "__") }
+                                }
                             )
                     }
                     Text(server.path).textSelection(.enabled)
+                    if let result = checks[server.id] {
+                        Text(result).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                     ForEach(server.tools) { tool in
                         DisclosureGroup(tool.name) {
                             Text(tool.schema).font(.caption.monospaced()).textSelection(.enabled)
                         }
                     }
                 }
-                Text("Detach a server’s tools from all profiles before removing it.").font(.caption).foregroundStyle(
-                    .secondary)
+                Text("Detach a server’s tools from all profiles before removing it.").font(.caption)
+                    .foregroundStyle(
+                        .secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -321,16 +380,27 @@ struct ToolProfiles: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if audit.isEmpty {
-                    Text("Approved tool calls will appear here. Arguments and results stay out of this history.")
+                    Text(
+                        "Approved tool calls will appear here. Arguments and results stay out of this history.")
                 }
-                ForEach(audit.indices, id: \.self) { i in
+                ForEach(
+                    audit.indices.filter {
+                        matches(
+                            [
+                                audit[$0].profile, audit[$0].tool, recipient(audit[$0].target), audit[$0].target,
+                                audit[$0].ok ? "success" : "failed",
+                            ].joined(separator: " "))
+                    }, id: \.self
+                ) { i in
                     let row = audit[i]
                     HStack {
-                        Image(systemName: row.ok ? "checkmark.circle" : "exclamationmark.triangle").foregroundStyle(
-                            row.ok ? Color.green : .orange)
+                        Image(systemName: row.ok ? "checkmark.circle" : "exclamationmark.triangle")
+                            .foregroundStyle(
+                                row.ok ? Color.green : .orange)
                         VStack(alignment: .leading) {
                             Text(row.tool).font(.body.monospaced())
-                            Text(row.profile + " · " + row.target).foregroundStyle(.secondary).lineLimit(1)
+                            Text(row.profile + " · " + recipient(row.target)).foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                         Spacer()
                         Text("\(row.ms) ms")
@@ -341,6 +411,7 @@ struct ToolProfiles: View {
             }
         }
     }
+    private func recipient(_ id: String) -> String { targets.first { $0.id == id }?.title ?? id }
     private func loadImages() {
         imagesBusy = true
         Task {
@@ -351,14 +422,19 @@ struct ToolProfiles: View {
                 images = list.filter { seen.insert($0.digest).inserted }.map {
                     .init(
                         id: "image:" + $0.digest,
-                        title: $0.reference + " · " + $0.architecture.title + " · " + String($0.digest.prefix(17)),
+                        title: $0.reference + " · " + $0.architecture.title + " · "
+                            + String($0.digest.prefix(17)),
                         group: "Image defaults")
                 }
             } catch { self.error = error.localizedDescription }
         }
     }
     private func load() async {
-        defer { loaded = true }
+        busy = true
+        defer {
+            loaded = true
+            busy = false
+        }
         if desk.preview {
             let p = ToolProfile(
                 name: "API diagnostics", project: desk.snapshot.projects.first?.id ?? "",
@@ -374,9 +450,11 @@ struct ToolProfiles: View {
             return
         }
         do {
-            let response = try await HubCommand.request("read", [:] as [String: String], as: CatalogResponse.self)
+            let response = try await HubCommand.request(
+                "read", [:] as [String: String], as: CatalogResponse.self)
             catalog = response.data
-            draft = catalog.profiles.first
+            draft = catalog.profiles.first { $0.id == draft?.id } ?? catalog.profiles.first
+            checks = [:]
             audit = response.audit
             guests = await Task.detached { ToolTarget.guestTargets() }.value
             error = ""
@@ -388,68 +466,269 @@ struct ToolProfiles: View {
         Task {
             defer { busy = false }
             do {
+                let removed = catalog.servers.filter { $0.credential != nil && !data.servers.contains($0) }
                 catalog = try await HubCommand.request("save", data, as: ToolCatalog.self)
+                checks = [:]
                 draft = catalog.profiles.first { $0.id == draft?.id } ?? catalog.profiles.first
                 error = ""
+                for server in removed {
+                    do {
+                        _ = try await HubCommand.request(
+                            "forget-credential", ["server": server], as: [String: String].self)
+                    } catch {
+                        self.error =
+                            "Server removed. Check Keychain Access for its remaining Kiln MCP credential."
+                    }
+                }
             } catch { self.error = error.localizedDescription }
         }
     }
 }
+
+private struct GuestSetup: View {
+    @Binding var profile: ToolProfile
+    let changed: Bool
+    let names: [String: String]
+    @State private var guest = "Container"
+    @State private var selected = ""
+    @State private var result = ""
+    @State private var busy = false
+    @State private var copied = ""
+    private var directory: String {
+        switch guest {
+        case "Container": return "/studio-mcp"
+        case "macOS VM": return "'/Volumes/My Shared Files/StudioMCP'"
+        default: return "\"$PWD\""
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Check access on this Mac", systemImage: "checkmark.shield").font(.headline)
+            if profile.targets.isEmpty {
+                Text("Choose a recipient in Assign access, then save this profile.")
+            } else {
+                let target = profile.targets.contains(selected) ? selected : profile.targets[0]
+                HStack {
+                    Picker(
+                        "Recipient",
+                        selection: Binding(
+                            get: { target },
+                            set: {
+                                selected = $0
+                                result = ""
+                            })
+                    ) {
+                        ForEach(profile.targets, id: \.self) { id in Text(names[id] ?? id).tag(id) }
+                    }.labelsHidden().disabled(busy)
+                    Button(busy ? "Testing…" : "Test access") { test(target) }.disabled(changed || busy)
+                }
+                Text(
+                    changed
+                        ? "Save your changes before testing."
+                        : result.isEmpty
+                            ? "Checks the saved assignment and lists server tools. Test the guest separately below."
+                            : result
+                )
+                .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Divider()
+            Toggle(
+                "Also offer Streamable HTTP",
+                isOn: Binding(
+                    get: { profile.guestHTTP == true }, set: { profile.guestHTTP = $0 ? true : nil }
+                )
+            ).toggleStyle(.switch)
+            Text(
+                "Optional for guests using shared networking. Adds a private URL and per-boot token. Restart after changing this setting."
+            )
+            .foregroundStyle(.secondary)
+            Label("Inside an assigned guest", systemImage: "terminal").font(.headline)
+            Picker("Guest", selection: $guest) {
+                ForEach(["Container", "macOS VM", "Linux VM"], id: \.self) { Text($0) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Text(
+                "Start the guest from Kiln. "
+                    + (guest == "Linux VM" ? "Mount the Tart share and cd into StudioMCP. " : "")
+                    + "Run once to connect installed Codex and Claude Code CLIs, then start a new chat. Existing entries are preserved."
+            )
+            command("sh \(directory)/connect.sh")
+            Text("List available tools").font(.headline)
+            let adapter =
+                profile.guestHTTP == true
+                ? "sh \(directory)/relay.sh" : "python3 -I -B \(directory)/studio.py"
+            command("echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}' | " + adapter)
+            Text(
+                profile.guestHTTP == true
+                    ? "Use curl for the HTTP test. For other clients, use the URL in endpoint and the bearer in token from this folder. Both change at boot. Keep them private."
+                    : "Requires Python 3.9+ and a writable share. Other stdio clients can run " + adapter
+            )
+            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+        }.fixedSize(horizontal: false, vertical: true)
+            .onChange(of: changed) { _ in result = "" }
+    }
+    private func command(_ line: String) -> some View {
+        HStack {
+            Text(line).font(.callout.monospaced()).textSelection(.enabled)
+            Spacer()
+            Button(copied == line ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(line, forType: .string)
+                copied = line
+            }.controlSize(.small)
+        }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+    }
+    private func test(_ target: String) {
+        busy = true
+        result = ""
+        Task {
+            defer { busy = false }
+            do {
+                let tools = try await HubCommand.request(
+                    "probe", ["profile": profile.id, "target": target], as: [String].self)
+                result = "Available · " + tools.joined(separator: ", ")
+            } catch { result = error.localizedDescription }
+        }
+    }
+}
+
 private struct ServerForm: View {
+    private struct Authorization: Encodable {
+        var revision: String
+        var server: ToolServer
+        var token: String
+    }
+    @Binding var catalog: ToolCatalog
+    var existing: ToolServer?
     @Environment(\.dismiss) var dismiss
     @State private var name = ""
     @State private var path = ""
+    @State private var url = ""
     @State private var args = ""
+    @State private var https = false
+    @State private var auth = "none"
+    @State private var credential = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    @State private var token = ""
+    @State private var issuer = ""
+    @State private var client = ""
     @State private var error = ""
     @State private var busy = false
     @State private var inspected: ToolServer?
-    let add: (ToolServer) -> Void
+    private var server: ToolServer {
+        if let existing { return existing }
+        var value = ToolServer(
+            name: name, path: https ? url : path,
+            args: https ? [] : args.components(separatedBy: "\n").filter { !$0.isEmpty }, tools: [])
+        if https && auth != "none" {
+            value.auth = auth
+            value.credential = credential
+            if auth == "oauth" {
+                value.clientID = client
+                if !issuer.isEmpty { value.issuer = issuer }
+            }
+        }
+        return value
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Connect a local MCP server").font(.title2.bold())
-            Text(
-                "Inspect starts this executable as your Mac user. Only run trusted software. Use a short lowercase ID and one argument per line."
-            ).fixedSize(horizontal: false, vertical: true)
-            TextField("Server ID", text: $name)
-            HStack {
-                TextField("Absolute executable path", text: $path)
-                Button("Browse…") {
-                    let panel = NSOpenPanel()
-                    if panel.runModal() == .OK { path = panel.url?.path ?? "" }
+            Text(existing == nil ? "Connect an MCP server" : "Reconnect \(server.name)").font(
+                .title2.bold())
+            if let existing {
+                Text(existing.path).textSelection(.enabled)
+            } else {
+                Picker("Transport", selection: $https) {
+                    Text("Local · stdio").tag(false)
+                    Text("Remote · HTTPS").tag(true)
+                }.pickerStyle(.segmented).labelsHidden()
+                TextField("Server ID · short lowercase name", text: $name)
+                if https {
+                    TextField("https://example.com/mcp", text: $url)
+                    Picker("Authentication", selection: $auth) {
+                        Text("None").tag("none")
+                        Text("Bearer token").tag("bearer")
+                        Text("OAuth · PKCE").tag("oauth")
+                    }
+                    if auth == "oauth" {
+                        TextField("Registered public client ID", text: $client)
+                        TextField("Issuer URL · defaults to server origin", text: $issuer)
+                    }
+                } else {
+                    HStack {
+                        TextField("Absolute executable path", text: $path)
+                        Button("Browse…") {
+                            let panel = NSOpenPanel()
+                            if panel.runModal() == .OK { path = panel.url?.path ?? "" }
+                        }
+                    }
+                    Text("Arguments · One per line, no credentials").font(.headline)
+                    TextEditor(text: $args).font(.body.monospaced()).frame(height: 70)
                 }
             }
-            Text("Arguments · No credentials").font(.headline)
-            TextEditor(text: $args).font(.body.monospaced()).frame(height: 70)
+            if server.auth == "bearer" { SecureField("Bearer token", text: $token) }
+            if server.auth == "oauth" {
+                Text(
+                    "Sign in through your browser. The provider must allow a loopback callback with a dynamic port."
+                )
+            }
+            Text(
+                (existing != nil || https)
+                    ? "Only connect trusted public HTTPS servers. Kiln lists tools before saving. Access tokens stay in your Mac’s Keychain. Assign tools separately in Profiles."
+                    : "Inspection runs this executable as your Mac user. Only run trusted software. Arguments are saved as plain text."
+            )
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let inspected { Text(inspected.tools.map(\.name).joined(separator: ", ")).lineLimit(4) }
-            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
+                if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel") { dismiss() }
-                let server = ToolServer(
-                    name: name, path: path, args: args.components(separatedBy: "\n").filter { !$0.isEmpty }, tools: [])
-                if let previous = inspected,
-                    previous.name == server.name && previous.path == server.path && previous.args == server.args
-                {
-                    Button("Add \(previous.tools.count) tools") {
-                        add(previous)
-                        dismiss()
-                    }.keyboardShortcut(.defaultAction)
-                } else {
-                    Button(busy ? "Inspecting…" : "Run and inspect…") {
-                        busy = true
-                        Task {
-                            defer { busy = false }
-                            do {
-                                var result = server
-                                result.tools = try await HubCommand.request(
-                                    "inspect", server, as: [ToolDefinition].self)
-                                inspected = result
-                                error = ""
-                            } catch { self.error = error.localizedDescription }
-                        }
-                    }.keyboardShortcut(.defaultAction)
-                }
+                Button(button) { connect(server) }.keyboardShortcut(.defaultAction)
+                    .disabled(
+                        server.name.isEmpty || server.path.isEmpty
+                            || (existing == nil && (https ? !server.isHTTPS : !server.path.hasPrefix("/")))
+                            || (server.auth == "bearer" && token.isEmpty)
+                            || (server.auth == "oauth" && server.clientID?.isEmpty != false)
+                    )
             }
         }.textFieldStyle(.roundedBorder).frame(width: 480).padding(22).disabled(busy)
+            .interactiveDismissDisabled(busy)
+            .onChange(of: server) { _ in
+                token = ""
+                inspected = nil
+                error = ""
+            }
+    }
+    private var button: String {
+        if busy { return "Connecting…" }
+        if existing != nil { return "Reconnect" }
+        if let inspected { return "Add \(inspected.tools.count) tools" }
+        if server.auth == "oauth" { return "Sign in and add…" }
+        if server.auth == "bearer" { return "Test and add" }
+        return "Inspect tools"
+    }
+    private func connect(_ server: ToolServer) {
+        busy = true
+        error = ""
+        Task {
+            defer {
+                busy = false
+                token = ""
+            }
+            do {
+                if server.credential != nil {
+                    let input = Authorization(revision: catalog.revision, server: server, token: token)
+                    catalog = try await HubCommand.request("authorize", input, as: ToolCatalog.self)
+                } else if let inspected {
+                    var updated = catalog
+                    updated.servers.append(inspected)
+                    catalog = try await HubCommand.request("save", updated, as: ToolCatalog.self)
+                } else {
+                    var result = server
+                    result.tools = try await HubCommand.request("inspect", server, as: [ToolDefinition].self)
+                    inspected = result
+                    return
+                }
+                dismiss()
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }

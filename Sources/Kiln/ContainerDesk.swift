@@ -111,6 +111,10 @@ struct ContainerItem: Identifiable, Equatable {
     var disk: ContainerArchitecture?
     var architecture: ContainerArchitecture { disk ?? spec.preference }
     var id: UUID { spec.id }
+    var searchTerms: String {
+        let ports = spec.ports.map { "\($0.host) \($0.guest)" }.joined(separator: " ")
+        return "\(spec.name) \(spec.image) \(architecture.searchTerms) \(status.phase.rawValue) \(status.ip ?? "") \(ports)"
+    }
 }
 
 enum ContainerRecipe: String, CaseIterable, Identifiable {
@@ -211,7 +215,14 @@ final class ContainerDesk: ObservableObject {
     }
 
     func matches(_ search: String) -> [ContainerItem] {
-        items.filter { search.isEmpty || "\($0.spec.name) \($0.spec.image) \($0.architecture.searchTerms)".localizedCaseInsensitiveContains(search) }
+        guard !search.isEmpty else { return items }
+        return items.filter { $0.searchTerms.containsSearchTerms(search) }
+    }
+
+    func reconcileSelection(_ search: String) {
+        guard !showImages else { return }
+        let visible = matches(search)
+        if !visible.contains(where: { $0.id == selection }) { selection = visible.first?.id }
     }
 
     func new(_ value: ContainerSpec) {

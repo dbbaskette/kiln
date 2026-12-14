@@ -32,7 +32,7 @@ struct KilnApp: App {
                     .disabled(libraryActions == nil)
                 }
                 Divider()
-                Button("Find a tool or project…") {
+                Button("Search all of Kiln…") {
                     libraryActions?.palette()
                 }.keyboardShortcut("k",modifiers:[.command]).disabled(libraryActions == nil)
                 Button("Kiln Guide…") { libraryActions?.guide() }
@@ -194,13 +194,20 @@ struct LibraryView: View {
             case .images, .containers, .ci: return false
             }
             guard !query.isEmpty else { return true }
-            let os = store.operatingSystems[vm.key]
-            let intel = metadata?.wantsIntelApps(linux: os == "linux") == true
-            let engine = vm.isEmulated ? "QEMU emulated x86-64 Intel" : "ARM64 Tart virtualized" + (intel ? " Intel Rosetta x86-64" : "")
-            let fields = [vm.Name, engine, metadata?.displayName, metadata?.purpose, metadata?.note,
-                          store.relationship(for: vm)?.sourceName, os == "darwin" ? "macOS" : os]
-            return fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
+            return machineIndex(vm).containsSearchTerms(query)
         }.sorted { $0.Name.localizedStandardCompare($1.Name) == .orderedAscending }
+    }
+
+    private func machineIndex(_ vm: VM) -> String {
+        let metadata = store.preferences.machines[vm.key]
+        let os = store.operatingSystems[vm.key]
+        let intel = metadata?.wantsIntelApps(linux: os == "linux") == true
+        let engine = vm.isEmulated ? "QEMU emulated x86-64 Intel" : "ARM64 Tart virtualized" + (intel ? " Intel Rosetta x86-64" : "")
+        let source = store.relationship(for: vm).map { "clone " + $0.sourceName }
+        let ports = metadata?.runOptions?.forwards.map { "\($0.host) \($0.guest)" }.joined(separator: " ")
+        let fields: [String?] = [vm.Running ? "running" : vm.State, vm.Name, engine, metadata?.displayName,
+                                 metadata?.purpose, metadata?.note, source, os == "darwin" ? "macOS darwin" : os, ports]
+        return fields.compactMap { $0 }.joined(separator: " ")
     }
 
     private func familyRows(_ machines: [VM]) -> [VMFamilyRow] {
@@ -239,14 +246,32 @@ struct LibraryView: View {
     }
 
     private var filteredImages: [LibraryImage] {
-        store.libraryImages.filter {
-            search.isEmpty || $0.preferredReference.localizedCaseInsensitiveContains(search)
-                || $0.cachedReferences.contains(where: { $0.localizedCaseInsensitiveContains(search) })
-        }
+        store.libraryImages.filter { search.isEmpty || $0.searchIndex.containsSearchTerms(search) }
     }
 
     private var selectedImage: LibraryImage? {
         store.libraryImages.first { $0.id == selectedImageID }
+    }
+
+    private var paletteWorkloads: [StudioTool] {
+        let vms = store.machines.filter(\.isLocal).map { vm -> StudioTool in
+            let metadata = store.preferences.machines[vm.key]
+            let name = metadata?.displayName?.isEmpty == false ? metadata?.displayName ?? vm.Name : vm.Name
+            let engine = vm.isEmulated ? "QEMU" : "Tart"
+            let status = vm.Running ? "running" : vm.State
+            return StudioTool(.machines, "machine:" + vm.id, name, "desktopcomputer",
+                              "\(engine) · \(status) · \(vm.Name)", machineIndex(vm))
+        }
+        let guests = containers.items.map { item in
+            StudioTool(.containers, "workload:" + item.id.uuidString, item.spec.name, "cube",
+                       item.status.phase.rawValue.capitalized + " · " + item.spec.image,
+                       item.status.phase.rawValue + " " + item.searchTerms)
+        }
+        let images = store.libraryImages.map { image in
+            StudioTool(.machines, "base:" + image.id, image.preferredReference, "shippingbox",
+                       "VM image · " + image.subtitle, image.searchIndex)
+        }
+        return vms + guests + images
     }
 
     private var area: StudioArea {
@@ -602,7 +627,8 @@ struct LibraryView: View {
         }
         .onChange(of: ci.selection) { _ in if filter == .ci { search = "" } }
 
-        .sheet(isPresented:$palette) { StudioPalette(desk: ci, select: openPage) }
+        .sheet(isPresented: $palette, onDismiss: { if filter != .ci { ci.releaseHistory() } }) { StudioPalette(desk: ci, workloads: paletteWorkloads, select: openPage)
+            .task { if !previewContainers { await containers.refresh() } } }
         .focusedSceneValue(\.libraryActions, LibraryActions(
             canCreate: ci.unsaved == nil, ci: filter == .ci, containers: filter == .containers, refresh: refreshLibrary,
             create: {
@@ -662,8 +688,9 @@ struct LibraryView: View {
         }
         .task { if !previewContainers { await containers.refresh() } }
         .onChange(of: filter) { _ in selectVisibleItem() }
+        .onChange(of: containers.showImages) { _ in if filter == .containers { search = "" } }
         .onChange(of: search) { value in
-            if !value.isEmpty && filter != .images { showGallery = true }
+            if !value.isEmpty && filter != .images && filter != .containers && filter != .ci { showGallery = true }
             selectVisibleItem()
         }
         .onChange(of: store.machines) { _ in selectVisibleItem(); revealIfReady() }
@@ -748,6 +775,29 @@ struct LibraryView: View {
         searchFocused = false
         search = ""
         showGallery = true
+        if page.hasPrefix("machine:") {
+            guard let vm = store.machines.first(where: { $0.isLocal && "machine:" + $0.id == page }) else { return }
+            filter = .all
+            open(vm)
+            return
+        }
+        if page.hasPrefix("workload:") {
+            guard let item = containers.items.first(where: { "workload:" + $0.id.uuidString == page }) else { return }
+            filter = .containers
+            containers.showImages = false
+            containers.selection = item.id
+            return
+        }
+        if page.hasPrefix("base:") {
+            filter = .images
+            selectedImageID = String(page.dropFirst(5))
+            return
+        }
+        if page.hasPrefix("job:") {
+            ci.openRun(String(page.dropFirst(4)))
+            filter = .ci
+            return
+        }
         switch page {
         case "vms": filter = .all
         case "images": filter = .images

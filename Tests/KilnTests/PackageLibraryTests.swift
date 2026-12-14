@@ -30,6 +30,8 @@ final class PackageLibraryTests: XCTestCase {
         XCTAssertEqual(inventory.storage["pip"], 0)
         XCTAssertEqual(inventory.groups(query: "wheel==1", scope: "pip", order: "Name").first?.bytes, 200)
         XCTAssertEqual(inventory.packages.first?.localBytes, 200)
+        XCTAssertEqual(inventory.groups(query: "pip wheel Mac", scope: "All", order: "Name").count, 1)
+        XCTAssertTrue(inventory.groups(query: "pip Kiln", scope: "All", order: "Name").isEmpty)
         XCTAssertEqual(PackageInventory.sources.count, 7)
     }
 

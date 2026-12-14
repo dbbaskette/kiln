@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class VMPortSession {
     var packages: PackageSession?
+    weak var tools: ToolBridge?
     private var task: Task<Void, Never>?
     private var relays = [PortRelay]()
     private(set) var bindings = [PortBinding]()
@@ -27,6 +28,10 @@ final class VMPortSession {
                 guard !Task.isCancelled else { return }
                 if let ip, (try? VMInventory.runningPID(at: folder)) == pid {
                     do {
+                        if let tools {
+                            do { try await tools.startHTTP(ip: ip) }
+                            catch { changed(error.localizedDescription) }
+                        }
                         if let packages {
                             do { try await packages.start(ip: ip) }
                             catch { changed(error.localizedDescription) }
@@ -46,7 +51,7 @@ final class VMPortSession {
             }
             if !Task.isCancelled {
                 message =
-                    "No guest IPv4 address for \(name). Check networking and restart the VM to forward ports."
+                    "No guest IPv4 address for \(name). Check networking and restart the VM to reconnect services."
                 changed(message)
             }
         }

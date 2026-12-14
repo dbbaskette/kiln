@@ -214,6 +214,10 @@ func runContainer(_ id: UUID) async throws {
                 guard let ip else { throw ContainerIssue("Package sharing needs a guest address.") }
                 try await packages.start(ip: ip)
             }
+            if let tools, tools.wantsHTTP, let ip {
+                do { try await tools.startHTTP(ip: ip) }
+                catch { try log.write(Data("MCP HTTP unavailable. Use the stdio adapter.\n".utf8)) }
+            }
             try await container.start()
             let server = try ShellServer(path: paths.shell(id), container: container)
             defer { server.closeListener() }
