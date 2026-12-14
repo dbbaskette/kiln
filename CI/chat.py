@@ -100,6 +100,8 @@ def preview(project, options):
     steps = config["steps"]
     def environment(step):
         view = dict(name=step["name"], image=step.get("image"), platform=step.get("platform", "arm64"))
+        if step.get("platform") == "stack":
+            view.update(file=step["file"], bases=step.get("bases", []), memory="Reserved at launch")
         if step.get("secrets"):
             view["secretKeys"] = sorted(step["secrets"])
         return view
@@ -113,6 +115,7 @@ def preview(project, options):
                       edits="Current checkout. Checks run in guests after editing.")
     elif mode == "isolated":
         index = ci.number(options.get("step", 0), 0, len(steps)-1)
+        ci.check(steps[index].get("platform") != "stack", "Select a guest step or use Hybrid for stacks.")
         result.update(step=index, guest=environment(steps[index]),
                       edits="Disposable guest only. Request tests in the prompt. Review the patch separately.")
     else:

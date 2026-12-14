@@ -414,6 +414,7 @@ class Workspace(ci.Pipeline):
             ci.check(slot in (*ci.SLOTS, "scan"), "Select a saved check.")
         elif self.mode == "isolated":
             step = config["steps"][ci.number(options.get("step", 0), 0, len(config["steps"]) - 1)]
+            ci.check(step.get("platform") != "stack", "Choose a single guest for Isolated or run the stack in Hybrid.")
             spec = {k: v for k, v in step.items() if k in ("platform", "image", "cpus", "memory")}
             spec.update(name="Guest workspace", run="channel=" + self.channel + "\n" + GUEST)
             config = dict(steps=[spec], cache=False, base=config.get("base", ci.BASE),

@@ -28,8 +28,20 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(project.supports("release"))
     }
 
+    func testStackWorkspaceAndLiveCounters() throws {
+        XCTAssertEqual(StudioArea.stacks.first, "stacks")
+        XCTAssertEqual(StudioTool.find("templates")?.area, .stacks)
+        XCTAssertTrue(StackTemplate.test.yaml.contains("exitFrom: check"))
+        let raw = #"{"id":"abc","project":"pid","mode":"stack","status":"Running","started":1,"name":"demo","directory":"/tmp","steps":[{"platform":"arm64","status":"Running","name":"web","networkBytes":5000000000,"ports":[{"host":8090,"guest":80}]}]}"#
+        let run = try JSONDecoder().decode(CIRun.self, from: Data(raw.utf8))
+        XCTAssertTrue(run.active)
+        XCTAssertEqual(run.steps.first?.networkBytes, 5000000000)
+        XCTAssertEqual(run.steps.first?.ports?.first?.title, "8090 → 80")
+        XCTAssertEqual(run.steps.first?.ports?.first?.loopback, "127.0.0.1:8090")
+    }
+
     func testStudioMenuShortcutsAreDistinct() {
-        XCTAssertEqual(Set(StudioDestination.allCases.map { $0.key.character }), Set("1234567"))
+        XCTAssertEqual(Set(StudioDestination.allCases.map { $0.key.character }), Set("12345678"))
     }
 
     private func vm(_ name: String, running: Bool = false, source: String = "local") -> VM {

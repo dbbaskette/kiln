@@ -43,8 +43,10 @@ def admit(job):
     ceiling = min(options["memory"] or total, total - options["reserve"])
     if options["battery"] and battery:
         ceiling //= 2
-    steps = job.planned_steps()
-    estimate = ci.reservation(steps, job.config.get("services", {}))
+    if job.record["mode"] == "stack":
+        estimate = max(job.stack["memory"], ci.scan_step()["memory"] + 128 if job.scan else 0)
+    else:
+        estimate = ci.reservation(job.planned_steps(), job.config.get("services", {}))
     if job.record.get("execution") == "hybrid":
         estimate = max(estimate, 1152)  # isolated npm resolution runs before checks
     used = 0
@@ -57,7 +59,7 @@ def admit(job):
     job.record["estimate"] = estimate
     ci.check(
         used + estimate <= ceiling,
-        f"Linux guest budget exceeded. Need {estimate} MiB, {max(0, ceiling - used)} MiB available.",
+        f"Guest budget exceeded. Need {estimate} MiB, {max(0, ceiling - used)} MiB available.",
     )
 
 
@@ -163,29 +165,32 @@ def env_config(project):
         path = path.with_name(".tart-studio.yml")
     if path.is_file():
         ci.check(not path.is_symlink() and path.stat().st_size < 65536, "Use a regular environment file.")
-        raw = ci.parse(path.read_text())
-        spec = raw.get("environment", raw)
-        ci.keys(spec, "name services application lifecycle")
-        app = spec["application"]
-        ci.keys(app, "runtime command port memory migrations secrets")
-        port = ci.number(app["port"], 1, 65535)
-        run = (ci.string(app["migrations"]) + "\n" if app.get("migrations") else "") + ci.string(app["command"])
-        step = dict(name="Application", image=app["runtime"], memory=app.get("memory", 1024), run=run)
-        if "secrets" in app:
-            step["secrets"] = app["secrets"]
-        items = spec.get("services", {})
-        if isinstance(items, list):
-            services = {}
-            for image in items:
-                name = ci.string(image).split(":")[0]
-                ci.check(name in ("postgres", "redis"), "Use a service mapping with explicit ports.")
-                services[name] = dict(image=image, port=5432 if name == "postgres" else 6379)
-        else:
-            services = items
-        idle = str(spec.get("lifecycle", {}).get("idleTimeout", str(resources()["idle"]) + "m"))
-        ci.check(re.fullmatch(r"\d+m", idle), "Set idleTimeout in minutes, such as 30m.")
-        return ci.validate(dict(steps=[step], services=services)), port, ci.number(int(idle[:-1]), 1, 1440)
+        return parse_environment(ci.parse(path.read_text()))
     raise ci.Issue("Add .kiln.yml at the Git root. See the environment template.")
+
+
+def parse_environment(raw):
+    spec = raw.get("environment", raw)
+    ci.keys(spec, "name services application lifecycle")
+    app = spec["application"]
+    ci.keys(app, "runtime command port memory migrations secrets")
+    port = ci.number(app["port"], 1, 65535)
+    run = (ci.string(app["migrations"]) + "\n" if app.get("migrations") else "") + ci.string(app["command"])
+    step = dict(name="Application", image=app["runtime"], memory=app.get("memory", 1024), run=run)
+    if "secrets" in app:
+        step["secrets"] = app["secrets"]
+    items = spec.get("services", {})
+    if isinstance(items, list):
+        services = {}
+        for image in items:
+            name = ci.string(image).split(":")[0]
+            ci.check(name in ("postgres", "redis"), "Use a service mapping with explicit ports.")
+            services[name] = dict(image=image, port=5432 if name == "postgres" else 6379)
+    else:
+        services = items
+    idle = str(spec.get("lifecycle", {}).get("idleTimeout", str(resources()["idle"]) + "m"))
+    ci.check(re.fullmatch(r"\d+m", idle), "Set idleTimeout in minutes, such as 30m.")
+    return ci.validate(dict(steps=[step], services=services)), port, ci.number(int(idle[:-1]), 1, 1440)
 
 
 class DependencyTrial(ci.Pipeline):
@@ -343,7 +348,7 @@ def launch(cls, project, config, mode, **attrs):
         for key, value in attrs.items():
             setattr(job, key, value)
         old = {}
-        if threading.current_thread() == threading.main_thread():
+        if not attrs.get("parent") and threading.current_thread() == threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
                 old[sig] = signal.signal(sig, lambda *_: (folder / "cancel").touch())
         try:

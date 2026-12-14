@@ -256,10 +256,10 @@ extension ContainerSpec {
             (record["owned"] as? [String])?.contains(id.uuidString) == true,
             Self.hasActiveLease(run.appendingPathComponent("lease")),
             let mode = record["mode"] as? String,
-            ["quick", "full", "release", "verify", "workspace", "environment"].contains(mode)
+            ["quick", "full", "release", "verify", "workspace", "environment", "stack"].contains(mode)
         else { throw ContainerIssue("The project no longer owns this request.") }
         let scope =
-            mode == "environment"
+            (mode == "environment" || mode == "stack")
             ? "environment" : mode == "workspace" || record["agentReview"] as? Bool == true ? "agent" : "ci"
         guard scope == context.purpose else { throw ContainerIssue("Unexpected secret scope.") }
         return scope + ":" + context.project

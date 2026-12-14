@@ -7,6 +7,7 @@ extension StudioArea {
         switch self {
         case .machines: return "Open a desktop or clone a clean base."
         case .containers: return "Run Linux services and manage OCI images."
+        case .stacks: return "Compose containers and disposable VMs together."
         case .projects: return "Run local CI and browse results by repository."
         case .agents: return "Connect Codex, Claude Code and MCP tools."
         case .develop: return "Launch apps, inspect traces and mock APIs."

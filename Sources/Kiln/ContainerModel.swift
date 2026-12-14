@@ -76,6 +76,16 @@ struct ContainerSpec: Codable, Equatable, Identifiable {
     var sharedPackages: Bool?
     var ports: [ContainerPort] = []
     var mounts: [ContainerFolder] = []
+    // Used only by the stack controller. Nil preserves ordinary container semantics.
+    var composeCommand: [String]?
+    var composeEntrypoint: [String]?
+    var composeWorkdir: String?
+    var stackHosts: [String: String]?
+    var stackHealth: [String]?
+    var stackInterval: Int?
+    var stackTimeout: Int?
+    var stackMCP: Bool?
+    var stackManifest: String?
     var registry: Bool { id == Self.registryID }
 
     static func reference(_ raw: String) -> String {
@@ -169,6 +179,11 @@ struct ContainerStatus: Codable, Equatable {
     var used: UInt64?
     var exit: Int32?
     var bindings: [PortBinding]?
+    var healthy: Bool?
+    var paused: Bool?
+    var cpuMicros: UInt64?
+    var networkBytes: UInt64?
+    var manifest: String?
 }
 
 struct ContainerPaths {

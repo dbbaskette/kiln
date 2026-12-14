@@ -20,7 +20,7 @@ struct RunPreviewSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Review \(plan.args.last?.capitalized ?? "") run", systemImage: "play.circle.fill")
                 .font(.system(.title, design: .rounded).bold())
-            Text("\(plan.memory) MiB Linux peak including VM overhead · Mac memory comes from the base.")
+            Text("\(plan.memory) MiB guest budget including stacks · Separate Mac steps use their base settings.")
             ScrollView {
                 ForEach(plan.checks.indices, id: \.self) { i in
                     let check = plan.checks[i]
@@ -74,7 +74,7 @@ struct LiveWorkloads: View {
                 }
                 ForEach(jobs) { job in
                     row(job.name, job.title + " · " + job.status + " · " + job.duration,
-                        job.estimate, job.needsCleanup ? "exclamationmark.triangle" : "hammer", "job:" + job.id)
+                        job.estimate, job.needsCleanup ? "exclamationmark.triangle" : "hammer", job.mode == "stack" ? "stacks" : "job:" + job.id)
                 }
                 ForEach(machines) { vm in
                     let type = vm.isEmulated ? "QEMU" : store.preferences.machines[vm.key]?.cloneSource.map { "Clone of " + $0 } ?? "Tart"

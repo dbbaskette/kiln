@@ -100,6 +100,7 @@ struct PipelineEditor: View {
                 }
                 ForEach(steps.indices, id: \.self) { i in
                     let guest = steps[i]["guest"] != nil
+                    let stack = steps[i]["platform"] as? String == "stack"
                     VStack(spacing: 6) {
                         HStack {
                             TextField("Step name", text: field(i, "name")).fontWeight(.semibold)
@@ -107,7 +108,8 @@ struct PipelineEditor: View {
                                 Text("Linux ARM64").tag("arm64")
                                 Text("Linux AMD64").tag("amd64")
                                 Text("macOS").tag("macos")
-                            }.labelsHidden().frame(width: 128).disabled(guest)
+                                if stack { Text("Stack").tag("stack") }
+                            }.labelsHidden().frame(width: 128).disabled(guest || stack)
                             Picker("Run starting with", selection: field(i, "when", "quick")) {
                                 Text("Quick +").tag("quick")
                                 Text("Full +").tag("full")
@@ -121,16 +123,20 @@ struct PipelineEditor: View {
                                 }
                             } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("Remove check")
                         }
-                        if steps[i]["platform"] as? String != "macos" {
+                        if stack {
+                            TextField("Compose file", text: field(i, "file"))
+                            Text("Use a prebuilt stack with x-kiln.lifecycle.exitFrom. Add approved test bases in Advanced.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if steps[i]["platform"] as? String != "macos" {
                             TextField("Linux image", text: field(i, "image"))
                             DisclosureGroup("Secrets · "+String(secrets(i).wrappedValue.count)) {
                                 SecretBindingsEditor(bindings:secrets(i),grant:.init(scope:"ci",target:project.id,label:project.name))
                                 Text("Grant Agent CI separately in Kiln Secrets for managed tasks.").font(.caption)
                             }
                         }
-                        TextField(guest ? "Relative guest script" : "Command in guest",
+                        if !stack { TextField(guest ? "Relative guest script" : "Command in guest",
                                   text: field(i, guest ? "guest" : "run"), axis: .vertical)
-                            .lineLimit(1...5).font(.system(.callout, design: .monospaced))
+                            .lineLimit(1...5).font(.system(.callout, design: .monospaced)) }
                     }.textFieldStyle(.roundedBorder).padding(.horizontal, 2)
                     Divider()
                 }
@@ -174,6 +180,7 @@ struct PipelineEditor: View {
                     Button("Linux ARM64") { step("arm64", "quick") }
                     Button("Linux AMD64") { step("amd64", "quick") }
                     Button("macOS") { step("macos", "full") }
+                    Button("Compose integration check") { step("stack", "full") }
                     Button("Release check") { step("macos", "release") }
                 }.fixedSize()
                 Menu("Add service") {
@@ -200,7 +207,7 @@ struct PipelineEditor: View {
                         desk.save(project.path, text: Self.format(config))
                     }
                 }.buttonStyle(CIActionStyle()).disabled(desk.saving || steps.isEmpty ||
-                    steps.contains { ($0["guest"] == nil && ($0["run"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+                    steps.contains { ($0["platform"] as? String != "stack" && $0["guest"] == nil && ($0["run"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
                         ($0["platform"] as? String == "macos" && base.isEmpty) })
             }
         }.padding(22).frame(width: 630, height: 628)
@@ -210,7 +217,9 @@ struct PipelineEditor: View {
         update { config in
             var steps = config["steps"] as? [[String: Any]] ?? []
             var added = ["name": "New check", "run": "", "platform": platform, "when": when]
-            if platform != "macos" { added["image"] = "alpine:3.22" }
+            if platform == "stack" {
+                added = ["name": "Integration", "platform": platform, "file": "compose.yaml", "when": when]
+            } else if platform != "macos" { added["image"] = "alpine:3.22" }
             steps.append(added)
             config["steps"] = steps
         }

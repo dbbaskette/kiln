@@ -261,11 +261,13 @@ def observe(pid, logs=False, uid=None):
     # Live refreshes follow one run rather than parsing the entire history every tick.
     if uid:
         env = ci.load(ci.ROOT / "runs" / ci.identifier(uid) / "run.json", {})
-        ci.check(env.get("project") == pid and env.get("mode") == "environment"
+        ci.check(env.get("project") == pid and env.get("mode") in ("environment","stack")
                  and env.get("id") == uid, "Environment unavailable. Refresh to reload.")
     else:
         env = max(
-            (r for r in runs(pid) if r["mode"] == "environment"),
+            (r for r in runs(pid) if r["mode"] == "environment" or (
+                r["mode"] == "stack" and (r.get("endpoint") or (ci.ROOT / "runs" / r["id"] / "events.json").exists())
+            )),
             key=lambda r: r["started"],
             default=None,
         )

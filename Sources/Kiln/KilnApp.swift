@@ -292,6 +292,7 @@ struct LibraryView: View {
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
+            case "stacks", "templates": return nil
             case "live": return "Search workloads"
             case "network": return "Search services or ports"
             case "packages": return "Search packages"
@@ -409,7 +410,7 @@ struct LibraryView: View {
                     Text(filter == .ci ? area.rawValue : filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
                     if filter == .ci {
-                        if let project = ci.studioProject, ci.area != .manage, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
+                        if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
                             Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
                         }
                     } else if filter == .containers {

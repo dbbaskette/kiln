@@ -1,5 +1,6 @@
 import Containerization
 import ContainerizationOCI
+import ContainerizationExtras
 import Darwin
 import Virtualization
 import Foundation
@@ -58,7 +59,39 @@ func imageLock() throws -> ContainerLock {
     try ContainerLock(paths.root.appendingPathComponent("images.lock"), wait: true)
 }
 
-func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, delivery:SecretDelivery) async throws -> (LinuxContainer,ToolBridge?) {
+// vmnet's ARP caches outlive the guest. Preserve the MAC as well as the IP.
+private struct StackNIC: Containerization.Interface, VZInterface {
+    let base: VmnetNetwork.Interface
+    let macAddress: MACAddress?
+    var ipv4Address: CIDRv4 { base.ipv4Address }
+    var ipv4Gateway: IPv4Address? { base.ipv4Gateway }
+    var ipv6Address: CIDRv6? { base.ipv6Address }
+    var ipv6Gateway: IPv6Address? { base.ipv6Gateway }
+    var mtu: UInt32 { base.mtu }
+
+    func device() throws -> VZVirtioNetworkDeviceConfiguration {
+        let config = try base.device()
+        if let macAddress, let address = VZMACAddress(string: macAddress.description) { config.macAddress = address }
+        return config
+    }
+}
+
+// Keep addresses stable across restarts. All guests in this process share one vmnet subnet.
+struct StackNetwork: Sendable {
+    let interfaces: [String: any Containerization.Interface]
+
+    init(_ names: [String]) throws {
+        var network = try VmnetNetwork()
+        var result: [String: any Containerization.Interface] = [:]
+        for name in names {
+            guard let interface = try network.createInterface(name) as? VmnetNetwork.Interface else { throw ContainerIssue("No stack address available.") }
+            result[name] = StackNIC(base: interface, macAddress: try MACAddress(VZMACAddress.randomLocallyAdministered().string))
+        }
+        interfaces = result
+    }
+}
+
+func runtime(group: StackNetwork?, service: String, spec: ContainerSpec, log: OutputLog, packages: PackageSession?, delivery:SecretDelivery) async throws -> (LinuxContainer,ToolBridge?) {
     let id = spec.id
     let lock = try imageLock()
     defer { lock.unlock() }
@@ -82,6 +115,11 @@ func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, del
         try report(id, .init(phase: .pulling, message: spec.image))
         (image, arch) = try await fetch(spec.image, preference: spec.preference)
         try Task.checkCancellation()
+        if let expected = spec.stackManifest {
+            guard try await image.descriptor(for: arch.platform).digest == expected else {
+                throw ContainerIssue("The image changed after scanning. Preview and scan again.")
+            }
+        }
         try report(id, .init(phase: .preparing, message: "Preparing \(arch.title) disk…"))
         let temporary = rootfs.appendingPathExtension("partial")
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -104,7 +142,7 @@ func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, del
     try log.write(Data("Linux \(arch.title) · \(arch == .amd64 ? "Rosetta" : "Native")\n".utf8))
     var bridge:ToolBridge?
     if !spec.registry, paths.root.path == ToolCatalog.root.deletingLastPathComponent().appendingPathComponent("Containers").path,
-       !FileManager.default.fileExists(atPath:paths.folder(id).appendingPathComponent("ci-owner").path),
+       (spec.stackMCP == true || !FileManager.default.fileExists(atPath:paths.folder(id).appendingPathComponent("ci-owner").path)),
        FileManager.default.fileExists(atPath: ToolCatalog.root.appendingPathComponent("tools.json").path) {
         let descriptor = try await image.descriptor(for: arch.platform)
         bridge = try ToolBridge.open(["container:"+id.uuidString,"image:"+descriptor.digest],resources:assets.deletingLastPathComponent())
@@ -115,8 +153,14 @@ func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, del
         vm: VMResources(cpus: spec.cpus, memoryInBytes: memory + VMResources.guestMemoryOverhead)) { config in
         if let process { config.process = .init(from: process) }
         if spec.network {
-            var network = try VmnetNetwork()
-            guard let interface = try network.createInterface(name), let gateway = interface.ipv4Gateway else {
+            let nic: (any Containerization.Interface)?
+            if let group {
+                nic = group.interfaces[service]
+            } else {
+                var network = try VmnetNetwork()
+                nic = try network.createInterface(name)
+            }
+            guard let interface = nic, let gateway = interface.ipv4Gateway else {
                 throw ContainerIssue("Could not create a Linux network interface.")
             }
             config.interfaces = [interface]
@@ -126,7 +170,21 @@ func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, del
         config.cpus = spec.cpus
         config.memoryInBytes = memory
         config.hostname = spec.name
-        config.hosts = .default
+        var hosts = Hosts.default
+        var peers = spec.stackHosts ?? [:]
+        for (key, nic) in group?.interfaces ?? [:] { peers[key] = nic.ipv4Address.address.description }
+        for (name, ip) in peers {
+            guard name.range(of: #"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$"#, options: .regularExpression) != nil,
+                  inet_addr(ip) != INADDR_NONE else { throw ContainerIssue("Invalid stack address.") }
+            hosts.entries.append(.init(ipAddress: ip, hostnames: [name]))
+        }
+        config.hosts = hosts
+        if spec.composeCommand != nil || spec.composeEntrypoint != nil {
+            let entry = spec.composeEntrypoint ?? process?.entrypoint ?? []
+            let command = spec.composeCommand ?? (spec.composeEntrypoint == nil ? (process?.cmd ?? []) : [])
+            config.process.arguments = entry + command
+        }
+        if let directory = spec.composeWorkdir { config.process.workingDirectory = directory }
         if !spec.command.isEmpty { config.process.arguments = spec.command }
         guard !config.process.arguments.isEmpty else { throw ContainerIssue("This image needs a command.") }
         if config.process.workingDirectory.isEmpty { config.process.workingDirectory = "/" }
@@ -159,11 +217,32 @@ func runtime(spec: ContainerSpec, log: OutputLog, packages: PackageSession?, del
     return (container,tools)
 }
 
+func checkHealth(_ container: LinuxContainer, arguments: [String], timeout: Int) async -> Bool {
+    var config = container.config.process
+    config.arguments = arguments
+    config.stdin = nil
+    config.stdout = nil
+    config.stderr = nil
+    do {
+        let child = try await container.exec(UUID().uuidString.lowercased(), configuration: config)
+        do {
+            try await child.start()
+            let result = try await child.wait(timeoutInSeconds: Int64(timeout))
+            try? await child.delete()
+            return result.exitCode == 0
+        } catch {
+            try? await child.kill(.init(rawValue: SIGKILL))
+            try? await child.delete()
+            return false
+        }
+    } catch { return false }
+}
+
 func report(_ id: UUID, _ status: ContainerStatus) throws {
     try JSONEncoder().encode(status).write(to: paths.statusFile(id), options: .atomic)
 }
 
-func runContainer(_ id: UUID) async throws {
+func runContainer(_ id: UUID, group: StackNetwork? = nil, service: String = "") async throws {
     let lease = try ContainerLock(paths.lockFile(id))
     defer { lease.unlock() }
     try? FileManager.default.removeItem(at: paths.stopFile(id))
@@ -186,7 +265,7 @@ func runContainer(_ id: UUID) async throws {
         let packages = spec.sharedPackages == true
             ? try PackageSession(resources: assets.deletingLastPathComponent()) : nil
         defer { packages?.close() }
-        let preparation = Task { try await runtime(spec: spec, log: log, packages: packages, delivery: delivery) }
+        let preparation = Task { try await runtime(group: group, service: service, spec: spec, log: log, packages: packages, delivery: delivery) }
         let cancellation = Task {
             while !Task.isCancelled {
                 if FileManager.default.fileExists(atPath: paths.stopFile(id).path) {
@@ -222,10 +301,29 @@ func runContainer(_ id: UUID) async throws {
             let server = try ShellServer(path: paths.shell(id), container: container)
             defer { server.closeListener() }
             var status = ContainerStatus(phase: .running, ip: ip, started: Date(), bindings: bindings)
+            if spec.stackHosts != nil, let arch = try paths.diskArchitecture(id) {
+                status.manifest = try await storage(arch).get(reference: pin(id)).descriptor(for: arch.platform).digest
+            }
             try report(id, status)
             let monitor = Task {
                 var n = 0
+                let flag = paths.folder(id).appendingPathComponent("pause")
                 while !Task.isCancelled {
+                    let pause = spec.stackHosts != nil && FileManager.default.fileExists(atPath: flag.path)
+                        && !FileManager.default.fileExists(atPath: paths.stopFile(id).path)
+                    if pause != (status.paused == true) {
+                        do {
+                            try await container.withVirtualMachineInstance { vm in
+                                if pause { try await vm.pause() } else { try await vm.resume() }
+                            }
+                            status.paused = pause
+                        } catch { status.message = "Pause or resume unavailable." }
+                        try? report(id, status)
+                    }
+                    if pause {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        continue
+                    }
                     if FileManager.default.fileExists(atPath: paths.stopFile(id).path) {
                         try? report(id, .init(phase: .stopping))
                         try? await container.kill(.init(rawValue: SIGTERM))
@@ -233,8 +331,14 @@ func runContainer(_ id: UUID) async throws {
                         if !Task.isCancelled { try? await container.kill(.init(rawValue: SIGKILL)) }
                         return
                     }
-                    if n % 12 == 0, let usage = try? await container.statistics(categories: .memory).memory {
-                        status.used = usage.usageBytes
+                    if let test = spec.stackHealth, n % (max(1, spec.stackInterval ?? 5) * 4) == 0 {
+                        status.healthy = await checkHealth(container, arguments: test, timeout: spec.stackTimeout ?? 5)
+                        try? report(id, status)
+                    }
+                    if n % 12 == 0, let stats = try? await container.statistics(categories: spec.stackHosts == nil ? .memory : [.memory, .network, .cpu]) {
+                        status.used = stats.memory?.usageBytes
+                        status.cpuMicros = stats.cpu?.usageUsec
+                        status.networkBytes = stats.networks?.filter { $0.interface != "lo" }.reduce(0) { $0 + $1.receivedBytes + $1.transmittedBytes }
                         try? report(id, status)
                     }
                     n += 1
@@ -281,6 +385,26 @@ func main() async throws {
     }
     try ContainerPaths.makeFolder(paths.root)
     let value = args.dropFirst().first ?? ""
+    if action == "group" {
+        guard args.count == 3 else { throw ContainerIssue("Missing stack owner.") }
+        let owner = args[2]
+        let group = try StackNetwork(value.split(separator: ",").map(String.init))
+        // Only the owning controller holds the write end. Exit on its loss.
+        for try await line in FileHandle.standardInput.bytes.lines {
+            let fields = line.split(separator: " ").map(String.init)
+            guard fields.count == 2, group.interfaces[fields[0]] != nil,
+                  let id = UUID(uuidString: fields[1]),
+                  try String(contentsOf: paths.folder(id).appendingPathComponent("ci-owner"), encoding: .utf8) == owner
+            else { throw ContainerIssue("Invalid stack launch.") }
+            Task {
+                var code = "0"
+                do { try await runContainer(id, group: group, service: fields[0]) }
+                catch { code = "1" }
+                try? Data(code.utf8).write(to: paths.folder(id).appendingPathComponent("finished"), options: .atomic)
+            }
+        }
+        return
+    }
     if action == "authorize-secret" {
         guard let id = UUID(uuidString: value) else { throw ContainerIssue("Invalid secret ID.") }
         return try SecretVault().checkRuntimeAccess(id)
@@ -318,6 +442,22 @@ func main() async throws {
         throw ContainerIssue("Unsupported platform.")
     }
     switch action {
+    case "scan-layout":
+        guard args.count == 4, preference != .automatic else { throw ContainerIssue("Missing scan destination.") }
+        let (image, arch) = try await fetch(value, preference: preference)
+        let directory = URL(fileURLWithPath: args[3])
+        guard !FileManager.default.fileExists(atPath: directory.path) else { throw ContainerIssue("Choose a new folder.") }
+        try await storage(arch).save(references: [image.reference], out: directory, platform: arch.platform)
+        print(try await image.descriptor(for: arch.platform).digest)
+        return
+    case "import-layout":
+        guard args.count == 4, preference != .automatic, !value.hasPrefix(pinPrefix) else {
+            throw ContainerIssue("Expected a local OCI layout and explicit platform.")
+        }
+        let arch = preference
+        _ = try await storage(arch).load(from: URL(fileURLWithPath: args[3]),
+                                         as: ContainerSpec.reference(value), platform: arch.platform)
+        return
     case "update-check":
         guard let id = UUID(uuidString: value), let arch = try paths.diskArchitecture(id) else {
             throw ContainerIssue("Start the container once before checking its pinned image.")

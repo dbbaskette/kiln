@@ -21,6 +21,7 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 <p align="center">
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
   <a href="#linux-containers">Containers</a> &nbsp; · &nbsp;
+  <a href="#kiln-stacks">Stacks</a> &nbsp; · &nbsp;
   <a href="#local-ci">Local CI</a> &nbsp; · &nbsp;
   <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
   <a href="#more-tools">More tools</a> &nbsp; · &nbsp;
@@ -41,7 +42,7 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
 6. 🧬 **[Disposable VM clones](#clone-a-test-machine)** — Keep a base with your favorite tools installed. Make a standalone copy or, on macOS 27+, try a lightweight stacked clone that stores only changes to the disk.
 
-7. 🧪 **[Developer Lab](#developer-lab)** — Launch your app with PostgreSQL and Redis. Give a mock payment API a two-second delay and a 503 response, then trace what happens at checkout.
+7. 🧪 **[Stacks](#kiln-stacks) and [Developer Lab](#developer-lab)** — Run Compose services alongside a disposable Mac. Launch your app with PostgreSQL and Redis. Give a mock payment API a two-second delay and a 503 response, then trace what happens at checkout.
 
 8. 🕵️ **[Failure Detective](docs/developer-lab.md#trace-a-regression)** — Replay yesterday’s failed build from its saved files. For supported Linux pipelines, bisect the commits since the last passing run to find a likely cause.
 
@@ -70,6 +71,26 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
 </details>
 
+## Kiln Stacks
+
+**New in 2.1** · Open a Compose project, start its services and give a disposable Mac a private connection to them. No Docker daemon is needed for prebuilt images. Your existing Compose services stay in place. Add a Mac under `x-kiln` when you need one.
+
+```yaml
+services:
+  web:
+    image: nginx:alpine
+    expose: [80]
+x-kiln:
+  machines:
+    desktop:
+      base: macos-base
+      depends_on: [web]
+```
+
+Choose **Stacks → Templates → Integration check** for a first run without a VM base. Watch nginx turn healthy, then see Alpine fetch a page by service name. The check finishes and both guests disappear. Turn on **Trivy** to scan the exact images before launch. Build a recipe visually, inspect the live dependency map, trace an HTTP endpoint, or reuse the integration check in **Local CI**, **Hybrid** and **Kiln Verify**.
+
+**[Explore Stacks](docs/stacks.md)** · [Compose compatibility](docs/stacks.md#what-works-in-21) · [CLI and CI examples](docs/stacks.md#cli-local-ci-and-assistants)
+
 ## New in Kiln 2.0
 
 - **Manage → What’s Running** brings active VMs, containers, jobs and pending cleanup into one view. Open any row to manage it.
@@ -80,7 +101,7 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
 ## Get started
 
-**[Download Kiln 2.0.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.0.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.0.0/Kiln-2.0.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.0.0/Kiln-2.0.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.0.0/SHA256SUMS)
+**[Download Kiln 2.1.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.1.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/Kiln-2.1.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/Kiln-2.1.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 

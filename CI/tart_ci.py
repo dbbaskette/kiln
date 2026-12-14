@@ -187,6 +187,17 @@ def validate(config):
         check(isinstance(env, dict) and all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k)
               and isinstance(v, str) for k, v in env.items()), "Use string environment values.")
     for step in steps:
+        if step.get("platform") == "stack":
+            keys(step, "name platform file when profiles bases")
+            string(step.get("name"))
+            check(step.get("when", "quick") in SLOTS, "Choose quick, full or release.")
+            check(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml", string(step.get("file"))),
+                  "Choose a root-level Compose file.")
+            for key in ("profiles", "bases"):
+                items = step.get(key, [])
+                check(isinstance(items, list) and len(items) <= 24 and all(string(v) for v in items),
+                      "Use a list of profiles or exact base names.")
+            continue
         keys(step, "name run guest image platform when memory cpus services secrets")
         secret_bindings(step)
         string(step.get("name"))
@@ -303,6 +314,8 @@ def reservation(steps, services):
     # Service guests stay up from their first use until cleanup. Checks run serially.
     live = estimate = 0
     for step in steps:
+        if step.get("platform") == "stack":
+            continue  # Child stacks join the live budget at launch, using the edited snapshot.
         if step.get("services", True):
             live = services
         size = 0 if step.get("platform") == "macos" else 128 + step.get("memory", 1024)
@@ -327,11 +340,11 @@ def security_tool():
     return security
 
 
-def read_findings(path, bom=None):
+def read_findings(path, bom=None, *, image=False):
     check(not path.is_symlink() and path.is_file() and path.stat().st_size < 64*1024*1024,
           "Trivy report missing or too large.")
     report = load(path)
-    check(isinstance(report, dict) and report.get("ArtifactType") == ("cyclonedx" if bom else "filesystem"),
+    check(isinstance(report, dict) and report.get("ArtifactType") == ("container_image" if image else "cyclonedx" if bom else "filesystem"),
           "Unexpected Trivy report.")
     if bom:
         security_tool().verify_coverage(report, bom)
@@ -573,7 +586,7 @@ class Pipeline:
         self.record = dict(id=run.name, project=project, path=str(repo), name=repo.name,
                            mode=mode, status="Queued", started=time.time(), owned=[], cleaned=False,
                            steps=[dict(name=s["name"], platform=s.get("platform", "arm64"), status="Waiting")
-                                  for s in plan(config, mode)])
+                                  for s in ([] if mode == "stack" else plan(config, mode))])
         self.save()
 
     def save(self):
@@ -613,7 +626,7 @@ class Pipeline:
             return
         check(not step.get("scan"), "Scanners cannot receive Keychain secrets.")
         mode = self.record["mode"]
-        purpose = ("environment" if mode == "environment" else
+        purpose = ("environment" if mode in ("environment", "stack") else
                    "agent" if mode == "workspace" or self.record.get("agentReview") else "ci")
         spec.update(secretBindings=bindings,
                     secretContext=dict(run=self.dir.name, project=self.record["project"], purpose=purpose))
@@ -626,25 +639,31 @@ class Pipeline:
         folder.mkdir(parents=True)
         (folder / "ci-owner").write_text(self.dir.name)
         write(folder / "spec.json", spec)
-        with (self.dir / "engine.log").open("ab") as log:
-            self.children[uid] = sp.Popen([ENGINE, "run", uid], stdout=log, stderr=log, stdin=sp.DEVNULL,
-                                          env=environment())
+        self.children[uid] = self.spawn(uid)
         return uid
+
+    def spawn(self, uid):
+        with (self.dir / "engine.log").open("ab") as log:
+            return sp.Popen([ENGINE, "run", uid], stdout=log, stderr=log, stdin=sp.DEVNULL,
+                            env=environment())
+
+    def stop_child(self, process):
+        try:
+            process.wait(timeout=13)
+        except sp.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except sp.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
 
     def close(self, uid):
         folder = STORE / "machines" / uid
         process = self.children.get(uid)
         if process and process.poll() is None:
             (folder / "stop").touch()
-            try:
-                process.wait(timeout=13)
-            except sp.TimeoutExpired:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except sp.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=10)
+            self.stop_child(process)
         for name, service in self.services.items():
             if service == uid:
                 (self.dir / (name + ".log")).write_text(redact(tail(folder / "output.log").replace(self.secret, "[hidden]")))
@@ -898,6 +917,12 @@ class Pipeline:
             try:
                 output = self.dir / "results" / f"{i+1:02}"
                 output.mkdir(parents=True)
+                if step.get("platform") == "stack":
+                    import stacks
+                    stacks.run_check(self,step,state)
+                    self.watch()
+                    state.update(status="Passed")
+                    continue
                 if step.get("services", True) and not services:
                     for name, service in self.config.get("services", {}).items():
                         services.update(self.ready(name, service))
@@ -1112,6 +1137,16 @@ def project_for(repo, config):
     return dict(id=project_id(repo), path=str(repo), name=repo.name, config=validate(config), text=json.dumps(config, indent=2, ensure_ascii=False))
 
 
+def live_stack_stats(run):
+    for step in run["steps"]:
+        uid = step.get("container")
+        if uid and uid in run.get("owned", []) and re.fullmatch(r"[A-F0-9-]{36}", uid):
+            status = load(STORE / "machines" / uid / "status.json", {})
+            for field in ("used", "cpuMicros", "networkBytes", "healthy", "manifest", "paused"):
+                if field in status:
+                    step[field] = status[field]
+
+
 def history():
     for file in (ROOT / "runs").glob("*/run.json"):
         try:
@@ -1141,6 +1176,11 @@ def recover(directory):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         record = load(directory / "run.json")
         check(record and record["id"] == directory.name and not record["cleaned"], "No interrupted run to recover.")
+        if record.get("stackVMs"):
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            sys.modules["tart_ci"] = sys.modules[__name__]
+            import stacks
+            stacks.recover_vms(directory, record)
         for uid in record["owned"].copy():
             remove_owned(uid, directory.name)
             record["owned"].remove(uid)
@@ -1226,6 +1266,13 @@ def windowed_runs(limit, compact=False):
 
 
 def dispatch(command, value, mode):
+    if command == "stack":
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        if __name__ == "__main__":
+            sys.modules["tart_ci"] = sys.modules[__name__]
+        import stacks
+        return stacks.dispatch(value, json.loads(sys.stdin.buffer.read(262145) or b"{}"))
     if command == "hub":
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1315,6 +1362,9 @@ def dispatch(command, value, mode):
             project["text"] = json.dumps(project["config"], indent=2, ensure_ascii=False)
         if value.isdigit():
             runs, more = windowed_runs(max(1,int(value)))
+            for run in runs:
+                if run["mode"] == "stack" and run["status"] == "Running":
+                    live_stack_stats(run)
         else:
             runs, more = sorted(history(), key=lambda r: r["started"], reverse=True), False
         return dict(projects=sorted(projects, key=lambda p: p["name"].lower()),
@@ -1391,9 +1441,20 @@ def dispatch(command, value, mode):
     if command == "preview":
         steps = plan(project["config"], mode)
         services = project["config"].get("services", {})
-        return dict(memory=reservation(steps, services), checks=[
-            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("image",project["config"].get("base",BASE)),
-                 services=sorted(services) if s.get("services", True) else [], secrets=sorted(s.get("secrets", {})))
+        extra = []
+        if any(s.get("platform") == "stack" for s in steps):
+            sys.dont_write_bytecode = True
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            if __name__ == "__main__":
+                sys.modules["tart_ci"] = sys.modules[__name__]
+            import stacks
+            for s in steps:
+                if s.get("platform") == "stack":
+                    recipe_plan = stacks.check_plan(Path(project["path"]),s)
+                    extra.append(recipe_plan["memory"])
+        return dict(memory=reservation(steps, services)+max(extra,default=0), checks=[
+            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",project["config"].get("base",BASE)),
+                 services=sorted(services) if s.get("services", True) and s.get("platform")!="stack" else [], secrets=sorted(s.get("secrets", {})))
             for s in steps])
     if command == "run":
         check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
@@ -1431,7 +1492,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status stack verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()
