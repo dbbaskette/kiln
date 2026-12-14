@@ -401,17 +401,22 @@ struct MacBuilder: View {
       guard !store.isBusy else { message = "Wait for the current operation to finish."; return }
       args["identity"] = preview?.identity
       let library = store
-      library.beginCreation(name)
-      library.operation?.stage = "Provisioning a private clone…"
-      Task {
-        defer { library.refresh() }
-        do {
-          let result = try await DiscoveryAPI.call("build",args,as:DiscoveryAPI.Message.self)
-          library.endCreation(true)
-          library.operation?.detail = result.message
-        } catch {
-          library.endCreation(false)
-          library.errorMessage = error.localizedDescription
+      let target = name, options = args
+      library.submitMac(target, action: "Build Mac") { store in
+        // BaseBuilder acquires the same cross-process admission lock for its clone.
+        store.macGate = nil
+        store.beginCreation(target)
+        store.operation?.stage = "Provisioning a private clone…"
+        Task {
+          defer { store.refresh() }
+          do {
+            let result = try await DiscoveryAPI.call("build", options, as: DiscoveryAPI.Message.self)
+            store.endCreation(true)
+            store.operation?.detail = result.message
+          } catch {
+            store.endCreation(false)
+            store.errorMessage = error.localizedDescription
+          }
         }
       }
       return

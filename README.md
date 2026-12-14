@@ -160,6 +160,10 @@ Move **Kiln.app** into **Applications** and open it. The first build downloads S
 
 Choose **Gallery** for a visual library or **List** for a larger collection. Star the VMs you use most, filter by **Running**, or search by guest OS, notes and clone source. The resource totals show what you’ve allocated across all running machines, even when a filter hides some of them.
 
+**Both macOS slots busy?** Submit the install or start anyway. Kiln queues it and starts it automatically when a slot opens. Click the **0/2** counter in the toolbar or press **⌘⇧A** to see which VMs and CI projects are running, review the waiting order or cancel a request. You can minimize Kiln while you wait. Quitting clears pending desktop requests, including any unsaved first-boot options.
+
+Linux guests and containers use separate capacity. Kiln checks Tart’s running guests and estimates other macOS guests from system processes. Apps outside Kiln can still take a slot during startup. Kiln rechecks before boot and retries a confirmed capacity race up to three times, leaving partial installations alone.
+
 ### Golden Images
 
 **Get one Mac exactly right. Try the next Xcode beta in a copy.**

@@ -381,6 +381,11 @@ class Stack(ci.Pipeline):
         links = folder(self.dir / "connections", name)
         ci.write(links / "services.json", {})
         args += ["--dir", "KilnStack:" + str(links) + ":ro", vm]
+        with self.mac_admission(vm):
+            ci.check(identity(path) == self.record["stackVMs"][vm], "The queued VM changed.")
+            self.boot_clone(name, vm, args)
+
+    def boot_clone(self, name, vm, args):
         with (self.dir / (name + ".vm.log")).open("ab") as log:
             child = sp.Popen(
                 args, env=ci.environment(), stdin=sp.DEVNULL, stdout=log, stderr=log

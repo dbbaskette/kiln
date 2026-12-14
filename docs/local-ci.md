@@ -20,6 +20,12 @@ Start local runs from the app, Terminal or a connected assistant. The queue seri
 
 Choose **All runs** to search local jobs, previous Mac test suite runs, and GitHub worker records. **Issues** filters unsuccessful runs. The console shows the latest output. **Results** opens that run's folder. Recycled means the GitHub worker was removed. Check the workflow in GitHub for its test result. An old status file alone never counts as a live service.
 
+### When both macOS slots are busy
+
+Kiln’s local macOS steps, Mac builds and macOS Stack guests check capacity before boot. A waiting job reports **Waiting for a macOS VM slot** and checks again every two seconds. The existing job timeout and cancellation controls still apply. Open **Activity** with **⌘⇧A** to see which guests are running. Cancel a CI job from its run page.
+
+Desktop requests run in submission order. An installation with first boot enabled keeps priority for its own first boot. Local jobs coordinate startup with the desktop through a shared lock and have their own queue. An independent Tart command, an external runner or another virtualization app can still start a guest outside Kiln. Kiln leaves those guests running.
+
 ### Verify and reproduce
 
 [Kiln Verify](studio-verify.md) adds a full run with a Trivy report, optional independent review and visual or performance checks. Ordinary Quick, Full and Release runs retain eligible failed source snapshots locally for seven days by default. Review **Resources** to disable retention before testing sensitive projects. Explicit checkpoints persist separately. **Reproduce** tests the saved inputs. A new ordinary run captures current files. Long-running development environments have a separate lease and count against the Linux memory budget.

@@ -17,6 +17,7 @@ import signal
 import socket
 import stat
 import subprocess as sp
+import struct
 import sys
 import time
 import uuid
@@ -579,6 +580,26 @@ class Relay:
 
 
 
+def mac_guests(home):
+    """Read Darwin Tart config locks. Do not start diskutil during guest startup."""
+    running = set()
+    for config in (home / "vms").glob("*/config.json"):
+        try:
+            with config.open("rb") as file:
+                query = struct.pack("=qqihh", 0, 0, 0, fcntl.F_RDLCK, os.SEEK_SET)
+                result = fcntl.fcntl(file, fcntl.F_GETLK, query)
+                if struct.unpack("=qqihh", result)[3] != fcntl.F_UNLCK and json.load(file).get("os") == "darwin":
+                    running.add(config.parent.name)
+        except FileNotFoundError:
+            continue  # A disposable guest was just removed.
+    # Identity helpers may also belong to other virtualization clients.
+    processes = sp.run(["/bin/ps", "-axo", "comm="], capture_output=True, text=True, errors="replace", timeout=5)
+    external = sum(line.startswith("/System/Library/") and
+                   line.endswith("/com.apple.Virtualization.AppleVirtualPlatformIdentity")
+                   for line in processes.stdout.splitlines())
+    return running, max(len(running), external)
+
+
 class Pipeline:
     step_offset = 0
 
@@ -858,6 +879,44 @@ class Pipeline:
                 'cd "$work"\n', 'cd "$work"\nrm -f "./' + Path(folder).name + '/setup.sh"\n', 1)
         return setup + command
 
+    @contextlib.contextmanager
+    def mac_admission(self, base):
+        home = Path(os.environ.get("TART_HOME", HOME / ".tart"))
+        if sys.platform != "darwin" or load(home / "vms" / base / "config.json", {}).get("os") == "linux":
+            yield None
+            return
+        # Share the startup gate with the desktop, never hold it while waiting
+        # for capacity. Release it once the guest is ready.
+        home.mkdir(parents=True, exist_ok=True)
+        path = home / "kiln-mac-start.lock"
+        with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+b") as gate:
+            previous = self.record.get("detail")
+            waiting = False
+            while True:
+                self.watch()
+                try:
+                    fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    if mac_guests(home)[1] < 2:
+                        break
+                    fcntl.flock(gate, fcntl.LOCK_UN)
+                if not waiting:
+                    waiting = True
+                    self.record["detail"] = "Waiting for a macOS VM slot"
+                    self.log(self.record["detail"] + "\n")
+                    self.save()
+                time.sleep(2)
+            if waiting:
+                if previous is None:
+                    self.record.pop("detail", None)
+                else:
+                    self.record["detail"] = previous
+                self.save()
+                self.log("macOS VM slot available. Starting.\n")
+            yield gate
+
     def mac(self, step, output, env, state):
         while True:
             info = agent_status()
@@ -882,12 +941,16 @@ class Pipeline:
         self.save()
         file = self.dir / f"{output.name}-runner.log"
         try:
-            with file.open("wb") as log:
+            with self.mac_admission(base) as gate, file.open("wb") as log:
+                check_golden(base)
                 proc = sp.Popen(command, env=dict(environment(), TART_TEST_RUNS_DIR=str(output)),
                                 stdin=sp.DEVNULL, stdout=log, stderr=log)
                 try:
                     while proc.poll() is None:
                         self.watch()
+                        if gate is not None and any(output.glob("*/guest-console.log")):
+                            gate.close()
+                            gate = None
                         self.mac_peer(output)
                         self.stream(file)
                         for guest in output.glob("*/guest-console.log"):

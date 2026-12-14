@@ -673,9 +673,15 @@ struct LibraryView: View {
             navigate: navigate, guide: { showGuide = true }, palette: { palette = true }
         ))
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let operation = store.operation, dismissedOperation != operation.startedAt {
-                LibraryOperationStrip(operation: operation, showActivity: { showActivity = true },
-                                      dismiss: { dismissedOperation = operation.startedAt })
+            VStack(spacing: 0) {
+                if let first = store.macQueue.first {
+                    MacQueueStrip(first: first) { showActivity = true }
+                }
+                if let operation = store.operation, dismissedOperation != operation.startedAt,
+                   operation.finishedAt == nil || store.macQueue.isEmpty {
+                    LibraryOperationStrip(operation: operation, showActivity: { showActivity = true },
+                                          dismiss: { dismissedOperation = operation.startedAt })
+                }
             }
         }
         .toolbar {
@@ -697,8 +703,11 @@ struct LibraryView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { showActivity = true } label: {
-                    Label("Activity", systemImage: store.operation?.finishedAt == nil && store.operation != nil
-                          ? "arrow.triangle.2.circlepath.circle.fill" : "clock.arrow.circlepath")
+                    HStack(spacing: 7) {
+                        MacSlotIndicator()
+                        Image(systemName: store.operation?.finishedAt == nil && store.operation != nil
+                              ? "arrow.triangle.2.circlepath.circle.fill" : "clock.arrow.circlepath")
+                    }
                 }.help("Activity and operation progress (⌘⇧A)").keyboardShortcut("a",modifiers:[.command,.shift])
 
                 Button(action: refreshLibrary) { Image(systemName: "arrow.clockwise") }
@@ -726,6 +735,7 @@ struct LibraryView: View {
             selectVisibleItem()
         }
         .onChange(of: store.machines) { _ in selectVisibleItem(); revealIfReady() }
+        .onChange(of: store.macQueue.count) { if $0 > 0 { showDiscover = false } }
         .onChange(of: store.creating) { if $0 != nil { showDiscover = false } }
         .onChange(of: store.revealName) { _ in revealIfReady() }
         .onChange(of: filteredMachines.map(\.id)) { _ in selectVisibleItem() }
@@ -967,7 +977,7 @@ struct LibraryView: View {
                 }
                 Button("Stop…") { stopVM = vm }.disabled(store.isBusy)
             } else {
-                Button(vm.launchTitle) { store.start(vm) }.disabled(store.isBusy)
+                Button(store.macButtonTitle(vm)) { store.start(vm) }.disabled(store.isBusy || store.isQueued(vm.key))
             }
             Button(store.preferences.machines[vm.key]?.favorite == true ? "Remove from Favorites" : "Add to Favorites") {
                 store.toggleFavorite(vm)

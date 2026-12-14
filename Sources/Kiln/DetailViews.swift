@@ -173,13 +173,13 @@ struct VMDetailView: View {
             Button {
                 if vm.Running { store.connect(vm) } else { store.start(vm) }
             } label: {
-                Label(vm.launchTitle, systemImage: vm.launchIcon)
+                Label(store.macButtonTitle(vm), systemImage: store.isQueued(vm.key) ? "clock" : vm.launchIcon)
                     .fontWeight(.semibold).foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(LibraryTheme.action, in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(store.signingIn.contains(vm.Name) || (!vm.Running && store.isBusy))
+            .disabled(store.signingIn.contains(vm.Name) || (!vm.Running && (store.isBusy || store.isQueued(vm.key))))
             .help(vm.Running ? "Connect to this VM's desktop" : "Start using saved launch options")
             if vm.Running {
                 Button { confirmStop = true } label: { Label("Stop", systemImage: "stop.fill") }

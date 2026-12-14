@@ -199,13 +199,13 @@ struct VMGallery<Actions: View>: View {
             Button {
                 if vm.Running { store.connect(vm) } else { store.start(vm) }
             } label: {
-                Label(vm.launchTitle, systemImage: vm.launchIcon)
+                Label(store.macButtonTitle(vm), systemImage: store.isQueued(vm.key) ? "clock" : vm.launchIcon)
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.vertical, 7).padding(.horizontal, 13)
                     .background(LibraryTheme.action, in: Capsule())
             }.buttonStyle(.plain).fixedSize()
-                .disabled((store.isBusy && !vm.Running) || store.signingIn.contains(vm.key))
-                .accessibilityLabel("\(vm.launchTitle) \(vm.Name)")
+                .disabled((store.isBusy && !vm.Running) || store.signingIn.contains(vm.key) || (!vm.Running && store.isQueued(vm.key)))
+                .accessibilityLabel("\(store.macButtonTitle(vm)) \(vm.Name)")
             }
         }.fixedSize()
     }

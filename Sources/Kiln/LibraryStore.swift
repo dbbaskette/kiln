@@ -55,6 +55,12 @@ final class LibraryStore: ObservableObject {
     @Published var storageSelection: VM?
     @Published var creating: String?
     @Published var completedVM: String?
+    @Published var macOccupancy = MacOccupancy()
+    @Published var macQueue: [MacRequest] = []
+    @Published var activeMac: MacRequest?
+    var macWaiter: Task<Void, Never>?
+    var macGate: ContainerLock?
+    var macProbe: () -> MacOccupancy = { MacOccupancy.read() }
     @Published var activity: [ActivityEntry] = []
     @Published var errorMessage: String?
     @Published var busyCount = 0
@@ -287,11 +293,12 @@ final class LibraryStore: ObservableObject {
         let storage = storageIsStale ? nil : allocatedStorage
         storageIsStale = false
         Task {
-            let snapshot = await Task.detached(priority: .userInitiated) {
+            let (snapshot, occupancy) = await Task.detached(priority: .userInitiated) {
                 var snapshot = InventorySnapshot.capture(enriched: enriched, storage: storage)
                 pcStorage.appendInventory(to: &snapshot)
-                return snapshot
+                return (snapshot, MacOccupancy.read())
             }.value
+            updateMacOccupancy(occupancy)
             apply(snapshot)
             finished()
             endRefreshIfSettled()
@@ -625,6 +632,7 @@ final class LibraryStore: ObservableObject {
     private func finishStartup(_ name: String, token: UUID) {
         guard startingVMs[name] == token else { return }
         startingVMs[name] = nil
+        finishMac(name)
         if startingVMs.isEmpty && inspectionDeferred {
             inspectionDeferred = false
             tartRefresh.request()
@@ -667,12 +675,25 @@ final class LibraryStore: ObservableObject {
                 completion?(false)
                 return
             }
+            // Another program can start a guest while disk inspection drains.
+            if let item = activeMac, item.name == name, item.identity != nil {
+                let current = macProbe()
+                if current.full || current.names.contains(name) {
+                    bridge?.close()
+                    portSession?.stop()
+                    macQueue.insert(item, at: 0)
+                    finishStartup(name, token: token)
+                    completion?(false)
+                    return
+                }
+            }
             let launchError = TartProcess.launchVM(arguments, onStart: onLaunch) { result in
                 bridge?.close()
                 portSession?.stop()
                 if let portSession, self.vmPorts[name] === portSession { self.vmPorts[name] = nil }
                 self.record(result)
-                if !result.succeeded { self.errorMessage = result.vmLaunchError }
+                let retrying = self.startingVMs[name] == token && self.retryMacIfFull(result, name: name)
+                if !result.succeeded && !retrying { self.errorMessage = result.vmLaunchError }
                 self.suspendableRunningNames.remove(name)
                 self.cleanQuickGuest(name)
                 self.refresh()
@@ -708,7 +729,20 @@ final class LibraryStore: ObservableObject {
             errorMessage = problem
             return
         }
-        run(arguments)
+        if arguments.first == "run", let name = arguments.last,
+           VMIdentity.operatingSystem(name: name) == "darwin", let id = Self.identity(name) {
+            submitMac(name, action: "Start", identity: id) { store in
+                if let issue = store.golden.commandProblem(arguments, advanced: true) { store.errorMessage = issue; return }
+                store.run(arguments)
+            }
+        } else if arguments.first == "create", arguments.count > 1, !arguments.contains("--linux"),
+                  !arguments[1].hasPrefix("-") {
+            submitMac(arguments[1], action: "Install") { store in
+                if let issue = store.golden.commandProblem(arguments, advanced: true) { store.errorMessage = issue; return }
+                store.beginCreation(arguments[1])
+                store.run(arguments) { store.endCreation($0) }
+            }
+        } else { run(arguments) }
     }
 
     func run(_ arguments: [String], refreshAfter: Bool = true, completion: ((Bool) -> Void)? = nil) {
@@ -757,6 +791,12 @@ final class LibraryStore: ObservableObject {
             DispatchQueue.main.async {
                 self.busyCount -= 1
                 self.record(result)
+                if arguments.first == "create", let name = self.creating, self.retryMacIfFull(result, name: name) {
+                    self.creating = nil
+                    self.operation = nil
+                    self.finishMac(name)
+                    return
+                }
                 if self.creating == nil { self.finishOperation(result.succeeded) }
                 if !result.succeeded { self.errorMessage = result.output.isEmpty ? "Tart exited with status \(result.status)." : result.output }
                 completion?(result.succeeded)
@@ -774,6 +814,7 @@ final class LibraryStore: ObservableObject {
     func endCreation(_ success: Bool, key: String? = nil) {
         guard let name = creating else { return }
         creating = nil
+        finishMac(name)
         let target = key ?? name
         if revealName == target { revealName = nil }
         completedVM = success ? target : nil
@@ -897,7 +938,20 @@ final class LibraryStore: ObservableObject {
 
     private(set) var pendingSkillChecks = Set<String>()
 
-    func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
+    func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false,
+                      provisioning: GuestProvisioning? = nil, first: Bool = false) {
+        if VMIdentity.operatingSystem(name: name) == "darwin" {
+            guard canModify(name), checkIdentity(name), let id = Self.identity(name) else { return }
+            let title = recovery ? "Recovery" : provisioning != nil ? "First boot" : headless ? "Headless start" : "Start"
+            submitMac(name, action: title, identity: id, first: first) { store in
+                store.prepareNamedVM(name, headless: headless, recovery: recovery, provisioning: provisioning)
+            }
+        } else {
+            prepareNamedVM(name, headless: headless, recovery: recovery, provisioning: provisioning)
+        }
+    }
+
+    private func prepareNamedVM(_ name: String, headless: Bool, recovery: Bool, provisioning: GuestProvisioning?) {
         guard canModify(name), startingVMs[name] == nil, checkIdentity(name), !pendingSkillChecks.contains(name) else { return }
         guard !recovery, provisioning == nil,
               FileManager.default.fileExists(atPath:ToolCatalog.root.appendingPathComponent("skills/library.json").path),
@@ -908,7 +962,10 @@ final class LibraryStore: ObservableObject {
         }
         pendingSkillChecks.insert(name)
         Task {
-            defer { pendingSkillChecks.remove(name) }
+            defer {
+                pendingSkillChecks.remove(name)
+                if let item = activeMac, item.name == name { finishMacIfIdle(item.id) }
+            }
             do {
                 let mount = try await Task.detached(priority:.userInitiated) {
                     try SkillMount.resolve([target],resources:Bundle.main.resourceURL)
@@ -1013,7 +1070,8 @@ final class LibraryStore: ObservableObject {
     }
 
     func nameProblem(_ name: String) -> String? {
-        LibraryDrop.importNameValidation(name, existing: Set(machines.filter(\.isLocal).map(\.Name) + golden.images.map(\.name)))
+        if isQueued(name.trimmingCharacters(in: .whitespacesAndNewlines)) { return "That name is already queued." }
+        return LibraryDrop.importNameValidation(name, existing: Set(machines.filter(\.isLocal).map(\.Name) + golden.images.map(\.name)))
     }
 
     func supportsStacking(_ name: String) -> Bool {

@@ -30,6 +30,31 @@ class LocalTests(unittest.TestCase):
     def pipeline(self):
         return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
 
+    def test_mac_admission_releases_gate_and_waits_for_capacity(self):
+        job = self.pipeline()
+        home = ci.HOME / ".tart"
+        home.mkdir()
+        gate = home / "kiln-mac-start.lock"
+        def waiting(_):
+            with gate.open("rb") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with patch.dict("os.environ", TART_HOME=str(home)), patch.object(ci.sys, "platform", "darwin"), \
+                patch.object(ci, "mac_guests", side_effect=[(set(),2),(set(),1)]) as probe, \
+                patch.object(ci.time, "sleep", side_effect=waiting):
+            with job.mac_admission("mac") as ticket:
+                self.assertFalse(ticket.closed)
+                self.assertEqual(probe.call_count, 2)
+                with gate.open("rb") as f, self.assertRaises(BlockingIOError):
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertTrue(ticket.closed)
+            self.assertNotIn("detail", job.record)
+            ci.write(home/"vms/linux/config.json", {"os":"linux"})
+            with job.mac_admission("linux") as ticket:
+                self.assertIsNone(ticket)
+            (self.directory/"cancel").touch()
+            with self.assertRaises(ci.Cancelled), job.mac_admission("mac"):
+                self.fail("cancelled job started")
+
     def test_golden_base_checks_do_not_change_vm_or_allow_cleanup(self):
         home = ci.HOME / ".tart"
         name = "gold"

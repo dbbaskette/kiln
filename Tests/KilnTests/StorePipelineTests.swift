@@ -86,6 +86,120 @@ final class StorePipelineTests: XCTestCase {
         return store
     }
 
+    private func makeMac(_ name: String) throws {
+        let config = try fixture(name, format: "asif").appendingPathComponent("config.json")
+        try String(contentsOf: config, encoding: .utf8).replacingOccurrences(of: "linux", with: "darwin")
+            .write(to: config, atomically: true, encoding: .utf8)
+    }
+
+    func testMacQueueWakesWhileHiddenAndPreservesFIFO() async throws {
+        try makeMac("one")
+        try makeMac("two")
+        try makeMac("cancel")
+        let store = LibraryStore()
+        store.preferences = LibraryPreferences()
+        var live = MacOccupancy(names: ["marketing", "meetings"], systemCount: 2)
+        store.macProbe = { live }
+        store.startNamedVM("one", headless: true)
+        store.startNamedVM("one")
+        store.startNamedVM("cancel")
+        store.startNamedVM("two", recovery: true)
+        XCTAssertEqual(store.macQueue.map(\.name), ["one","cancel","two"])
+        store.cancelMac(store.macQueue[1].id)
+        XCTAssertFalse(store.isBusy)
+        XCTAssertTrue(store.macSlots.full)
+        XCTAssertEqual(try tartCalls("run"), 0)
+        live.names.removeLast()
+        store.checkMacQueue()
+        XCTAssertEqual(store.macQueue.count, 2, "External guest still occupies the other slot")
+        live.systemCount = 1
+        try await wait(for: { try self.tartCalls("run") == 1 }, "automatic start")
+        live.names.append("one")
+        store.checkMacQueue()
+        XCTAssertEqual(store.macQueue.map(\.name), ["two"])
+        try await wait(for: { try self.tartCalls("run-end") == 1 && store.startingVMs.isEmpty && !store.refreshing }, "first shutdown")
+        XCTAssertTrue(store.activity.contains { $0.arguments.contains("--no-graphics") && $0.arguments.last == "one" })
+        live.names = ["one"]
+        try await wait(for: { try self.tartCalls("run-end") == 2 && store.startingVMs.isEmpty && !store.refreshing }, "second shutdown")
+        XCTAssertTrue(store.macQueue.isEmpty)
+        XCTAssertNil(store.macGate)
+        XCTAssertTrue(store.activity.contains { $0.arguments.last == "two" && $0.arguments.contains("--recovery") })
+    }
+
+    func testMacQueueRevalidatesTargetAndDoesNotDelayLinux() async throws {
+        try makeMac("replaced")
+        let store = LibraryStore()
+        store.preferences = LibraryPreferences()
+        store.macProbe = { MacOccupancy(systemCount: 2) }
+        store.startNamedVM("replaced")
+        store.startNamedVM("ci-raw")
+        try await wait(for: { try self.tartCalls("run-end") == 1 && store.startingVMs.isEmpty && !store.refreshing }, "Linux launch")
+        let folder = home.appendingPathComponent("vms/replaced")
+        try FileManager.default.moveItem(at: folder, to: home.appendingPathComponent("old"))
+        try makeMac("replaced")
+        store.macProbe = { MacOccupancy() }
+        store.checkMacQueue()
+        await wait(for: { store.macQueue.isEmpty }, "invalidation of replaced VM")
+        XCTAssertEqual(try tartCalls("run"), 1)
+        XCTAssertTrue(store.activity.contains { $0.output.contains("Skipped") })
+    }
+
+    func testMacQueueHandlesInstallCapacityRaceWithoutRetryingDiskErrors() async throws {
+        let store = LibraryStore()
+        store.macProbe = { MacOccupancy() }
+        let gate = try ContainerLock(home.appendingPathComponent("kiln-mac-start.lock"))
+        var calls = 0
+        store.submitMac("New Mac", action: "Install") { library in
+            calls += 1
+            let error = CommandResult(arguments: ["create","New Mac"], output: "The virtual machine failed to start.", status: 1)
+            XCTAssertFalse(library.retryMacIfFull(error, name: "New Mac"))
+            if calls == 1 {
+                library.macProbe = { MacOccupancy(systemCount: 2) }
+                XCTAssertTrue(library.retryMacIfFull(error, name: "New Mac"))
+            }
+        }
+        XCTAssertEqual(calls, 0)
+        gate.unlock()
+        store.checkMacQueue()
+        XCTAssertEqual(store.macQueue.first?.retries, 1)
+        store.macProbe = { MacOccupancy() }
+        store.checkMacQueue()
+        XCTAssertEqual(calls, 1, "Respect backoff")
+        store.macQueue[0].earliest = .distantPast
+        store.checkMacQueue()
+        XCTAssertEqual(calls, 2)
+        XCTAssertTrue(store.macQueue.isEmpty)
+        XCTAssertNil(store.activeMac)
+    }
+
+    func testMacInstallAndNewNameConflict() async throws {
+        let store = LibraryStore()
+        store.macProbe = { MacOccupancy(names: ["a","b"]) }
+        store.runAdvanced(["create","test-mac","--from-ipsw","latest"])
+        store.runAdvanced(["create","conflict","--from-ipsw","latest"])
+        XCTAssertEqual(try tartCalls("create"), 0)
+        XCTAssertNil(store.creating)
+        XCTAssertNotNil(store.nameProblem("TEST-MAC"))
+        try makeMac("conflict")
+        store.macProbe = { MacOccupancy(names: ["a"]) }
+        try await wait(for: { try self.tartCalls("create") == 1 && !store.isBusy && !store.refreshing }, "queued IPSW")
+        store.checkMacQueue()
+        XCTAssertTrue(store.macQueue.isEmpty)
+        XCTAssertEqual(store.completedVM, "test-mac")
+        XCTAssertEqual(try tartCalls("create"), 1)
+        XCTAssertTrue(store.errorMessage?.contains("already exists") == true)
+    }
+
+    func testMacOwnerResolution() throws {
+        XCTAssertEqual(MacOccupancy.owner("marketing-studio-test-20261214202010-88197-a9e2a175"), "Marketing Studio · CI")
+        let id = String(repeating: "c", count: 32)
+        let dir = home.appendingPathComponent(id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(["id":id,"name":"Notes"]).write(to: dir.appendingPathComponent("run.json"))
+        XCTAssertEqual(MacOccupancy.owner("kiln-" + id + "-12345678", runs: home), "Notes · Kiln")
+        XCTAssertEqual(MacOccupancy.owner("tart-ci-cccccccccc-test-20261214202010-88197-a9e2a175", runs: home), "Notes · Kiln")
+    }
+
     func testProtectedStartAndQuickLaunchOnlyDeleteSessionCopy() async throws {
         let store = await settledStore()
         store.preferences = LibraryPreferences()
