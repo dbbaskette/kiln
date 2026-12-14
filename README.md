@@ -132,7 +132,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.4.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.0/Kiln-2.4.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.0/Kiln-2.4.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.0/SHA256SUMS)
+**[Download Kiln 2.4.2 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.2)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.2/Kiln-2.4.2-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.2/Kiln-2.4.2-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.2/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 
@@ -169,6 +169,8 @@ Linux guests and containers use separate capacity. Kiln checks Tart’s running 
 **Get one Mac exactly right. Try the next Xcode beta in a copy.**
 
 Shut down a standalone VM and choose **VMs → Golden Images → Promote VM**. Kiln takes an APFS copy of the disk, configuration and firmware and checks it against the original with SHA-256. Once verification succeeds, Kiln locks the original against starting, changing or deleting it. The gold lock follows it back to the library.
+
+**Still have the installer attached?** Finish installing the OS and shut down. Review the filenames and choose **Eject ISO & Promote**. Kiln detaches read-only installer ISOs and keeps the files on your Mac. If you also attached a data disk, remove it first under **Settings → Boot & devices** and save. Kiln never ejects data disks for you.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/golden-dark.png">
