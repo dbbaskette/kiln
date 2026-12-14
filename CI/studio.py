@@ -38,6 +38,7 @@ def machine():
 
 
 def admit(job):
+    ci.Pipeline.check_storage(job)
     options = resources()
     total, battery = machine()
     ceiling = min(options["memory"] or total, total - options["reserve"])

@@ -149,7 +149,14 @@ struct StudioPalette: View {
 struct StudioMenu: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var desk: CIDesk
+    @ObservedObject var store: LibraryStore
     var body: some View {
+        Button { jump("activity") } label: {
+            if let operation = store.operation {
+                Label(operation.title + " · " + operation.stage, systemImage:operation.finishedAt == nil ? "clock" : "clock.arrow.circlepath")
+            } else { Label("Activity",systemImage:"clock.arrow.circlepath") }
+        }
+        Divider()
         Text("\(desk.snapshot.runs.filter(\.inProgress).count) active jobs")
         ForEach(desk.snapshot.runs.prefix(6)) { run in
             Button { jump("job:" + run.id) } label: {
@@ -157,7 +164,7 @@ struct StudioMenu: View {
             }
         }
         Divider()
-        ForEach(["Dashboard", "runs", "skills", "Environments", "verify", "network", "packages", "Resources"], id: \.self) { page in
+        ForEach(["Dashboard", "runs", "skills", "Environments", "verify", "network", "packages", "storage", "Resources"], id: \.self) { page in
             Button(StudioPalette.title(page)) { jump(page) }
         }
         Divider()

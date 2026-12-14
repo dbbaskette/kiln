@@ -67,6 +67,7 @@ struct StudioTool: Identifiable {
             .machines, "vms", "Local VMs", "desktopcomputer", "Virtual machines and clones",
             "guest boot mac linux emulation qemu softnet"),
         .init(.machines, "discover", "Discover VMs", "safari", "Find base images and build a Mac", "tart macOS ubuntu linux IPSW xcode"),
+        .init(.machines, "storage", "Storage", "internaldrive", "Review disk usage and reclaim space", "compact shrink free cache growth cleanup"),
         .init(.machines, "images", "VM Images", "shippingbox", "Registry and cached bases", "publish pull oci stacked"),
         .init(
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",

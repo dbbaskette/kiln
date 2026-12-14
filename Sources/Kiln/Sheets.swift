@@ -35,7 +35,6 @@ struct CreateVMSheet: View {
     @State private var intel = true
     @State private var pc = EmulatedPC(name: "")
     @State private var startPC = false
-    @State private var failure: String?
 
     init(emulate: Bool = false, preset: BaseChoice? = nil) {
         _emulate = State(initialValue: emulate)
@@ -115,7 +114,6 @@ struct CreateVMSheet: View {
                         pcConfiguration
                     } else if step == 1 { configuration }
                     else { review }
-                    if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -123,7 +121,7 @@ struct CreateVMSheet: View {
             HStack {
                 if store.isBusy { ProgressView().controlSize(.small) }
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
-                if step > 0 { Button("Back") { step -= 1; failure = nil }.disabled(store.isBusy) }
+                if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy) }
                 Spacer()
                 Button(step == 2 ? "Create VM" : "Continue") {
                     if step == 2 { create() } else { step += 1 }
@@ -423,67 +421,85 @@ struct CreateVMSheet: View {
     }
 
     private func create() {
+        // Copy all inputs before disposing of the view. Never read @State from
+        // the completion of a dismissed sheet or dismiss another sheet later.
+        let library = store
+        let target = (emulate ? pc.name : name).trimmingCharacters(in:.whitespacesAndNewlines)
+        library.beginCreation(target)
         if emulate {
-            pc.name = pc.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            var machine = pc
+            machine.name = target
+            let start = startPC
+            dismiss()
             Task {
-                do { try await store.createPC(pc, start: startPC); dismiss() }
-                catch { failure = error.localizedDescription }
+                do {
+                    try await library.createPC(machine,start:start)
+                    library.endCreation(true,key:machine.key)
+                } catch {
+                    library.errorMessage = error.localizedDescription
+                    library.endCreation(false)
+                }
             }
             return
         }
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = CreationPlan(target:target,kind:kind,linuxISO:installerISO,intel:intel,
+            share:sharePath.isEmpty ? nil : SharedDirectory(name:shareName,path:sharePath,readOnly:shareReadOnly),
+            admin:provisionsAdmin ? adminAccount : nil, start:startAfterCreation)
+        let configuration = ["set",target,"--cpu",cpu,"--memory",memory]
         if kind == .localClone || kind == .image {
-            store.clone(source: source, as: trimmedName, mode: cloneMode,
-                        allowHTTP: kind == .image && (source.hasPrefix("localhost:5001/") || allowHTTPRegistry),
-                        includeShares: kind == .localClone && includeShares) { success in
-                if success { finish(name: trimmedName) }
+            library.clone(source: source, as:target, mode:cloneMode,
+                allowHTTP:kind == .image && (source.hasPrefix("localhost:5001/") || allowHTTPRegistry),
+                includeShares:kind == .localClone && includeShares) { request.finish($0, library) }
+        } else {
+            var args = ["create",target,"--disk-size",diskSize]
+            if asif { args += ["--disk-format","asif"] }
+            args += kind == .linux ? ["--linux"] : ["--from-ipsw",ipsw]
+            library.run(args,refreshAfter:false) { success in
+                guard success else { library.endCreation(false); return }
+                library.run(configuration) { configured in
+                    request.finish(configured,library)
+                    if !configured { library.refresh() }
+                }
             }
-            return
-        }
-        var args = ["create", trimmedName, "--disk-size", diskSize]
-        if asif { args += ["--disk-format", "asif"] }
-        if kind == .linux { args.append("--linux") }
-        else { args += ["--from-ipsw", ipsw] }
-        store.run(args, refreshAfter: false) { success in
-            guard success else { return }
-            self.store.run(["set", trimmedName, "--cpu", cpu, "--memory", memory]) { configured in
-                if configured { finish(name: trimmedName) }
-                else { self.store.refresh() }
-            }
-        }
-    }
-
-    private func finish(name: String) {
-        var settings = store.preferences.machines[name] ?? VMPreferences()
-        if kind == .macOS || kind == .linux {
-            settings.setIntelApps(intel, linux: kind == .linux)
-            if kind == .linux && !installerISO.isEmpty {
-                var options = settings.runOptions ?? VMRunOptions()
-                options.disks.append(VMDiskAttachment(path: installerISO, isInstaller: true))
-                settings.runOptions = options
-            }
-        }
-        if (kind == .macOS || kind == .linux) && !sharePath.isEmpty {
-            settings.shares.append(SharedDirectory(name: shareName, path: sharePath, readOnly: shareReadOnly))
-        }
-        store.preferences.machines[name] = settings
-        store.revealName = name
-        guard store.savePreferences() else { dismiss(); return }
-        if provisionsAdmin {
-            // Save first: an account whose password nobody kept can't be administered later.
-            do { try store.saveGuestLogin(adminAccount.credentials, forName: name) }
-            catch {
-                store.errorMessage = "\(name) was created but not started, because its login couldn't be saved in Keychain (\(error.localizedDescription)). Use More → First boot provisioning to create the administrator."
-                dismiss()
-                return
-            }
-            store.startNamedVM(name, provisioning: adminAccount)
-            adminPassword = ""
-        } else if startAfterCreation {
-            if let vm = store.machines.first(where: { $0.isTart && $0.Name == name }) { store.start(vm) }
-            else { store.startNamedVM(name) }
         }
         dismiss()
+    }
+}
+
+private struct CreationPlan {
+    let target: String
+    let kind: CreationKind?
+    let linuxISO: String
+    let intel: Bool
+    let share: SharedDirectory?
+    let admin: GuestProvisioning?
+    let start: Bool
+
+    @MainActor func finish(_ success: Bool, _ store: LibraryStore) {
+        guard success else { store.endCreation(false); return }
+        if kind == .macOS || kind == .linux {
+            var settings = store.preferences.machines[target] ?? VMPreferences()
+            settings.machineIdentity = LibraryStore.identity(target)
+            settings.setIntelApps(intel,linux:kind == .linux)
+            if kind == .linux && !linuxISO.isEmpty {
+                var options = settings.runOptions ?? VMRunOptions()
+                options.disks.append(VMDiskAttachment(path:linuxISO,isInstaller:true))
+                settings.runOptions = options
+            }
+            if let share { settings.shares.append(share) }
+            store.preferences.machines[target] = settings
+            guard store.savePreferences() else { store.endCreation(false); return }
+        }
+        if let admin {
+            do { try store.saveGuestLogin(admin.credentials,forName:target) }
+            catch {
+                store.errorMessage = "\(target) was created but its login couldn’t be saved in Keychain. Use First boot provisioning to retry."
+                store.endCreation(false)
+                return
+            }
+        }
+        store.endCreation(true)
+        if admin != nil || start { store.startNamedVM(target, provisioning:admin) }
     }
 }
 
@@ -586,9 +602,12 @@ struct CloneVMSheet: View {
                 Spacer()
                 Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create clone") {
-                    store.clone(source: source, as: name, mode: mode, allowHTTP: allowHTTPRegistry, includeShares: includeShares) { success in
-                        if success { dismiss() }
+                    let library = store
+                    library.beginCreation(name.trimmingCharacters(in:.whitespacesAndNewlines))
+                    library.clone(source:source, as:name, mode:mode, allowHTTP:allowHTTPRegistry, includeShares:includeShares) {
+                        library.endCreation($0)
                     }
+                    dismiss()
                 }
                 .buttonStyle(LibraryPrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
@@ -777,7 +796,7 @@ struct AdvancedSheet: View {
                                 HStack {
                                     Image(systemName: entry.status == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
                                         .foregroundStyle(entry.status == 0 ? .green : .red)
-                                    Text("tart " + entry.arguments.joined(separator: " "))
+                                    Text(entry.label)
                                         .font(.system(.subheadline, design: .monospaced))
                                         .textSelection(.enabled)
                                     Spacer()

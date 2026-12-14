@@ -56,7 +56,7 @@ struct KilnApp: App {
             }
         }
         MenuBarExtra("Kiln", systemImage: "flame.fill") {
-            StudioMenu(desk:monitor.desk)
+            StudioMenu(desk:monitor.desk,store:store)
         }
     }
 }
@@ -99,6 +99,7 @@ private enum LibraryFilter: String, CaseIterable {
     case running = "Running"
     case clones = "Clones"
     case golden = "Golden Images"
+    case storage = "Storage"
     case images = "VM Images"
     case containers = "Containers"
     case ci = "Kiln"
@@ -110,6 +111,7 @@ private enum LibraryFilter: String, CaseIterable {
         case .running: return "play.circle"
         case .clones: return "square.on.square"
         case .golden: return "lock.shield"
+        case .storage: return "internaldrive"
         case .images: return "shippingbox"
         case .containers: return "cube.transparent"
         case .ci: return "point.3.connected.trianglepath.dotted"
@@ -147,13 +149,13 @@ struct LibraryView: View {
     private let sampleLog: String
     @State private var showGallery: Bool
     private let resources: LibraryResources
-    init(showGallery: Bool = true, showGolden: Bool = false, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
+    init(showGallery: Bool = true, showGolden: Bool = false, showStorage: Bool = false, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
         _ci = StateObject(wrappedValue: previewCI ?? CIDesk())
         self.sampleLog = sampleLog
         self.resources = resources
         self.previewContainers = previewContainers != nil
         _containers = StateObject(wrappedValue: previewContainers ?? ContainerDesk())
-        _filter = State(initialValue: showGolden ? .golden : previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
+        _filter = State(initialValue: showStorage ? .storage : showGolden ? .golden : previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
         _showGallery = State(initialValue: showGallery)
     }
     @State private var filter: LibraryFilter = .all
@@ -190,7 +192,7 @@ struct LibraryView: View {
             guard vm.isLocal else { return false }
             let metadata = store.preferences.machines[vm.key]
             switch filter {
-            case .all: break
+            case .all, .storage: break
             case .golden: guard store.golden.image(vm.key) != nil else { return false }
             case .favorites: guard metadata?.favorite == true else { return false }
             case .running: guard vm.Running else { return false }
@@ -222,6 +224,7 @@ struct LibraryView: View {
     }
 
     private func open(_ vm: VM) {
+        if filter == .storage { filter = .all }
         var current = vm
         var seen = Set<String>()
         while let parent = store.relationship(for: current)?.sourceName, seen.insert(parent).inserted,
@@ -383,7 +386,7 @@ struct LibraryView: View {
                 sidebarSearch
                 if area == .machines {
                 VStack(spacing: 1) {
-                    ForEach([LibraryFilter.all, .golden, .favorites, .running, .clones, .images], id: \.self) { item in
+                    ForEach([LibraryFilter.all, .golden, .favorites, .running, .clones, .images, .storage], id: \.self) { item in
                         Button {
                             filter = item
                             search = ""
@@ -502,6 +505,7 @@ struct LibraryView: View {
                         get: { showGallery ? nil : store.selectedID },
                         set: { id in
                             guard let id else { return }
+                            if filter == .storage { filter = .all }
                             store.selectedID = id
                             showGallery = false
                         }
@@ -564,7 +568,9 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 282, ideal: 316, max: 382)
             .background(.bar)
         } detail: {
-            if filter == .ci, ci.selection == "live" {
+            if filter == .storage {
+                StorageDashboard(center:store.storage,query:search,open:openPage,cacheTools:{ showImageTools = true })
+            } else if filter == .ci, ci.selection == "live" {
                 LiveWorkloads(store: store, containers: containers, desk: ci, query: search, open: openPage)
             } else if filter == .ci, ci.selection == "network" {
                 NetworkPanel(store: store, containers: containers, desk: ci, query: search, openVM: { vm in
@@ -674,9 +680,9 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if filter == .images || filter == .containers || filter == .ci || !showGallery {
+                if filter == .storage || filter == .images || filter == .containers || filter == .ci || !showGallery {
                     Button {
-                        if filter == .images || filter == .containers || filter == .ci { openPage("vms") }
+                        if filter == .storage || filter == .images || filter == .containers || filter == .ci { openPage("vms") }
                         showGallery = true
                     } label: {
                         Label("Library", systemImage: "chevron.backward")
@@ -693,7 +699,7 @@ struct LibraryView: View {
                 Button { showActivity = true } label: {
                     Label("Activity", systemImage: store.operation?.finishedAt == nil && store.operation != nil
                           ? "arrow.triangle.2.circlepath.circle.fill" : "clock.arrow.circlepath")
-                }.help("Activity and operation progress")
+                }.help("Activity and operation progress (⌘⇧A)").keyboardShortcut("a",modifiers:[.command,.shift])
 
                 Button(action: refreshLibrary) { Image(systemName: "arrow.clockwise") }
                     .help("Refresh library")
@@ -720,10 +726,14 @@ struct LibraryView: View {
             selectVisibleItem()
         }
         .onChange(of: store.machines) { _ in selectVisibleItem(); revealIfReady() }
+        .onChange(of: store.creating) { if $0 != nil { showDiscover = false } }
         .onChange(of: store.revealName) { _ in revealIfReady() }
         .onChange(of: filteredMachines.map(\.id)) { _ in selectVisibleItem() }
         .onChange(of: store.libraryImages) { _ in
             if filter == .images { selectVisibleItem() }
+        }
+        .sheet(item: $store.storageSelection) { vm in
+            DiskReview(center: store.storage, vm: vm).environmentObject(store)
         }
         .sheet(item: $store.goldenSheet) { request in GoldenSheet(request: request).environmentObject(store) }
         .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
@@ -806,6 +816,7 @@ struct LibraryView: View {
     }
 
     private func openPage(_ page: String) {
+        if page == "activity" { showActivity = true; return }
         if ci.unsaved != nil && !(ci.selection == "lab" && (page == "lab" || StudioTool.find(page)?.subpage == true)) {
             if page != ci.selection { pendingPage = page }
             return
@@ -846,6 +857,7 @@ struct LibraryView: View {
         switch page {
         case "discover": showDiscover = true
         case "vms": filter = .all
+        case "storage": filter = .storage
         case "images": filter = .images
         case "containers", "catalog":
             containers.showImages = page == "catalog"
@@ -861,7 +873,8 @@ struct LibraryView: View {
     }
 
     private func refreshLibrary() {
-        if filter == .ci {
+        if filter == .storage { store.storage.scan(store); store.refresh() }
+        else if filter == .ci {
             if ci.selection == "network" {
                 store.refreshLocalState()
                 store.refreshRegistryRuntime()
@@ -884,7 +897,7 @@ struct LibraryView: View {
 
     private func count(for filter: LibraryFilter) -> Int {
         switch filter {
-        case .all: return store.machines.filter(\.isLocal).count
+        case .all, .storage: return store.machines.filter(\.isLocal).count
         case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.key]?.favorite == true }.count
         case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
         case .golden: return store.golden.current.count
@@ -961,6 +974,7 @@ struct LibraryView: View {
             }
             ArtworkMenu(vm: vm)
             Divider()
+            Button("Review storage…") { store.storageSelection = vm }.disabled(store.isBusy)
             GoldenPromotionMenu(vm: vm)
             Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running || store.temporaryGuests[vm.key] != nil)
             if vm.isTart {

@@ -34,6 +34,7 @@ extension LibraryStore {
     }
 
     func canModify(_ key: String) -> Bool {
+        guard !storageBusy else { errorMessage = "Wait for storage maintenance to finish."; return false }
         guard goldenProblem == nil, golden.image(key) == nil, promoting != key else {
             errorMessage = goldenProblem ?? "This Golden Image is protected. Create a clone to make changes."
             return false

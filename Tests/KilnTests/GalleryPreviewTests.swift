@@ -68,6 +68,23 @@ final class GalleryPreviewTests: XCTestCase {
             try await render(root, size: size, dark: mode == "dark", output: output)
         }
         let file = URL(fileURLWithPath: destination).deletingPathExtension()
+        let unit: Int64 = 1_073_741_824
+        store.storage.total = 2048 * unit
+        store.storage.free = 836 * unit
+        store.storage.policy = SpacePolicy()
+        store.storage.survey = StorageSurvey(packages:9*unit,runs:unit,containers:15*unit,registry:28*unit,
+            installers:48*unit,oci:41*unit,vault:17*unit,old:1,token:"",interrupted:[])
+        for (i,name) in names.enumerated() {
+            let size = Int64([46,19,12,29,16,7][i]) * unit
+            store.storage.disks[name] = DiskFootprint(allocated:size,exclusive:i == 2 ? 2*unit : size*Int64([82,46,25,61,90,35][i])/100,folder:1,inode:2)
+        }
+        for dark in [true,false] {
+            let size = dark ? CGSize(width:1280,height:850) : CGSize(width:960,height:640)
+            let root = LibraryView(showStorage:true,resources:resources).environmentObject(store)
+                .defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width:size.width,height:size.height)
+            try await render(root,size:size,dark:dark,output:file.appendingPathExtension(dark ? "storage.png" : "storage-small.png"))
+        }
+        if ProcessInfo.processInfo.environment["KILN_STORAGE_PREVIEW"] != nil { return }
         let old = store.golden
         store.preferences.machines[names[4]]?.cloneSource = nil
         store.preferences.machines[names[5]]?.cloneSource = nil
