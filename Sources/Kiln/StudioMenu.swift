@@ -67,17 +67,25 @@ struct StudioPalette: View {
     @State private var cursor = 0
     @FocusState private var focused: Bool
     @ObservedObject var desk: CIDesk
+    var workloads: [StudioTool] = []
     var select: (String) -> Void
     private var matches: [StudioTool] {
-        let projects = desk.snapshot.projects.filter {
-            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+        let projects = desk.snapshot.projects.map { StudioTool(.projects, $0.id, $0.name, "folder", $0.path) }
+        let runs = desk.snapshot.runs.filter {
+            query.isEmpty ? $0.inProgress || $0.needsCleanup : $0.matches(query)
+        }.prefix(12).map { run in
+            StudioTool(.projects, "job:" + run.id, run.name + " · " + run.title, "clock.arrow.circlepath",
+                       run.status + " · " + String(run.id.prefix(10)))
         }
-        .map { StudioTool(.projects, $0.id, $0.name, "folder", $0.path) }
+        let library = (workloads + projects).filter { $0.matches(query) }
         let tools = StudioTool.all.filter { $0.matches(query) }
-        return query.isEmpty
-            ? tools + projects
-            : tools.filter { $0.title.localizedCaseInsensitiveContains(query) } + projects
-                + tools.filter { !$0.title.localizedCaseInsensitiveContains(query) }
+        if query.isEmpty {
+            return runs + library.filter { $0.terms.hasPrefix("running ") } + tools + library.filter { !$0.terms.hasPrefix("running ") }
+        }
+        return library.filter { $0.title.localizedCaseInsensitiveContains(query) }
+            + tools.filter { $0.title.localizedCaseInsensitiveContains(query) }
+            + library.filter { !$0.title.localizedCaseInsensitiveContains(query) }
+            + tools.filter { !$0.title.localizedCaseInsensitiveContains(query) } + runs
     }
     private func open(_ tool: StudioTool) {
         dismiss()
@@ -88,7 +96,7 @@ struct StudioPalette: View {
         VStack(spacing: 10) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find a tool or project", text: $query).textFieldStyle(.plain).font(.title3).focused($focused)
+                TextField("Find a VM, container, project, run or tool", text: $query).textFieldStyle(.plain).font(.title3).focused($focused)
                     .onSubmit { if results.indices.contains(cursor) { open(results[cursor]) } }
                     .onChange(of: query) { _ in cursor = 0 }
                     .onMoveCommand { direction in
@@ -99,7 +107,7 @@ struct StudioPalette: View {
             }.padding(.horizontal, 6)
             Divider()
             if results.isEmpty {
-                Text("No matches. Try “scan”, “trace” or a project name.").foregroundStyle(.secondary)
+                Text("Try a name, run ID, port or “running”.").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -142,25 +150,30 @@ struct StudioMenu: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var desk: CIDesk
     var body: some View {
-        Text("\(desk.snapshot.runs.filter(\.active).count) active jobs")
-        ForEach(desk.snapshot.runs.prefix(4)) { run in Text(run.name + " · " + run.status) }
-        Divider()
-        ForEach(["Dashboard", "runs", "skills", "Environments", "verify", "Resources"], id: \.self) { page in
-            Button(StudioPalette.title(page)) {
-                NSApp.activate(ignoringOtherApps: true)
-                if let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.title.contains("Kiln") }) {
-                    window.makeKeyAndOrderFront(nil)
-                } else {
-                    openWindow(id: "library")
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    NotificationCenter.default.post(name: .studioRoute, object: page)
-                }
+        Text("\(desk.snapshot.runs.filter(\.inProgress).count) active jobs")
+        ForEach(desk.snapshot.runs.prefix(6)) { run in
+            Button { jump("job:" + run.id) } label: {
+                Label(run.name + " · " + run.title + " · " + run.status, systemImage: RunMark(status: run.status).symbol)
             }
+        }
+        Divider()
+        ForEach(["Dashboard", "runs", "skills", "Environments", "verify", "network", "packages", "Resources"], id: \.self) { page in
+            Button(StudioPalette.title(page)) { jump(page) }
         }
         Divider()
         Button("Refresh activity") { Task { await desk.refreshActivity() } }
         Button("Quit Kiln") { NSApp.terminate(nil) }
             .task { await desk.refreshActivity() }
+    }
+    private func jump(_ page: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.title.contains("Kiln") }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "library")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            NotificationCenter.default.post(name: .studioRoute, object: page)
+        }
     }
 }

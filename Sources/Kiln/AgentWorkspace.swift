@@ -30,6 +30,19 @@ enum ExecutionMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum AgentExample: String, CaseIterable {
+    case checks = "Run checks", bug = "Fix a bug", upgrade = "Try an upgrade", verify = "Review & scan"
+    func prompt(_ client: String) -> String {
+        let prefix = client == "claude" ? "/" : "$"
+        switch self {
+        case .checks: return prefix + "kiln Run Quick Test on my working files and explain any failures."
+        case .bug: return ExecutionMode.hybrid.shortcut(client) + " Investigate the failing test, fix the cause and add a regression test."
+        case .upgrade: return ExecutionMode.isolated.shortcut(client) + " Try the next dependency update, run the tests and return a patch for review."
+        case .verify: return prefix + "kiln-verify --reviewer same"
+        }
+    }
+}
+
 struct AgentWorkspace: View {
     private struct Connection: Decodable {
         let server: String
@@ -45,6 +58,7 @@ struct AgentWorkspace: View {
     @State private var confirm = false
     @State private var busy = false
     @State private var message = ""
+    @State private var example = AgentExample.checks
     private var name: String { client == "codex" ? "Codex" : "Claude Code" }
     private var project: CIProject? {
         desk.studioProject
@@ -118,6 +132,25 @@ struct AgentWorkspace: View {
             if !message.isEmpty { Text(message).font(.callout).textSelection(.enabled) }
             Text("Copy a command into your chat. For a workspace, add the task you want done.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup("Try a complete prompt") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("Task", selection: $example) {
+                        ForEach(AgentExample.allCases, id: \.self) { Text($0.rawValue) }
+                    }.labelsHidden().pickerStyle(.segmented)
+                    let line = example.prompt(client)
+                    HStack {
+                        Text(line).font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button(copied == line ? "Copied" : "Copy prompt") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(line, forType: .string)
+                            copied = line
+                        }
+                    }
+                    Text("Paste in \(name) from the repository you want to work on. Copying never starts a job.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(10)
+            }
             ForEach(ExecutionMode.allCases) { mode in
                 command(mode.shortcut(client), symbol: mode.symbol, color: mode.color,
                         summary: mode.summary, isDefault: mode == .defaultMode)
@@ -185,10 +218,10 @@ struct AgentWorkspace: View {
             } else if runs.isEmpty {
                 Text(query.isEmpty ? "Your first chat task will appear here." : "No matching tasks.").foregroundStyle(.secondary)
             }
-            ForEach(runs.prefix(8)) { run in
+            ForEach(runs.filter { $0.active || $0.patch != nil } + Array(runs.filter { !$0.active && $0.patch == nil }.prefix(8))) { run in
                 Button {
-                    desk.select(run.project)
-                    desk.selectedRun = run.id
+                    if run.patch != nil && run.cleaned == true { desk.reviewing = run }
+                    else { desk.select(run.project); desk.selectedRun = run.id }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: run.active ? "clock" : run.patch != nil ? "doc.text.magnifyingglass" : "terminal")

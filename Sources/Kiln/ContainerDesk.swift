@@ -111,6 +111,10 @@ struct ContainerItem: Identifiable, Equatable {
     var disk: ContainerArchitecture?
     var architecture: ContainerArchitecture { disk ?? spec.preference }
     var id: UUID { spec.id }
+    var searchTerms: String {
+        let ports = spec.ports.map { "\($0.host) \($0.guest)" }.joined(separator: " ")
+        return "\(spec.name) \(spec.image) \(architecture.searchTerms) \(status.phase.rawValue) \(status.ip ?? "") \(ports)"
+    }
 }
 
 enum ContainerRecipe: String, CaseIterable, Identifiable {
@@ -161,6 +165,33 @@ final class ContainerDesk: ObservableObject {
     @Published var error: String?
     @Published var operation: String?
     @Published var pending: Set<UUID> = []
+    struct Upgrade: Identifiable {
+        let item: ContainerItem
+        let current, latest: String
+        var id: UUID { item.id }
+    }
+    @Published var upgrade: Upgrade?
+
+    func checkUpdate(_ item: ContainerItem) {
+        guard !loading else { return }
+        loading = true
+        operation = "Checking " + item.spec.image
+        Task {
+            defer {
+                operation = nil
+                loading = false
+                if !queued.isEmpty { library(queued.removeFirst()) }
+            }
+            do {
+                let result = try await Task.detached {
+                    try ContainerRuntime.images(["update-check", item.id.uuidString, item.architecture.rawValue])
+                }.value
+                guard result.count == 2 else { throw ContainerIssue("Could not compare image manifests.") }
+                upgrade = Upgrade(item: item, current: result[0].digest, latest: result[1].digest)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
     @Published var removal: ContainerItem?
     @Published var forget: ContainerImage?
     private var scanning = false
@@ -211,7 +242,14 @@ final class ContainerDesk: ObservableObject {
     }
 
     func matches(_ search: String) -> [ContainerItem] {
-        items.filter { search.isEmpty || "\($0.spec.name) \($0.spec.image) \($0.architecture.searchTerms)".localizedCaseInsensitiveContains(search) }
+        guard !search.isEmpty else { return items }
+        return items.filter { $0.searchTerms.containsSearchTerms(search) }
+    }
+
+    func reconcileSelection(_ search: String) {
+        guard !showImages else { return }
+        let visible = matches(search)
+        if !visible.contains(where: { $0.id == selection }) { selection = visible.first?.id }
     }
 
     func new(_ value: ContainerSpec) {

@@ -34,11 +34,14 @@ struct PackageInventory: Decodable {
     }
 
     func groups(query: String, scope: String, order: String) -> [Group] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         let filtered = packages.filter { entry in
-            (scope == "All" || scope == entry.kind || (scope == "Findings" && !entry.matches.isEmpty)) &&
-            (term.isEmpty || entry.coordinate.localizedCaseInsensitiveContains(term) ||
-                entry.matches.contains { $0.localizedCaseInsensitiveContains(term) })
+            guard scope == "All" || scope == entry.kind || (scope == "Findings" && !entry.matches.isEmpty) else { return false }
+            guard !terms.isEmpty else { return true }
+            let local = entry.localBytes ?? 0
+            let source = local == 0 ? "Kiln" : local == entry.bytes ? "Mac" : "Mixed Mac Kiln"
+            let fields = ([entry.kind, entry.coordinate, source] + entry.matches).joined(separator: " ")
+            return terms.allSatisfy { fields.localizedCaseInsensitiveContains($0) }
         }
         let grouped = Dictionary(grouping: filtered) { $0.kind + "/" + $0.name }
         return grouped.values.map { releases in
@@ -327,8 +330,15 @@ struct PackageLibrary: View {
                 }.padding(.horizontal, 14)
             }.modifier(LibraryGlassSurface())
             let count = rows.reduce(0) { $0 + $1.versions.count }
-            Text("\(rows.count) \(rows.count == 1 ? "package" : "packages")  ·  \(count) \(count == 1 ? "version" : "versions")  ·  \(size(rows.reduce(0) { $0 + $1.bytes })) in indexed packages")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("\(rows.count) \(rows.count == 1 ? "package" : "packages")  ·  \(count) \(count == 1 ? "version" : "versions")  ·  \(size(rows.reduce(0) { $0 + $1.bytes })) in indexed packages")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if let scan = desk.snapshot.runs.first(where: { $0.project == CIDesk.cacheProject && $0.hasScan }) {
+                    Button("Last cache report") { desk.security(project: CIDesk.cacheProject, run: scan.id) }
+                        .buttonStyle(.link)
+                }
+            }
         }
     }
 

@@ -16,7 +16,7 @@ struct ContainerSidebar: View {
     @ObservedObject var desk: ContainerDesk
     let search: String
     var body: some View {
-        let visible = desk.matches(search)
+        let visible = desk.matches(desk.showImages ? "" : search)
         VStack(spacing: 0) {
             if visible.isEmpty {
                 Text(search.isEmpty ? "Choose a starter to create a container." : "No matching containers.")
@@ -107,7 +107,11 @@ struct ContainerWorkspace: View {
                         HStack { ProgressView().controlSize(.small); Text(operation).lineLimit(1) }
                     }
                     if desk.showImages { catalog }
-                    else if let item = desk.selected { detail(item) }
+                    else if let item = desk.selected, desk.matches(search).contains(where: { $0.id == item.id }) { detail(item) }
+                    else if !search.isEmpty {
+                        Label("No matching containers. Try a name, image, port or status.", systemImage: "magnifyingglass")
+                            .foregroundStyle(.secondary).padding()
+                    }
                     else { starters }
                 }
             }.frame(maxWidth: 940, alignment: .leading).padding(24).frame(maxWidth: .infinity)
@@ -121,6 +125,9 @@ struct ContainerWorkspace: View {
                 try? await Task.sleep(nanoseconds: scenePhase == .active ? (idle ? 4_000_000_000 : 1_000_000_000) : 12_000_000_000)
             }
         }
+        .onChange(of: desk.matches(search).map(\.id)) { _ in desk.reconcileSelection(search) }
+        .onChange(of: desk.selection) { _ in desk.reconcileSelection(search) }
+        .onChange(of: search) { _ in desk.reconcileSelection(search) }
         .task(id: desk.selection) {
             guard !preview, let id = desk.selection else { log = sampleLog; return }
             log = ""
@@ -134,6 +141,26 @@ struct ContainerWorkspace: View {
                 }
                 try? await Task.sleep(nanoseconds: scenePhase == .active && desk.selected?.status.phase == .running ? 800_000_000 : 4_000_000_000)
             }
+        }
+        .alert("Container image", isPresented: Binding(get: { desk.upgrade != nil }, set: { if !$0 { desk.upgrade = nil } }), presenting: desk.upgrade) { change in
+            if change.current != change.latest {
+                Button("Prepare replacement…") {
+                    var spec = change.item.spec
+                    spec.id = UUID()
+                    spec.architecture = change.item.architecture
+                    spec.secretBindings = nil
+                    spec.secretContext = nil
+                    spec.mounts = []
+                    spec.environment = []
+                    spec.ports = []
+                    spec.sharedPackages = false
+                    desk.new(spec)
+                }
+            }
+            Button("Close", role: .cancel) {}
+        } message: { change in
+            Text(change.current == change.latest ? "Your pinned image is current." :
+                 "Current \(change.current)\nDownloaded \(change.latest)\nReview a new disk without copying ports, secrets, environment or mounts. Keep the original for rollback.")
         }
         .sheet(item: $desk.editor) { spec in ContainerEditor(desk: desk, initial: spec) }
         .alert("Container operation failed", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
@@ -210,9 +237,12 @@ struct ContainerWorkspace: View {
                     .disabled(desk.loading || reference.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             PlatformPicker(choice: $platform).padding(15).modifier(LibraryGlassSurface())
-            if !published.isEmpty {
+            let registryMatches = published.filter {
+                ("registry " + $0.reference + " " + ($0.digest ?? "")).containsSearchTerms(search)
+            }
+            if !registryMatches.isEmpty {
                 Text("Local registry").font(.title3.bold())
-                ForEach(published.filter { search.isEmpty || $0.reference.localizedCaseInsensitiveContains(search) }) { image in
+                ForEach(registryMatches) { image in
                     HStack {
                         Label(image.reference, systemImage: "externaldrive.connected.to.line.below")
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -225,11 +255,14 @@ struct ContainerWorkspace: View {
                 Label("Pull an image above, or create a container from a preset.", systemImage: "shippingbox")
                     .foregroundStyle(.secondary).padding(16).modifier(LibraryGlassSurface())
             }
-            if !desk.images.isEmpty {
-                Text("On this Mac").font(.title3.bold()).padding(.top, 4)
+            let matches = desk.images.filter {
+                [$0.reference, $0.digest, $0.architecture.searchTerms, "local"].joined(separator: " ").containsSearchTerms(search)
             }
-            let matches = desk.images.filter { search.isEmpty || $0.reference.localizedCaseInsensitiveContains(search) || $0.digest.contains(search) || $0.architecture.searchTerms.localizedCaseInsensitiveContains(search) }
-            if matches.isEmpty && !desk.images.isEmpty { Text("No matching images.").foregroundStyle(.secondary) }
+            if !matches.isEmpty {
+                Text("On this Mac").font(.title3.bold()).padding(.top, 4)
+            } else if registryMatches.isEmpty && (!desk.images.isEmpty || !published.isEmpty) {
+                Text("No matching images.").foregroundStyle(.secondary)
+            }
             ForEach(matches) { image in
                 HStack(spacing: 12) {
                     RecipeIcon(recipe: .identify(image.reference))
@@ -346,6 +379,8 @@ struct ContainerWorkspace: View {
                     Menu {
                         Button("Edit…") { desk.editor = spec }.disabled(active || busy)
                         Button("Restart") { desk.stop(item, restart: true) }.disabled(!running || busy)
+                        Button("Pull and compare update…") { desk.checkUpdate(item) }
+                            .disabled(item.disk == nil || busy || desk.loading)
                         Button("Duplicate Settings…") {
                             var copy = spec
                             copy.id = UUID()

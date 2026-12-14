@@ -46,9 +46,11 @@ struct CIWorkspace: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var control = ""
     @State private var confirm = false
-    @State private var reviewing: CIRun?
+    @State private var configure = false
     @State private var remove = false
     @State private var clearCache = false
+    @State private var logSearch = ""
+    @State private var follow = true
     private var agent: CIRunner { desk.snapshot.agent }
 
     var body: some View {
@@ -80,6 +82,18 @@ struct CIWorkspace: View {
                 if desk.agentSelected { runner }
                 if let project = desk.project { actions(project) }
                 let runs = desk.runs(query)
+                let remaining = desk.snapshot.runs.filter { $0.needsCleanup && (desk.selection == nil || $0.project == desk.selection) }
+                if !remaining.isEmpty && !desk.agentSelected {
+                    HStack {
+                        Label("\(remaining.count) awaiting cleanup", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button(desk.filter == "Cleanup" ? "Show all" : "Review cleanup") {
+                            desk.filter = desk.filter == "Cleanup" ? "All" : "Cleanup"
+                            desk.selectedRun = nil
+                        }.disabled(!query.isEmpty).help("Clear the run search to review all cleanup issues")
+                    }.controlSize(.small)
+                }
                 if desk.snapshot.more == true {
                     HStack {
                         Text("Showing recent runs and each project’s latest result").font(.caption).foregroundStyle(.secondary)
@@ -110,7 +124,9 @@ struct CIWorkspace: View {
                 try? await Task.sleep(nanoseconds: delay)
             }
         }
-        .sheet(item: $reviewing) { PatchReview(desk: desk, run: $0) }
+        .sheet(isPresented: $configure) { RunnerSetup(desk: desk) }
+        .sheet(item: $desk.launchPlan) { RunPreviewSheet(plan: $0, desk: desk) }
+        .sheet(item: $desk.reviewing) { PatchReview(desk: desk, run: $0) }
         .sheet(item: $desk.editing) { project in PipelineEditor(desk: desk, project: project) }
         .alert("Clear this project’s dependency cache?", isPresented: $clearCache) {
             Button("Clear cache", role: .destructive) {
@@ -170,8 +186,8 @@ struct CIWorkspace: View {
             let n = project.steps.count
             return "\(n) configured check\(n == 1 ? "" : "s")  •  Trivy \(project.scan)  •  Includes uncommitted files"
         }
-        let active = desk.snapshot.runs.filter { $0.active }.count
-        return active > 0 ? "\(active) local runs in progress  •  GitHub runner \(agent.status.lowercased())" :
+        let active = desk.snapshot.runs.filter { $0.inProgress }.count
+        return active > 0 ? "\(active) in progress  •  GitHub runner \(agent.status.lowercased())" :
             "Test your working copy here. No commit or push required."
     }
 
@@ -183,7 +199,7 @@ struct CIWorkspace: View {
                 .help("Run the fast steps against a disposable copy of your changes.")
             Button { desk.command(["run", project.id, "full"]) } label: {
                 Label("Full CI", systemImage: "play.fill")
-            }.help("Run quick and full steps, including any configured Mac checks.")
+            }.disabled(!project.supports("full")).help("Run quick and full steps, including any configured Mac checks.")
             Button("Release Test") { desk.command(["run", project.id, "release"]) }
                 .disabled(!project.supports("release")).help("Add a release step in Pipeline to enable packaging tests.")
             Button { desk.startScan(project.id) } label: {
@@ -218,8 +234,9 @@ struct CIWorkspace: View {
                 Text("\(runs.count)").foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
                 Picker("Filter", selection: $desk.filter) {
+                    if desk.filter == "Cleanup" { Text("Cleanup").tag("Cleanup") }
                     ForEach(["All", "Active", "Issues"], id: \.self) { Text($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 195)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: desk.filter == "Cleanup" ? 270 : 195)
             }
             if let selected = runs.first(where: { $0.id == desk.selectedRun }) ?? runs.first {
                 HSplitView {
@@ -285,8 +302,8 @@ struct CIWorkspace: View {
                     Label("Review findings", systemImage: "shield.lefthalf.filled")
                 }
             }
-            if run.patch != nil {
-                Button { reviewing = run } label: {
+            if run.patch != nil && run.cleaned == true {
+                Button { desk.reviewing = run } label: {
                     Label("Review changes…", systemImage: "doc.text.magnifyingglass")
                 }.buttonStyle(LibraryPrimaryButtonStyle())
             }
@@ -319,20 +336,35 @@ struct CIWorkspace: View {
             HStack {
                 Text("Console").font(.headline)
                 Spacer()
-                Button("Copy log") { copy(desk.log) }.controlSize(.small).disabled(desk.logID != run.id)
+                TextField("Filter log", text: $logSearch).textFieldStyle(.roundedBorder).frame(maxWidth: 145)
+                if run.active { Toggle("Follow", isOn: $follow).controlSize(.small) }
+                Button { copy(visibleLog) } label: { Image(systemName: "doc.on.doc") }
+                    .help("Copy visible log").disabled(desk.logID != run.id || visibleLog.isEmpty)
+                Menu {
+                    Button("Copy run ID") { copy(run.id) }
+                    if let sha = run.commit { Button("Copy commit") { copy(sha) } }
+                    if let fingerprint = run.fingerprint { Button("Copy source fingerprint") { copy(fingerprint) } }
+                } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
             }
             ScrollViewReader { proxy in
                 ScrollView([.horizontal, .vertical]) {
-                    Text(desk.logID == run.id ? desk.log : "Loading…")
+                    Text(desk.logID == run.id ? (visibleLog.isEmpty && !logSearch.isEmpty ? "No matching lines" : visibleLog) : "Loading…")
                         .font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(13).id("log")
                 }.onChange(of: desk.log) { _ in
-                    if run.active { proxy.scrollTo("log", anchor: .bottomLeading) }
+                    if run.active && follow { proxy.scrollTo("log", anchor: .bottomLeading) }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .foregroundStyle(Color(red: 0.86, green: 0.90, blue: 0.99))
                 .background(Color(red: 0.093, green: 0.081, blue: 0.155), in: RoundedRectangle(cornerRadius: 13))
-        }.task(id: run.id + run.status) { await desk.loadLog(run.id, active: run.active) }
+        }.onChange(of: run.id) { _ in logSearch = ""; follow = true }
+        .task(id: run.id + run.status) { await desk.loadLog(run.id, active: run.active) }
+    }
+
+    private var visibleLog: String {
+        guard !logSearch.isEmpty else { return desk.log }
+        return desk.log.components(separatedBy: .newlines)
+            .filter { $0.localizedCaseInsensitiveContains(logSearch) }.joined(separator: "\n")
     }
 
     private var empty: some View {
@@ -353,27 +385,32 @@ struct CIWorkspace: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(agent.status, systemImage: "antenna.radiowaves.left.and.right").font(.headline)
-                Text("\(agent.active) / \(agent.capacity) jobs").foregroundStyle(.secondary)
+                Text(agent.loaded && !agent.live ? "Job count unknown" : "\(agent.active) / \(agent.capacity) jobs").foregroundStyle(.secondary)
                 Spacer()
                 if !agent.loaded {
                     Button(agent.installed ? "Update service…" : "Install…") { control = "install"; confirm = true }
                 }
                 Button(agent.loaded ? "Stop…" : "Start…") { control = agent.loaded ? "stop" : "start"; confirm = true }
-                    .disabled(!agent.installed || agent.active > 0)
+                    .disabled(!agent.installed || (agent.loaded && (!agent.live || !agent.error.isEmpty || agent.active > 0)))
             }.disabled(desk.managing)
             Text("Only matching GitHub jobs start a VM. Local tests work with this service off.")
                 .font(.callout).foregroundStyle(.secondary)
             if !agent.error.isEmpty { Text(agent.error).foregroundStyle(.red).lineLimit(2) }
             if agent.projects.isEmpty {
-                Text("Create ~/.local/share/local-ci-service/config.json with your reviewed repository allowlist first.").textSelection(.enabled)
+                HStack {
+                    Button("Set up a private repository…") { configure = true }.disabled(agent.installed)
+                    Button("Show configuration") {
+                        NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/local-ci-service"))
+                    }
+                }
             }
-            ForEach(agent.projects.prefix(4), id: \.name) { repo in
+            ScrollView { LazyVStack { ForEach(agent.projects, id: \.name) { repo in
                 HStack {
                     Text(repo.name).fontWeight(.medium)
                     Spacer()
                     Text(repo.workflows.joined(separator: ", ")).foregroundStyle(.secondary)
                 }.font(.callout).lineLimit(1)
-            }
+            } } }.frame(maxHeight: agent.projects.isEmpty ? 0 : 90)
         }.padding(12).modifier(LibraryGlassSurface())
     }
 

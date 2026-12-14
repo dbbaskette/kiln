@@ -43,6 +43,7 @@ struct SharedDirectory: Codable, Identifiable, Equatable {
 }
 
 struct VMPreferences: Codable {
+    var machineIdentity: String?
     var shares: [SharedDirectory] = []
     var artwork: String?
     var artworkID: UUID?
@@ -381,6 +382,7 @@ enum CloneInputError: LocalizedError {
 struct LibraryPreferences: Codable {
     var machines: [String: VMPreferences] = [:]
     var keepRegistryRunning: Bool? = nil
+    var pendingAccess: [String: VMPreferences]?
 }
 
 enum TartInputError: LocalizedError {
@@ -557,17 +559,36 @@ enum PreferenceFile {
         return home.appendingPathComponent("Library/Application Support/Tart Library/library.json")
     }
 
+    static func read(_ url: URL) throws -> LibraryPreferences {
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(LibraryPreferences.self, from: data)
+    }
+
     static func load() -> LibraryPreferences {
+        guard FileManager.default.fileExists(atPath: url.path) else { return LibraryPreferences() }
+        if let value = try? read(url) { return value }
+        // Preserve unaffected machines in memory. Never overwrite an unrecognized schema.
         guard let data = try? Data(contentsOf: url),
-              let value = try? JSONDecoder().decode(LibraryPreferences.self, from: data) else {
-            return LibraryPreferences()
-        }
-        return value
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = raw["machines"] as? [String: Any] else { return LibraryPreferences() }
+        return LibraryPreferences(machines: rows.compactMapValues { row in
+            guard JSONSerialization.isValidJSONObject(row),
+                  let data = try? JSONSerialization.data(withJSONObject: row) else { return nil }
+            return try? JSONDecoder().decode(VMPreferences.self, from: data)
+        })
+    }
+
+    static var needsRepair: Bool {
+        FileManager.default.fileExists(atPath: url.path) && (try? read(url)) == nil
     }
 
     static func save(_ value: LibraryPreferences) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard !needsRepair else { throw ContainerIssue("Library is read-only. Repair library.json or restore library.json.backup.") }
         let data = try JSONEncoder().encode(value)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try Data(contentsOf: url).write(to: url.appendingPathExtension("backup"), options: .atomic)
+        }
         try data.write(to: url, options: .atomic)
     }
 }

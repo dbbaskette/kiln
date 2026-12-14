@@ -214,6 +214,10 @@ func runContainer(_ id: UUID) async throws {
                 guard let ip else { throw ContainerIssue("Package sharing needs a guest address.") }
                 try await packages.start(ip: ip)
             }
+            if let tools, tools.wantsHTTP, let ip {
+                do { try await tools.startHTTP(ip: ip) }
+                catch { try log.write(Data("MCP HTTP unavailable. Use the stdio adapter.\n".utf8)) }
+            }
             try await container.start()
             let server = try ShellServer(path: paths.shell(id), container: container)
             defer { server.closeListener() }
@@ -314,6 +318,20 @@ func main() async throws {
         throw ContainerIssue("Unsupported platform.")
     }
     switch action {
+    case "update-check":
+        guard let id = UUID(uuidString: value), let arch = try paths.diskArchitecture(id) else {
+            throw ContainerIssue("Start the container once before checking its pinned image.")
+        }
+        let spec = try paths.read(id)
+        let current = try await storage(arch).get(reference: pin(id))
+        let (latest, _) = try await fetch(spec.image, preference: arch, refresh: true)
+        var images = [ContainerImage]()
+        for image in [current, latest] {
+            let descriptor = try await image.descriptor(for: arch.platform)
+            images.append(ContainerImage(reference: spec.image, digest: descriptor.digest, bytes: 0, command: [], architecture: arch))
+        }
+        try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(images))
+        return
     case "pull": _ = try await fetch(value, preference: preference, refresh: true)
     case "list": break
     case "forget":

@@ -30,6 +30,8 @@ final class PackageLibraryTests: XCTestCase {
         XCTAssertEqual(inventory.storage["pip"], 0)
         XCTAssertEqual(inventory.groups(query: "wheel==1", scope: "pip", order: "Name").first?.bytes, 200)
         XCTAssertEqual(inventory.packages.first?.localBytes, 200)
+        XCTAssertEqual(inventory.groups(query: "pip wheel Mac", scope: "All", order: "Name").count, 1)
+        XCTAssertTrue(inventory.groups(query: "pip Kiln", scope: "All", order: "Name").isEmpty)
         XCTAssertEqual(PackageInventory.sources.count, 7)
     }
 
@@ -39,7 +41,7 @@ final class PackageLibraryTests: XCTestCase {
         var network = original
         network.sharedPackages = true
         let base = VMPreferences(runOptions: original.replacingNetwork(with: network))
-        XCTAssertEqual(base.cloneSettings(source: "mac", pinnedImage: nil, includeShares: false).runOptions?.sharedPackages, true)
+        XCTAssertEqual(base.cloneSettings(source: "mac", pinnedImage: nil, includeShares: false).runOptions?.sharedPackages, false)
         var spec = ContainerSpec(name: "example", image: "python:3")
         XCTAssertNil(spec.sharedPackages)
         spec.sharedPackages = true

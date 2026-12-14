@@ -241,11 +241,16 @@ def scan_matches(root):
             if path.resolve() != path or not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
                 continue
             for row in json.loads(path.read_bytes()):
-                if row.get("installed") and row.get("package"):
-                    matches[row["package"], row["installed"]].add(row["severity"] + " · " + row["rule"])
+                if isinstance(row.get("purl"), str) and row["purl"].startswith("pkg:"):
+                    matches[row["purl"]].add(row["severity"] + " · " + row["rule"])
         except (ValueError, KeyError, OSError, TypeError, AttributeError):
             continue
     return matches
+
+
+def coordinate(kind, name, version):
+    import security
+    return security.inventory_bom([dict(kind=kind, name=name, version=version)])["components"][0]["purl"]
 
 
 def inventory(root):
@@ -268,7 +273,7 @@ def inventory(root):
             if package:
                 name, version = package
                 row = rows.setdefault((kind, name, version), dict(kind=kind, name=name, version=version,
-                    bytes=0, added=0, matches=sorted(findings[name, version])))
+                    bytes=0, added=0, matches=sorted(findings[coordinate(kind, name, version)])))
                 row["bytes"] += info.st_size
                 row["added"] = max(row["added"], info.st_mtime)
     import shared
@@ -279,6 +284,6 @@ def inventory(root):
         key = kind, name, version
         if key in rows:
             item["bytes"] += rows[key]["bytes"]
-        item["matches"] = sorted(findings[name, version])
+        item["matches"] = sorted(findings[coordinate(item["kind"], name, version)])
         rows[key] = item
     return dict(storage=totals, packages=list(rows.values()), **pool)

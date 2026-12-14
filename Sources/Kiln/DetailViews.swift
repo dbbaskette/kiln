@@ -331,6 +331,18 @@ struct VMDetailView: View {
     private var guestLoginSection: some View {
         let credentialID = store.preferences.machines[vm.Name]?.credentialID
         return VStack(alignment: .leading, spacing: 10) {
+            if let saved = store.preferences.pendingAccess?[vm.Name] {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Previous access paused", systemImage: "lock.shield").font(.headline)
+                    Text("Only restore if this is the original VM. Review the saved login, network, package and disk settings before starting.")
+                    Text("Login \(saved.credentialID == nil ? "none" : "saved") · \(saved.runOptions?.network.rawValue ?? "Shared") · \(saved.runOptions?.disks.count ?? 0) disks · Packages \(saved.runOptions?.sharedPackages == true ? "on" : "off")")
+                    ForEach(saved.shares) { share in Text("\(share.path) · \(share.readOnly ? "Read only" : "Read/write")") }
+                    HStack {
+                        Button("Start fresh") { store.decideAccess(vm.Name, restore: false) }
+                        Button("Restore previous access") { store.decideAccess(vm.Name, restore: true) }
+                    }
+                }.padding().modifier(LibraryGlassSurface())
+            }
             HStack {
                 Text("Guest login").font(.title3.weight(.semibold))
                 Spacer()
@@ -477,14 +489,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case network = "Network"
     case boot = "Boot & devices"
     var id: Self { self }
-
-    var tabTitle: String {
-        switch self {
-        case .compute: return "Compute"
-        case .boot: return "Boot"
-        default: return rawValue
-        }
-    }
 
     var icon: String {
         switch self {

@@ -2,6 +2,42 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    @MainActor
+    func testCleanupAndActiveJobsStayDistinct() {
+        let desk = CIDesk()
+        let local = CIRun(id: "123abc", project: "demo", name: "Example", mode: "quick", status: "Interrupted",
+                          directory: "", started: 10, cleaned: false, steps: [])
+        let runner = CIRun(id: "vm", project: "approved", name: "Example", mode: "GitHub", status: "Allocated",
+                           directory: "", started: 10, cleaned: false, steps: [])
+        desk.snapshot.runs = [local, runner]
+        desk.filter = "Cleanup"
+        XCTAssertEqual(desk.runs("123 EXAMPLE cleanup").map(\.id), ["123abc"])
+        desk.filter = "Active"
+        XCTAssertEqual(desk.runs().map(\.id), ["vm"])
+        XCTAssertFalse(runner.needsCleanup)
+        desk.select("github")
+        desk.openRun(local.id)
+        XCTAssertEqual(desk.selectedRun, local.id)
+        XCTAssertEqual(desk.runs().count, 2)
+        XCTAssertTrue(AgentExample.bug.prompt("codex").hasPrefix("$kiln-hybrid "))
+        XCTAssertTrue(AgentExample.upgrade.prompt("claude").hasPrefix("/kiln-isolated "))
+    }
+
+    @MainActor
+    func testSelectionFollowsVisibleContainers() {
+        let desk = ContainerDesk()
+        let web = ContainerItem(spec: ContainerRecipe.web.spec, status: .init(phase: .running, ip:"192.0.2.42"))
+        let redis = ContainerItem(spec: ContainerRecipe.redis.spec, status: .init(phase: .stopped))
+        desk.items = [redis, web]
+        desk.selection = redis.id
+        desk.reconcileSelection("nginx 8080 192.0.2 running")
+        XCTAssertEqual(desk.selection, web.id)
+        desk.reconcileSelection("6379 RUNNING")
+        XCTAssertNil(desk.selected)
+        desk.reconcileSelection("6379 stopped")
+        XCTAssertEqual(desk.selection, redis.id)
+    }
+
     func testRunnerRecyclingIsNotAWorkflowResult() throws {
         let data = Data(#"{"id":"github-vm","project":"a","name":"demo","mode":"GitHub","status":"Recycled","directory":"/tmp/example","started":1,"cleaned":true,"steps":[{"name":"worker","platform":"linux","status":"Recycled"}]}"#.utf8)
         let run = try JSONDecoder().decode(CIRun.self, from: data)

@@ -35,7 +35,7 @@ Bisection runs up to nine disposable Linux tests with a five-minute limit per pr
 
 ## Give a workload a small set of tools
 
-Open **Agents → MCP tools → New profile**. Name it, pick the project that owns the data and choose individual tools. **Assign access** selects recipients. Save and restart the affected guests or open a fresh chat. A profile by itself grants no access until you select a recipient.
+Open **Agents → MCP tools → New profile**. Name it, pick the project that owns the data and choose individual tools. **Assign access** selects recipients. Save before connecting. Start newly assigned guests from Kiln or open a fresh chat. A profile by itself grants no access until you select a recipient.
 
 ![MCP profile editor with individual tool switches](images/mcp.png)
 
@@ -55,23 +55,28 @@ Open **Agents → MCP tools → New profile**. Name it, pick the project that ow
 
 ### Connect inside a guest
 
-Configure a stdio MCP server using `python3` and the script path as a single argument. The guest needs Python 3.9 or later and write access to its session folder. Example for a Linux container:
+**Profiles → Connect → Test access** checks the saved recipient and the approved server definitions on your Mac. It does not run a tool or contact the guest. To check the actual guest path, copy **List available tools** from the same tab and run it inside the guest.
 
-```json
-{
-  "mcpServers": {
-    "studio": {
-      "command": "python3",
-      "args": ["/studio-mcp/studio.py"]
-    }
-  }
-}
-```
+Run the setup command once inside a trusted guest to register `kiln-guest` with the installed Codex and Claude Code CLIs. It keeps existing entries. Open a new chat in the guest when setup finishes. This only configures the tool connection. It does not install the CLIs, sign you in, or start a worker.
 
-In a macOS VM use `/Volumes/My Shared Files/StudioMCP/studio.py`. In a Linux VM use the `StudioMCP/studio.py` file under the mounted Tart share. All processes with access to that share can call the approved tools. A save to the server or profile catalog invalidates existing guest sessions. Restart assigned guests to reconnect. A call already in flight may finish.
+| Guest | Setup command |
+| --- | --- |
+| Kiln container | `sh /studio-mcp/connect.sh` |
+| macOS Tart VM | `sh '/Volumes/My Shared Files/StudioMCP/connect.sh'` |
+| Linux Tart VM | Mount the Tart share, change to the StudioMCP directory, then run `sh "$PWD/connect.sh"` |
+
+**Default transport.** The adapter uses the writable share and Python 3.9 or newer. Any stdio client can run `python3 -I -B /studio-mcp/studio.py`. Substitute the corresponding VM path when needed.
+
+**Optional HTTP.** Turn on **Also offer Streamable HTTP**, save and restart the guest with shared networking. A guest with curl can use `sh /studio-mcp/relay.sh` without Python. Setup prefers Python if both are present. For a native [Streamable HTTP client](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), read the URL from `endpoint` and the bearer value from `token` in the same folder. Both change each boot. Kiln accepts authenticated JSON POSTs from the assigned guest IP on the private bridge. Browser origins, LAN forwarding and long-lived event streams are unsupported. If no endpoint appears, check shared networking or use stdio.
+
+All processes with access to the share can call the approved tools. Keep these files private. The host rechecks the assignment on each request. Edits to the same profile’s tool list take effect on the next request. A client that caches discovery may need a new chat. Removing access blocks new calls. An in-flight call may finish. Restart the guest to attach a new profile or project, or enable the additional transport.
 
 ### External servers and trust
 
-**Servers → Add server** accepts a trusted local stdio executable, absolute path and one argument per line. Inspect starts the executable as your Mac user. External servers run outside a sandbox and can modify files or contact services. Granting their tools can expand the authority of an otherwise restricted worker or guest. Leave credentials out of arguments, which are saved in plain text. Treat tool responses as untrusted data.
+In **Servers → Add server**, select a trusted local executable or a public HTTPS endpoint. Adding a server does not assign any permissions. **Test connection** lists live tools and compares them with the saved definitions. Changed definitions require review. Detach the server’s tools from profiles, remove the server and add it again to approve new definitions.
 
-Each external call starts a process with a temporary home and a minimal environment, checks the advertised tool definition and returns text content. The adapter supports a single page of 1–100 tools and a 12-second server deadline. It does not support native remote HTTP servers, OAuth, persistent sessions or interactive approval dialogs. To change a server, remove its tool grants and re-inspect it. **Activity** shows the last 100 approved calls with time, recipient, profile, tool, duration and outcome. Arguments and results are omitted.
+- **Local stdio** runs with your Mac user’s permissions, a temporary home and a minimal environment. Inspection starts the executable. Give an absolute path and one argument per line. Arguments are saved as plain text. Keep credentials out of them.
+- **Remote HTTPS** supports public IPv4 destinations on port 443 without redirects, embedded credentials, query strings or fragments. Calls may send data to the service. Only connect endpoints you trust. Use anonymous access, a bearer token or a pre-registered public [OAuth client](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization). Kiln stores access tokens in the Mac Keychain. Use **Reconnect** to replace an expired token.
+- **OAuth** requires an issuer with authorization server metadata, S256 PKCE, same-origin authorization and token endpoints and a dynamic loopback redirect at `http://127.0.0.1:<port>/callback`. Enter the issuer URL if it differs from the server origin. Kiln does not dynamically register clients or renew tokens in the background.
+
+Each call opens a short session, checks the advertised tool definition and returns text content. Discovery supports up to 100 tools across ten pages. External tools can change data outside a guest or worker. Treat tool responses as untrusted. **Activity** shows the last 100 approved calls with time, recipient, profile, tool, duration and outcome. Arguments and results are omitted.

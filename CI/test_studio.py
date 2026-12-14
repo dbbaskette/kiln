@@ -46,6 +46,25 @@ class StudioTests(unittest.TestCase):
         folder = Path(self.action("evidence", run=r["id"])["message"])
         self.assertEqual(ci.load(folder / "manifest.json")["fingerprint"], result["fingerprint"])
 
+    def test_effective_peak(self):
+        config = dict(steps=[dict(self.step, memory=512, services=False), dict(self.step, when="full", memory=8192)],
+                      services={"db":dict(image="postgres", port=5432)})
+        self.assertEqual(ci.reservation(ci.plan(config, "quick"), config["services"]), 640)
+        self.assertEqual(ci.reservation(ci.plan(config, "scan"), config["services"]), 2176)
+        self.assertEqual(ci.reservation(ci.plan(config, "full"), config["services"]), 8960)
+
+    def test_doctor_patch_is_reviewed_before_apply(self):
+        lock = self.repo/"package-lock.json"
+        lock.write_text("old\n")
+        def fake(step, output, env, state):
+            (output/"artifacts").mkdir()
+            (output/"artifacts/package-lock.json").write_text("new\n")
+        with patch.object(ci.Pipeline,"linux",side_effect=fake):
+            result = self.action("trial")
+        self.assertEqual(lock.read_text(), "old\n")
+        studio.work.review("apply", result["id"], result["patch"])
+        self.assertEqual(lock.read_text(), "new\n")
+
     def test_budget(self):
         job = ci.Pipeline(self.repo, self.config, "quick", self.directory, self.id)
         with patch.object(studio, "machine", return_value=(8192, True)):

@@ -2,7 +2,7 @@
 
 ## Find your tools
 
-Press **⌘K** to find a repository or a tool. Try “Claude”, “RAM”, “Trivy”, “replay” or “ports”. Use the arrow keys and Return to open a result. **⌘F** filters the current view where supported. Click the Kiln logo to open the Kiln Guide.
+Press **⌘K** to jump to a VM, container, VM image, repository, recent run or tool. Search for a port number, part of a run ID, an image digest or a phrase like “running Linux”. With an empty search, active jobs, cleanup work and running machines appear first. Use the arrow keys and Return to open a result. **⌘F** filters the current view where supported. Click the Kiln logo to open the Kiln Guide.
 
 | Shortcut | Area | What lives here |
 | --- | --- | --- |
@@ -14,7 +14,9 @@ Press **⌘K** to find a repository or a tool. Try “Claude”, “RAM”, “T
 | ⌃⌘6 | Quality | Kiln Verify, Security, Performance and Dependencies |
 | ⌃⌘7 | Manage | Resources, Kiln Secrets and Package Library |
 
-Select a repository in **Projects** to see its runs and **Pipeline** settings. Project-aware tools carry the selection with you. Open **Local CI** for all runs. The initial page retains active jobs, the latest 100 completed runs, outstanding cleanup and recent project results. Choose **Load older runs** to include earlier history in searches.
+Select a repository in **Projects** to see its runs and **Pipeline** settings. Project-aware tools carry the selection with you. Open **Local CI** for all runs. The initial page retains active jobs, the latest 100 completed runs, outstanding cleanup, pending agent patches and recent project results. Choose **Load older runs** to include earlier history in searches.
+
+**Dashboard** links to patches awaiting review, cleanup and the latest scan with results. **Run CI** lists the available checks. In Local CI, filter the console, follow a running job or copy its run ID from the console menu. The Kiln menu bar shows recent jobs that open directly in run history. **Review cleanup** narrows the list to unfinished local cleanup. Inspect a run before choosing **Retry cleanup**.
 
 ![Memory controls with sample values](images/resources-dark.png)
 

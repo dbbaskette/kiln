@@ -1,5 +1,15 @@
 # Kiln UX audit
 
+## Cross-app review · December 2026
+
+| Friction | Change |
+| --- | --- |
+| Finding the machine behind a forwarded port | Search by port, status, machine name or image. Container selection follows the visible results. |
+| Getting from a menu bar job to its output | Open the run directly. Follow or filter the console and copy the run ID. Local log refresh looks up one run instead of enumerating history. |
+| Older jobs waiting on a decision | The first history page retains pending patches and incomplete cleanup. Dashboard links to both. |
+| Connecting a chat or guest | Copy a complete client-specific example in Agent workspaces. Test a profile on the Mac and run the guest-side check from Connect. |
+| Checking cached downloads | Filter by source, ecosystem and finding together. Reopen the last cache report without running a new scan. |
+
 ## Kiln 1.6 workflow review · December 2026
 
 The growth problem showed up most clearly at 960 × 640. In the old layout Local CI held 17 tools before the first repository. Six were visible in a compact window. The sample project selected in the detail pane was below the scroll area. That made running an existing pipeline harder than finding a new feature.

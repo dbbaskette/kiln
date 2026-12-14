@@ -653,6 +653,7 @@ private struct CloneSharing: View {
     @Binding var includeShares: Bool
 
     var body: some View {
+        Text("Saved logins and package access stay with the base. Enable them separately on the clone.").font(.caption).foregroundStyle(.secondary)
         if let shares = store.preferences.machines[source]?.shares, !shares.isEmpty {
             Toggle(isOn: $includeShares) {
                 VStack(alignment: .leading, spacing: 3) {

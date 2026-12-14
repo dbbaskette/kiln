@@ -15,6 +15,8 @@ app_dir="$project_dir/dist/Kiln.app"
 mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
 cp "$bin_dir/Kiln" "$app_dir/Contents/MacOS/Kiln"
+cp "$bin_dir/KilnMCPKey" "$app_dir/Contents/MacOS/KilnMCPKey"
+codesign --force --sign - "$app_dir/Contents/MacOS/KilnMCPKey"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
 bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
 cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
@@ -22,7 +24,7 @@ codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlem
 codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
-cp CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/tart_ci.py CI/packages.py CI/shared.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
+cp CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/connect.sh CI/relay.sh CI/mcp_remote.py CI/tart_ci.py CI/packages.py CI/shared.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
 cp skills/kiln-scan/SKILL.md "$ci_dir/scan.md"
 cp skills/kiln/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
@@ -30,9 +32,9 @@ cp -R CI/Runner/profiles "$ci_dir/Runner/"
 # Icon Composer provides layered appearances plus an .icns fallback for older macOS.
 icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
 trap 'rm -rf "$icon_build_dir"' EXIT
-xcrun actool --compile "$icon_build_dir" --platform macosx \
+(cd / && xcrun actool --compile "$icon_build_dir" --platform macosx \
   --minimum-deployment-target 13.0 --app-icon KilnIcon \
-  --output-partial-info-plist "$icon_build_dir/icon-info.plist" Resources/KilnIcon.icon
+  --output-partial-info-plist "$icon_build_dir/icon-info.plist" "$project_dir/Resources/KilnIcon.icon")
 cp "$icon_build_dir/Assets.car" "$icon_build_dir/KilnIcon.icns" "$app_dir/Contents/Resources/"
 rm -f "$app_dir/Contents/Resources/AppIcon.icns"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
@@ -52,8 +54,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.7.0</string>
-  <key>CFBundleVersion</key><string>29</string>
+  <key>CFBundleShortVersionString</key><string>2.0.0</string>
+  <key>CFBundleVersion</key><string>31</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>

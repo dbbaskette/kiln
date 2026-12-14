@@ -57,6 +57,12 @@ final class ToolBridgeTests: XCTestCase {
         XCTAssertTrue(try call(#"{"id":3,"method":"tools/call","params":{"name":"studio_mock"}}"#).contains("isError"))
         data.revision = "2"
         try JSONEncoder().encode(data).write(to: url, options: .atomic)
+        XCTAssertTrue(try call(request).contains("studio_checks"))
+        data.profiles[0].tools = ["studio_mock"]
+        try JSONEncoder().encode(data).write(to: url, options: .atomic)
+        XCTAssertTrue(try call(request).contains("studio_mock"))
+        data.profiles.removeAll()
+        try JSONEncoder().encode(data).write(to: url, options: .atomic)
         XCTAssertTrue(try call(request).contains(#""tools": []"#))
     }
 }

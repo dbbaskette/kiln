@@ -16,6 +16,8 @@ import time
 import uuid
 
 import tart_ci as ci
+import mcp_remote
+from mcp_remote import VERSIONS
 
 BUILTINS = {
     "studio_observe": "Read the latest environment's bounded metrics and trace timings.",
@@ -39,6 +41,17 @@ def digest(obj):
 
 
 def validate_command(server):
+    ci.check(
+        re.fullmatch("[a-z][a-z0-9_]{0,19}", server["name"])
+        and server["name"] != "studio"
+        and "__" not in server["name"],
+        "Choose a short lowercase server ID.",
+    )
+    ci.keys(server, "name path args tools auth clientID issuer credential")
+    if server["path"].startswith("https://"):
+        mcp_remote.validate(server)
+        return None
+    ci.check(not server.get("auth"), "Credentials require an HTTPS endpoint.")
     path = Path(server["path"])
     ci.check(
         path.is_absolute() and path.is_file() and os.access(path, os.X_OK),
@@ -50,12 +63,6 @@ def validate_command(server):
         and len(args) <= 32
         and all(isinstance(a, str) and len(a) <= 1024 and "\0" not in a for a in args),
         "Use at most 32 arguments.",
-    )
-    ci.check(
-        re.fullmatch("[a-z][a-z0-9_]{0,19}", server["name"])
-        and server["name"] != "studio"
-        and "__" not in server["name"],
-        "Choose a short lowercase server ID.",
     )
     return [str(path), *args]
 
@@ -116,8 +123,24 @@ class Local:
             return msg["result"]
 
 
-def remote(server, name=None, args=None):
+def remote(server, name=None, args=None, token=None):
     command = validate_command(server)
+    if command is None:
+        try:
+            with contextlib.closing(mcp_remote.Remote(server, token)) as rpc:
+                result = discover(rpc, server, name, args)
+                secret = rpc.headers.get("Authorization", "")[7:]
+                ci.check(
+                    not secret or secret not in json.dumps(result),
+                    "Server echoed a protected credential.",
+                )
+                return result
+        except ci.Issue:
+            raise
+        except Exception:
+            raise ci.Issue(
+                "Could not reach the HTTPS server or read its MCP response."
+            ) from None
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
         "LANG": "en_US.UTF-8",
@@ -135,67 +158,77 @@ def remote(server, name=None, args=None):
         ) as proc:
             try:
                 rpc = Local(proc)
-                init = rpc.send(
-                    "initialize",
-                    dict(
-                        protocolVersion="2025-06-18",
-                        capabilities={},
-                        clientInfo=dict(name="Kiln", version="1"),
-                    ),
-                )
-                ci.check(
-                    "tools" in init.get("capabilities", {}), "No MCP tools advertised."
-                )
-                rpc.send("notifications/initialized", {}, True)
-                reply = rpc.send("tools/list", {})
-                tools = reply["tools"]
-                ci.check(
-                    not reply.get("nextCursor")
-                    and isinstance(tools, list)
-                    and 0 < len(tools) <= 100,
-                    "Choose a server with 1–100 tools on one page.",
-                )
-                found = []
-                for t in tools:
-                    ci.check(
-                        re.fullmatch("[A-Za-z0-9_.-]{1,80}", t["name"])
-                        and t["inputSchema"].get("type") == "object",
-                        "Invalid tool name or schema.",
-                    )
-                    found.append(
-                        dict(
-                            name=t["name"],
-                            description=str(t.get("description", ""))[:320],
-                            hash=digest(t),
-                            schema=json.dumps(t["inputSchema"]),
-                        )
-                    )
-                ci.check(
-                    len({t["name"] for t in found}) == len(found),
-                    "Server returned duplicate names.",
-                )
-                if not name:
-                    return found
-                ci.check(
-                    any(t["name"] == name and t in server["tools"] for t in found),
-                    "Tool changed. Review it again.",
-                )
-                reply = rpc.send("tools/call", dict(name=name, arguments=args))
-                ci.check(
-                    isinstance(reply, dict) and isinstance(reply.get("content"), list),
-                    "Invalid MCP result.",
-                )
-                return dict(
-                    content=[
-                        dict(type="text", text=str(r["text"]))
-                        for r in reply["content"]
-                        if r.get("type") == "text"
-                    ],
-                    isError=bool(reply.get("isError")),
-                )
+                return discover(rpc, server, name, args)
             finally:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(proc.pid, signal.SIGKILL)
+
+
+def discover(rpc, server, name, args):
+    init = rpc.send(
+        "initialize",
+        dict(
+            protocolVersion="2025-06-18",
+            capabilities={},
+            clientInfo=dict(name="Kiln", version="1"),
+        ),
+    )
+    ci.check("tools" in init.get("capabilities", {}), "No MCP tools advertised.")
+    rpc.send("notifications/initialized", {}, True)
+    tools, cursor = [], None
+    for _ in range(10):
+        reply = rpc.send("tools/list", {"cursor": cursor} if cursor else {})
+        page = reply["tools"]
+        ci.check(
+            isinstance(page, list) and len(tools) + len(page) <= 100,
+            "Choose a server with up to 100 tools.",
+        )
+        tools.extend(page)
+        cursor = reply.get("nextCursor")
+        if not cursor:
+            break
+        ci.check(
+            isinstance(cursor, str) and len(cursor) <= 4096, "Invalid tools cursor."
+        )
+    ci.check(tools and not cursor, "Expected tools within the first ten pages.")
+    found = []
+    for t in tools:
+        ci.check(
+            re.fullmatch("[A-Za-z0-9_.-]{1,80}", t["name"])
+            and t["inputSchema"].get("type") == "object",
+            "Invalid tool name or schema.",
+        )
+        found.append(
+            dict(
+                name=t["name"],
+                description=str(t.get("description", ""))[:320],
+                hash=digest(t),
+                schema=json.dumps(t["inputSchema"]),
+            )
+        )
+    ci.check(
+        len({t["name"] for t in found}) == len(found),
+        "Server returned duplicate names.",
+    )
+    if not name:
+        return found
+    ci.check(
+        any(t["name"] == name and t in server["tools"] for t in found),
+        "Tool changed. Review it again.",
+    )
+    reply = rpc.send("tools/call", dict(name=name, arguments=args))
+    ci.check(
+        isinstance(reply, dict) and isinstance(reply.get("content"), list),
+        "Invalid MCP result.",
+    )
+    return dict(
+        content=[
+            dict(type="text", text=str(r["text"]))
+            for r in reply["content"]
+            if r.get("type") == "text"
+        ],
+        isError=bool(reply.get("isError")),
+    )
 
 
 def catalog(data):
@@ -227,9 +260,19 @@ def publish(data):
         and len(json.dumps(data).encode()) <= 900000,
         "Use up to 48 profiles and 12 servers within 900 KB.",
     )
+    previous = read()
+    # Missing executables must never trap an existing grant. Only an unchanged
+    # server with a strict subset (or the same set) of grants may skip probing.
+    def grants(model, server):
+        return {(p["id"], p["project"], target, tool, http)
+                for p in model["profiles"] for tool in p["tools"]
+                if tool.startswith(server["name"] + "__")
+                for target in [None] + p["targets"]
+                for http in ([False, True] if p.get("guestHTTP") else [False])}
     seen = set()
     for s in data["servers"]:
-        validate_command(s)
+        if s not in previous["servers"] or not grants(data, s) <= grants(previous, s):
+            validate_command(s)
         ci.check(s["name"] not in seen, "Choose a unique server ID.")
         seen.add(s["name"])
     items = catalog(data)
@@ -237,7 +280,8 @@ def publish(data):
     ids = set()
     names = set()
     for p in data["profiles"]:
-        ci.keys(p, "id name project targets tools")
+        ci.keys(p, "id name project targets tools guestHTTP")
+        ci.check(type(p.get("guestHTTP", False)) is bool, "Invalid HTTP preference.")
         ci.identifier(p["id"])
         ci.check(p["id"] not in ids, "Duplicate profile ID.")
         ids.add(p["id"])
@@ -273,9 +317,8 @@ def publish(data):
     ci.ROOT.mkdir(parents=True, exist_ok=True)
     with (ci.ROOT / "tools.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        previous = read()
         ci.check(
-            previous["revision"] == data["revision"],
+            read()["revision"] == previous["revision"] == data["revision"],
             "Profiles changed. Reload and retry.",
         )
         for s in data["servers"]:
@@ -370,9 +413,7 @@ def respond(grant, method, params):
     if method == "initialize":
         version = params.get("protocolVersion")
         return dict(
-            protocolVersion=version
-            if version in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
-            else "2025-06-18",
+            protocolVersion=version if version in VERSIONS else "2025-06-18",
             capabilities={"tools": {}},
             serverInfo=dict(name="Kiln", version="1"),
         )
@@ -450,6 +491,94 @@ def dispatch(action, params):
         return publish(params)
     if action == "inspect":
         return remote(params)
+    if action == "authorize":
+        server = params["server"]
+        ci.check(
+            validate_command(server) is None
+            and server.get("auth") in ("bearer", "oauth"),
+            "Choose an authenticated remote server.",
+        )
+        data = read()
+        ci.check(data["revision"] == params["revision"], "Reload the server list.")
+        existing = next(
+            (s for s in data["servers"] if s["name"] == server["name"]), None
+        )
+        ci.check(not existing or existing == server, "Choose a unique server ID.")
+        try:
+            token = mcp_remote.check_token(
+                mcp_remote.oauth(server)
+                if server["auth"] == "oauth"
+                else params["token"]
+            )
+            tools = remote(server, token=token)
+            if existing:
+                ci.check(
+                    all(t in tools for t in existing["tools"]),
+                    "Tools changed. Detach affected tools and add the server again.",
+                )
+                with (ci.ROOT / "tools.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    ci.check(
+                        read()["revision"] == params["revision"],
+                        "Reload the server list.",
+                    )
+                    mcp_remote.keychain(server, "update", token)
+                return data
+            server = dict(server, tools=tools, credential=uuid.uuid4().hex)
+            data = dict(data, servers=[*data["servers"], server])
+            mcp_remote.keychain(server, "put", token)
+            try:
+                return publish(data)
+            except Exception:
+                mcp_remote.keychain(server, "delete")
+                raise
+        except ci.Issue:
+            raise
+        except Exception:
+            raise ci.Issue(
+                "Sign-in failed. Check the issuer, client ID, and callback configuration."
+            ) from None
+    if action == "forget-credential":
+        server = params["server"]
+        ci.check(
+            not any(
+                s.get("credential") == server.get("credential")
+                for s in read()["servers"]
+            ),
+            "Remove the server before deleting its credential.",
+        )
+        mcp_remote.keychain(server, "delete")
+        return {}
+    if action == "probe":
+        catalog_data = read()
+        profile = next(
+            (p for p in catalog_data["profiles"] if p["id"] == params["profile"]), None
+        )
+        ci.check(
+            profile and params["target"] in profile["targets"],
+            "Save the assignment before testing.",
+        )
+        grant = scope([params["target"]], profile["project"], catalog_data)
+        ci.check(
+            grant and grant["id"] == profile["id"], "Check the project and assignment."
+        )
+        tools = resolve(grant, catalog_data)
+        for server in catalog_data["servers"]:
+            approved = {
+                k for k in profile["tools"] if k.startswith(server["name"] + "__")
+            }
+            if approved:
+                live = remote(server)
+                current = {
+                    server["name"] + "__" + t["name"]
+                    for t in live
+                    if t in server["tools"]
+                }
+                ci.check(
+                    approved <= current,
+                    "Server tools changed. Review the saved definitions.",
+                )
+        return [t["name"] for t in tools]
     import lab
 
     if action == "observe":

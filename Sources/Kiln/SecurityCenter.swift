@@ -116,7 +116,7 @@ struct SecurityCenter: View {
         }
     }
     private var completed: [CIRun] { history.filter(\.hasScan) }
-    private var selected: CIRun? { completed.first { $0.id == desk.securityRun } ?? completed.first }
+    private var selected: CIRun? { desk.securityRun == nil ? completed.first : completed.first { $0.id == desk.securityRun } }
     private var latestAttempt: CIRun? { history.first }
     private var display: SecurityReport? { desk.preview ? desk.previewSecurity : (loaded == selected?.id ? report : nil) }
     private var running: Bool { desk.scanning || history.contains { $0.active } }
@@ -165,6 +165,9 @@ struct SecurityCenter: View {
                     Spacer()
                     Button("Dismiss") { desk.error = nil }
                 }
+            }
+            if desk.securityRun != nil && selected == nil {
+                Button("Requested scan unavailable · Show latest") { desk.securityRun = nil }
             }
             if running {
                 HStack {

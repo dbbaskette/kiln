@@ -1,0 +1,118 @@
+import SwiftUI
+
+struct RunPreview: Decodable, Identifiable {
+    struct Check: Decodable {
+        let name, platform, image: String
+        let services, secrets: [String]
+    }
+    let memory: Int
+    let checks: [Check]
+    var args = [String]()
+    var id: String { args.joined(separator: "/") }
+    enum CodingKeys: CodingKey { case memory, checks }
+}
+
+struct RunPreviewSheet: View {
+    let plan: RunPreview
+    @ObservedObject var desk: CIDesk
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Review \(plan.args.last?.capitalized ?? "") run", systemImage: "play.circle.fill")
+                .font(.system(.title, design: .rounded).bold())
+            Text("\(plan.memory) MiB Linux peak including VM overhead · Mac memory comes from the base.")
+            ScrollView {
+                ForEach(plan.checks.indices, id: \.self) { i in
+                    let check = plan.checks[i]
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(i + 1). \(check.name)").font(.headline)
+                        Text(check.platform + " · " + check.image).foregroundStyle(.secondary)
+                        if !check.services.isEmpty { Label(check.services.joined(separator: ", "), systemImage: "server.rack") }
+                        if !check.secrets.isEmpty { Label(check.secrets.joined(separator: ", "), systemImage: "key") }
+                    }.padding().frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())
+                }
+            }
+            Text("Networked guests receive a disposable copy including uncommitted files. Only run trusted code.").font(.callout)
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Start run") { dismiss(); desk.command(plan.args, confirmed: true) }.buttonStyle(CIActionStyle())
+            }
+        }.padding(24).frame(width: 520, height: 468)
+    }
+}
+
+struct LiveWorkloads: View {
+    @ObservedObject var store: LibraryStore
+    @ObservedObject var containers: ContainerDesk
+    @ObservedObject var desk: CIDesk
+    let query: String
+    let open: (String) -> Void
+    @Environment(\.scenePhase) private var phase
+    private var machines: [VM] { store.machines.filter { $0.isLocal && $0.Running } }
+    private var guests: [ContainerItem] { containers.items.filter { $0.status.phase.active } }
+    private var jobs: [CIRun] { desk.snapshot.runs.filter { $0.inProgress || $0.needsCleanup } }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("What’s Running", systemImage: "waveform.path.ecg").font(.system(.largeTitle, design: .rounded).bold())
+                    Text("\(machines.count) VMs  ·  \(guests.count) containers  ·  \(jobs.filter(\.inProgress).count) jobs")
+                        .font(.title3.monospacedDigit())
+                    Text("Kiln app \(StudioMemory.footprintMiB ?? 0) MiB  ·  GitHub runner \(desk.snapshot.agent.status)")
+                    HStack {
+                        Button("Resource limits") { open("Resources") }
+                        Button("Network & Ports") { open("network") }
+                    }.buttonStyle(.bordered)
+                }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.colorScheme, .dark).foregroundStyle(.white)
+                    .background(LinearGradient(colors: [.indigo, LibraryTheme.berry], startPoint: .leading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
+                if let error = desk.error { Text(error).foregroundStyle(.orange) }
+                if jobs.isEmpty && guests.isEmpty && machines.isEmpty {
+                    Label("No workloads or pending cleanup found", systemImage: "checkmark.circle").padding()
+                }
+                ForEach(jobs) { job in
+                    row(job.name, job.title + " · " + job.status + " · " + job.duration,
+                        job.estimate, job.needsCleanup ? "exclamationmark.triangle" : "hammer", "job:" + job.id)
+                }
+                ForEach(machines) { vm in
+                    let type = vm.isEmulated ? "QEMU" : store.preferences.machines[vm.key]?.cloneSource.map { "Clone of " + $0 } ?? "Tart"
+                    row(vm.Name, type + " · " + vm.State, store.detailsByName[vm.key]?.Memory, "desktopcomputer", "machine:" + vm.id)
+                }
+                ForEach(guests) { guest in
+                    let ports = guest.spec.ports.map { String($0.host) }.joined(separator: ", ")
+                    row(guest.spec.name, guest.spec.image + (ports.isEmpty ? "" : " · Ports " + ports),
+                        guest.spec.memory, "cube", "workload:" + guest.id.uuidString)
+                }
+                Text("Open a workload to manage it. A job can also appear in the VM list. Memory shows reservations or configured limits, not resident usage.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(22)
+        }.background(LibraryBackdrop())
+        .task(id: phase) {
+            guard !desk.preview else { return }
+            while !Task.isCancelled {
+                await containers.refresh()
+                await desk.refresh()
+                try? await Task.sleep(nanoseconds: phase == .active ? 4_000_000_000 : 25_000_000_000)
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ name: String, _ subtitle: String, _ memory: Int?, _ symbol: String, _ destination: String) -> some View {
+        if (name + " " + subtitle).containsSearchTerms(query) {
+            Button { open(destination) } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: symbol).foregroundStyle(LibraryTheme.berry).font(.title2).frame(width: 32)
+                    VStack(alignment: .leading) {
+                        Text(name).font(.headline)
+                        Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let memory { Text("\(memory) MiB").monospacedDigit() }
+                    Image(systemName: "chevron.right")
+                }.lineLimit(2).padding(14).modifier(LibraryGlassSurface())
+            }.buttonStyle(.plain)
+        }
+    }
+}

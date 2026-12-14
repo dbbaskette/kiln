@@ -48,6 +48,11 @@ struct LibraryImage: Identifiable, Hashable {
     var guestDiskGB: Int? = nil
     var cacheSizeBytes: Int64? = nil
 
+    var searchIndex: String {
+        let aliases = registryTags.map { "\(host)/\(repository):\($0)" }
+        let fields = [preferredReference, subtitle, digest ?? ""] + aliases + cachedReferences
+        return fields.joined(separator: " ")
+    }
     var isPublished: Bool { !registryTags.isEmpty }
     var isCached: Bool { !cachedReferences.isEmpty }
     var name: String { repository.split(separator: "/").last.map(String.init) ?? repository }

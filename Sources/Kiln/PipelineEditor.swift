@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PipelineEditor: View {
+    @EnvironmentObject var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var desk: CIDesk
     let project: CIProject
@@ -16,7 +17,7 @@ struct PipelineEditor: View {
         var config = project.settings
         _security = State(initialValue: config.removeValue(forKey: "security") as? String ?? "off")
         _cache = State(initialValue: config.removeValue(forKey: "cache") as? Bool ?? true)
-        _base = State(initialValue: config.removeValue(forKey: "base") as? String ?? "tanzu-brand-golden-gate-base")
+        _base = State(initialValue: config.removeValue(forKey: "base") as? String ?? "")
         _text = State(initialValue: Self.format(config))
     }
 
@@ -152,7 +153,16 @@ struct PipelineEditor: View {
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("Cache dependencies and allow Package Library access", isOn: $cache)
                 .help("View shared downloads in Manage → Package Library. Other dependency caches are scoped to this project.")
-            HStack { Text("Stopped macOS base"); TextField("Base name", text: $base) }
+            if steps.contains(where: { $0["platform"] as? String == "macos" }) {
+                HStack {
+                    TextField("Stopped macOS base", text: $base)
+                    Menu("Choose base") {
+                        ForEach(store.machines.filter { $0.isTart && !$0.Running && store.operatingSystems[$0.Name] == "darwin" }) { vm in
+                            Button(vm.Name) { base = vm.Name }
+                        }
+                    }.fixedSize()
+                }
+            }
             Divider()
             HStack {
                 Picker("Editor", selection: $advanced) {
@@ -186,10 +196,12 @@ struct PipelineEditor: View {
                     update { config in
                         config["security"] = security
                         config["cache"] = cache
-                        config["base"] = base
+                        if !base.isEmpty { config["base"] = base }
                         desk.save(project.path, text: Self.format(config))
                     }
-                }.buttonStyle(CIActionStyle()).disabled(desk.saving)
+                }.buttonStyle(CIActionStyle()).disabled(desk.saving || steps.isEmpty ||
+                    steps.contains { ($0["guest"] == nil && ($0["run"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+                        ($0["platform"] as? String == "macos" && base.isEmpty) })
             }
         }.padding(22).frame(width: 630, height: 628)
     }
@@ -197,7 +209,7 @@ struct PipelineEditor: View {
     private func step(_ platform: String, _ when: String) {
         update { config in
             var steps = config["steps"] as? [[String: Any]] ?? []
-            var added = ["name": "New check", "run": "echo 'Set a test command' && exit 1", "platform": platform, "when": when]
+            var added = ["name": "New check", "run": "", "platform": platform, "when": when]
             if platform != "macos" { added["image"] = "alpine:3.22" }
             steps.append(added)
             config["steps"] = steps

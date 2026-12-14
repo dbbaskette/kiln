@@ -30,6 +30,43 @@ class LocalTests(unittest.TestCase):
     def pipeline(self):
         return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
 
+    def test_history_preserves_pending_patches_and_direct_log_access(self):
+        ci.write(ci.project_file(self.id), ci.project_for(self.repo, self.config))
+        for index in range(1, 5):
+            item = dict(id=str(index)*32, project=self.id, mode="workspace", status="Passed",
+                        cleaned=True, steps=[], started=index, finished=index+1)
+            if index == 1:
+                item["patch"] = "review"
+            ci.write(ci.ROOT/"runs"/item["id"]/"run.json", item)
+        selected, more = ci.windowed_runs(1)
+        self.assertTrue(more)
+        self.assertEqual([r["started"] for r in selected], [4, 1])
+        self.assertEqual(len(ci.windowed_runs(1, compact=True)[0]), 1)
+        (self.directory/"console.log").write_text("result token=example")
+        with patch.object(ci, "history", side_effect=AssertionError):
+            self.assertEqual(ci.dispatch("inspect", "1"*32, "quick")["log"], "result token=[hidden]")
+            with self.assertRaises(ci.Issue):
+                ci.dispatch("inspect", "9"*32, "quick")
+
+    def test_activity_cache_invalidates_after_run_write(self):
+        job = self.pipeline()
+        job.record.update(status="Passed", finished=10, cleaned=True)
+        job.save()
+        result = ci.activity_page()
+        with patch.object(ci, "history", side_effect=AssertionError):
+            self.assertEqual(ci.activity_page(), result)
+        job.record.update(status="Failed")
+        job.save()
+        self.assertEqual(ci.activity_page()["runs"][0]["status"], "Failed")
+
+    def test_configuration_is_opt_in_and_exclusive(self):
+        request = dict(repository="owner/project", workflow="test.yml", base="macos",
+                       label="test-runner", python="/usr/bin/python3")
+        self.assertTrue(ci.configure_runner(request)["saved"])
+        with self.assertRaises(ci.Issue):
+            ci.configure_runner(request)
+        self.assertFalse(ci.PLIST.exists())
+
     def test_yaml_and_stored_plan_by_path(self):
         config = self.repo / ".tart-ci.yml"
         config.write_text("steps:\n  - name: Verify\n    image: alpine:3.22\n    run: echo test\n")
@@ -161,7 +198,9 @@ class LocalTests(unittest.TestCase):
             run.return_value.returncode = 0
             status = ci.agent_status()
         self.assertFalse(status["live"])
-        self.assertEqual(status["active"], 0)
+        self.assertEqual(status["active"], 1)
+        with patch.object(ci, "agent_status", return_value=status), self.assertRaises(ci.Issue):
+            ci.agent_control("stop")
 
     def test_artifacts_and_exit_status_in_guest_script(self):
         config = dict(self.config, artifacts=["report/"])

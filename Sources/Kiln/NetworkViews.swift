@@ -264,9 +264,10 @@ struct NetworkPanel: View {
         let open: () -> Void
         var shared: Bool { endpoints.contains { $0.binding.shared } || note.hasPrefix("Softnet") }
         func matches(_ query: String) -> Bool {
-            query.isEmpty
-                || ([name, kind, note] + endpoints.map { $0.text + " " + String($0.binding.guest) }).joined(separator: " ").localizedCaseInsensitiveContains(
-                    query)
+            let fields = [name, kind, note, shared ? "shared LAN" : "local"] + endpoints.map {
+                $0.text + " " + String($0.binding.guest)
+            }
+            return fields.joined(separator: " ").containsSearchTerms(query)
         }
     }
 

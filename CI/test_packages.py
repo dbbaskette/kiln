@@ -90,7 +90,7 @@ class PackageTests(unittest.TestCase):
             folder = self.root / "runs" / str(i)
             ci.write(folder / "run.json", dict(project="app", steps=[dict(findings=1, finished=10+i)]))
             ci.write(folder / "results/01/findings.json",
-                     [dict(package="@org/demo", installed=version, severity="HIGH", rule="CVE-test")])
+                     [dict(package="@org/demo", purl="pkg:npm/%40org/demo@" + version, installed=version, severity="HIGH", rule="CVE-test")])
             row, = packages.inventory(self.root)["packages"]
             self.assertEqual(row["matches"], ["HIGH · CVE-test"] if i != 1 else [])
             self.assertEqual((row["name"], row["version"], row["bytes"]), ("@org/demo", "1.0.0", 7))

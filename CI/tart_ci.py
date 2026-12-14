@@ -32,7 +32,9 @@ TARGET = f"gui/{os.getuid()}/{LABEL}"
 PLIST = HOME / "Library/LaunchAgents" / (LABEL + ".plist")
 GIT = ["/usr/bin/git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 SLOTS = ("quick", "full", "release")
-BASE = "tanzu-brand-golden-gate-base"
+BASE = os.environ.get("TART_CI_BASE") or ("tanzu-brand-golden-gate-base" if
+    (Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms/tanzu-brand-golden-gate-base/config.json").is_file()
+    else "macos-base")
 MOUNTS = "/Volumes/My Shared Files"
 LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "requirements.txt", "requirements-dev.txt",
          "uv.lock", "poetry.lock", "go.sum", "go.mod", "pom.xml", "gradle.lockfile", "Cargo.lock", "Package.resolved")
@@ -65,6 +67,8 @@ def write(path, obj):
     temp = path.with_name("." + uuid.uuid4().hex)
     temp.write_text(json.dumps(obj, indent=2) + "\n")
     temp.replace(path)
+    if path.name == "run.json" and path.parent.parent == ROOT / "runs":
+        (ROOT / ".activity-generation").touch()
 
 
 def tail(file, size=32000):
@@ -196,6 +200,8 @@ def validate(config):
             relative(step["guest"])
         else:
             string(step["run"])
+            check(step["run"].strip() and step["run"].strip() != "echo 'Set a test command' && exit 1",
+                  "Enter a real test command before saving.")
         if platform != "macos":
             string(step.get("image"))
             number(step.get("cpus", 2), 1, 8)
@@ -291,6 +297,19 @@ def plan(config, mode):
     return chosen
 
 
+def reservation(steps, services):
+    # Apple Containerization 0.60.0 reserves 128 MiB per VM above the workload limit.
+    services = sum(128 + s.get("memory", 512) for s in services.values())
+    # Service guests stay up from their first use until cleanup. Checks run serially.
+    live = estimate = 0
+    for step in steps:
+        if step.get("services", True):
+            live = services
+        size = 0 if step.get("platform") == "macos" else 128 + step.get("memory", 1024)
+        estimate = max(estimate, live + size)
+    return estimate
+
+
 def scan_step():
     return dict(name="Trivy security scan", image="aquasec/trivy:0.77.0", memory=2048,
                 services=False, scan=True, run="trivy fs --cache-dir /cache/db --no-progress "
@@ -323,6 +342,7 @@ def read_findings(path, bom=None):
                 line = item.get("StartLine") if group == "Secrets" else None
                 findings.append(dict(rule=item[key], severity=item["Severity"], target=target.get("Target",""),
                                      package=item.get("PkgName",""), installed=item.get("InstalledVersion",""),
+                                     purl=(item.get("PkgIdentifier") or {}).get("PURL", ""),
                                      fixed=item.get("FixedVersion",""), **({"line": line} if line else {})))
     return findings
 
@@ -989,19 +1009,43 @@ def agent_status():
     installed = PLIST.is_file()
     loaded = installed and sp.run(["/bin/launchctl", "print", TARGET], capture_output=True, timeout=5).returncode == 0
     config = load(AGENT / "app/config.json", {})
-    fresh = time.time() - state.get("updated_at", 0) < max(120, 3 * config.get("poll_seconds", 30))
+    fresh = 0 <= time.time() - state.get("updated_at", 0) < max(120, 3 * config.get("poll_seconds", 30))
     live = loaded and fresh and not state.get("stopping")
     return dict(installed=installed, loaded=loaded, live=live, updated=state.get("updated_at"),
-                active=len(state.get("active", [])) if live else 0, capacity=config.get("max_vms", 1),
+                active=len(state.get("active", [])) if loaded else 0, capacity=config.get("max_vms", 1),
                 error=redact(str(state.get("error") or "")) if live else "",
                 projects=[dict(name=p["repository"], workflows=p["workflows"],
                                platforms=list(p["platforms"])) for p in config.get("projects", [])])
 
 
+def configure_runner(request):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "Runner"))
+    import configuration
+    keys(request, "repository workflow base label python")
+    repo = string(request["repository"])
+    check(configuration.REPOSITORY.fullmatch(repo), "Enter owner/repository.")
+    folder = AGENT
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "config.json"
+    check(not (folder / "app/config.json").exists(), "Edit your existing allowlist first.")
+    project = dict(id="private-project", repository=repo, owner=repo.split("/")[0],
+                   workflows=[request["workflow"]], events=["workflow_dispatch"],
+                   platforms=dict(macos=dict(base=request["base"], label=request["label"],
+                                              python=request["python"], profile="basic")))
+    spec = dict(version=1, max_vms=1, poll_seconds=30, idle_seconds=120, job_seconds=2100, projects=[project])
+    with tempfile.TemporaryDirectory(dir=folder) as staging:
+        file = Path(staging) / "config.json"
+        write(file, spec)
+        configuration.load(file)
+        check(not target.exists(), "Edit your existing allowlist first.")
+        os.link(file, target)
+    return dict(saved=True)
+
+
 def agent_control(action):
     info = agent_status()
     if action == "stop":
-        check(info["loaded"] and info["active"] == 0, "Wait for active runners to finish.")
+        check(info["live"] and not info["error"] and info["active"] == 0, "Wait for a healthy idle runner heartbeat.")
         sp.run(["/bin/launchctl", "disable", TARGET], check=True)
         sp.run(["/bin/launchctl", "bootout", TARGET], check=True)
     elif action == "start":
@@ -1115,6 +1159,31 @@ def recover(directory):
         return record
 
 
+def activity_page(limit=16):
+    # Persist only the bounded summary between the menu's short-lived clients.
+    # Rebuild after writes, interrupted worker leases or external runner changes.
+    generation = ROOT / ".activity-generation"
+    cache = ROOT / ".activity-page"
+    def token():
+        return [p.stat().st_mtime_ns if p.exists() else 0 for p in
+                (generation, ROOT / "runs", AGENT / "state/status.json")]
+    before = token()
+    try:
+        saved = load(cache)
+        if (saved and saved["token"] == before and saved["limit"] == limit
+                and 0 <= time.time() - saved["time"] < 60
+                and all(leased(ROOT / "runs" / identifier(r["id"])) for r in saved["page"]["runs"]
+                        if r["status"] in ("Running", "Queued", "Cleaning"))):
+            return saved["page"]
+    except (KeyError, ValueError, TypeError, OSError, Issue):
+        pass
+    runs, more = windowed_runs(limit, compact=True)
+    page = dict(runs=runs, more=more)
+    if before == token():
+        write(cache, dict(limit=limit, token=before, time=time.time(), page=page))
+    return page
+
+
 def windowed_runs(limit, compact=False):
     """Keep all live runs, a page of history and the latest result for each saved project."""
     import heapq
@@ -1138,6 +1207,8 @@ def windowed_runs(limit, compact=False):
         if compact:
             continue
         # Older failures needing cleanup and latest reports must remain actionable.
+        if run.get("patch"):
+            latest[("patch", run["id"])] = run
         if run.get("cleaned") is False:
             latest[("cleanup", run["id"])] = run
         if pid in projects or pid == "0" * 32:
@@ -1216,10 +1287,21 @@ def dispatch(command, value, mode):
                 shutil.rmtree(directory)
         return dict(cleared=True)
     if command == "inspect":
-        for item in history():
+        # The log tail refreshes every few seconds. Avoid rescanning unrelated runs.
+        if re.fullmatch(r"[a-f0-9]{32}", value):
+            directory = ROOT / "runs" / value
+            record = directory / "run.json"
+            check(not directory.is_symlink() and not record.is_symlink()
+                  and load(record, {}).get("id") == value, "Run no longer available.")
+            entries = (dict(id=value, directory=directory),)
+        else:
+            entries = external_history()
+        for item in entries:
             if item["id"] == value:
                 folder = Path(item["directory"])
                 for filename in ("console.log", "runner.log", "guest-console.log", "bootstrap.log", "tart.log", "run.txt"):
+                    if (folder / filename).is_symlink():
+                        continue
                     log = tail(folder / filename)
                     if log:
                         return dict(log=redact(log))
@@ -1227,8 +1309,7 @@ def dispatch(command, value, mode):
         raise Issue("Run no longer available.")
     if command == "status":
         if value == "activity":
-            runs, more = windowed_runs(16, compact=True)
-            return dict(runs=runs, more=more)
+            return activity_page()
         projects = [load(p) for p in (ROOT / "projects").glob("*.json")]
         for project in projects:
             project["text"] = json.dumps(project["config"], indent=2, ensure_ascii=False)
@@ -1239,16 +1320,18 @@ def dispatch(command, value, mode):
         return dict(projects=sorted(projects, key=lambda p: p["name"].lower()),
                     runs=runs, more=more, agent=agent_status())
     if command == "agent":
+        if value == "configure":
+            return configure_runner(json.load(sys.stdin))
         check(value in ("status","start","stop","install"), "Choose status, install, start or stop.")
         return agent_control(value)
     if command == "detect":
-        repo = Path(value).resolve()
+        repo = project_root(value)
         try:
             config = detect(repo)
         except Issue as error:
             if (repo / ".tart-ci.yml").exists() or not str(error).startswith("No tests"):
                 raise
-            config = dict(steps=[dict(name="Replace with your test", image="alpine:3.22", run="echo 'Set a test command' && exit 1")])
+            return dict(id=project_id(repo), name=repo.name, path=str(repo), text=json.dumps(dict(steps=[dict(name="Your first test", image="alpine:3.22", run="")])))
         return project_for(repo, config)
     if command == "add":
         repo = Path(value).resolve()
@@ -1305,6 +1388,13 @@ def dispatch(command, value, mode):
         return max(items, key=lambda r: r["started"])
     if command == "plan":
         return plan(project["config"], mode)
+    if command == "preview":
+        steps = plan(project["config"], mode)
+        services = project["config"].get("services", {})
+        return dict(memory=reservation(steps, services), checks=[
+            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("image",project["config"].get("base",BASE)),
+                 services=sorted(services) if s.get("services", True) else [], secrets=sorted(s.get("secrets", {})))
+            for s in steps])
     if command == "run":
         check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
         plan(project["config"], mode)
@@ -1341,7 +1431,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="status verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

@@ -117,6 +117,12 @@ class SecurityTests(unittest.TestCase):
         for change in [dict(installed="2"), dict(severity="CRITICAL"), dict(target="other")]:
             self.assertNotEqual(key, security.identify([dict(row, **change)]).keys())
 
+    def test_coverage_distinguishes_ecosystems(self):
+        bom = security.inventory_bom([dict(kind=k, name="ambiguous", version="1") for k in ("npm","pip")])
+        with self.assertRaises(ci.Issue):
+            security.verify_coverage(dict(Results=[dict(Packages=[dict(Name="ambiguous", Version="1",
+                Identifier=dict(PURL="pkg:npm/ambiguous@1"))])]), bom)
+
     def test_cache_scan_verifies_coverage_and_never_mounts_package_data(self):
         inventory = [dict(kind="npm", name="@scope/lib", version="1.0.0"),
                      dict(kind="Maven", name="org.example:lib", version="2.0")]
@@ -129,7 +135,7 @@ class SecurityTests(unittest.TestCase):
             self.assertTrue(all("public-" not in m["host"] for m in mounts))
             self.assertEqual(["bom.json"], [f.name for f in Path(mounts[0]["host"]).iterdir()])
             ci.write(output / "trivy.json", dict(ArtifactType="cyclonedx", Results=[dict(
-                Packages=[dict(Name=p["name"], Version=p["version"]) for p in inventory])]))
+                Packages=[dict(Name=p["name"], Version=p["version"], Identifier=dict(PURL=p["purl"])) for p in bom["components"]])]))
         with patch.object(ci.package_library(), "inventory", return_value=dict(packages=inventory)):
             with patch.object(ci.Pipeline, "run_container", side_effect=fake):
                 result = ci.dispatch("scan-cache", "", "quick")

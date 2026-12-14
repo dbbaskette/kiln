@@ -713,7 +713,7 @@ def review(action, uid, digest):
     with (directory / "lease").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         record = ci.load(directory / "run.json")
-        ci.check(record.get("execution") == "isolated" and record.get("patch") and record.get("cleaned"),
+        ci.check((record.get("execution") == "isolated" or record.get("detail") == "Dependency Doctor · Tests passed") and record.get("patch") and record.get("cleaned"),
                  "No pending patch.")
         path = directory / "review.patch"
         data = patch_bytes(path)

@@ -502,7 +502,19 @@ class Verify(ci.Pipeline):
             raise ci.Cancelled("Parent cancelled.")
 
     def planned_steps(self):
-        return self.plan
+        steps = [] if self.just_review else ci.plan(self.config, "full")
+        if not self.just_review:
+            if self.options["benchmark"]:
+                first = next((s for s in steps if not s.get("scan") and not s.get("guest")), None)
+                ci.check(first, "Benchmark needs a normal pipeline step.")
+                benchmark=dict(first, name="Benchmark", run=self.options["benchmark"])
+                benchmark.pop("secrets",None)
+                steps.append(benchmark)
+            if self.options["visual"] and self.options["browser"]:
+                steps.append(browser_step(self.options))
+            if self.options["visual"] and self.options["native"]:
+                steps.append(dict(name="Native screenshots", platform="macos", run=self.options["native"]))
+        return steps
 
     def execute(self):
         reviewer = self.options["reviewer"]
@@ -555,18 +567,7 @@ class Verify(ci.Pipeline):
         ):
             self.watch()
             self.step_offset = len(self.record["steps"])
-            self.plan = [] if self.just_review else ci.plan(self.config, "full")
-            if not self.just_review:
-                if self.options["benchmark"]:
-                    first = next((s for s in self.plan if not s.get("scan") and not s.get("guest")), None)
-                    ci.check(first, "Benchmark needs a normal pipeline step.")
-                    benchmark=dict(first, name="Benchmark", run=self.options["benchmark"])
-                    benchmark.pop("secrets",None)
-                    self.plan.append(benchmark)
-                if self.options["visual"] and self.options["browser"]:
-                    self.plan.append(browser_step(self.options))
-                if self.options["visual"] and self.options["native"]:
-                    self.plan.append(dict(name="Native screenshots", platform="macos", run=self.options["native"]))
+            self.plan = self.planned_steps()
             self.record["steps"].extend(
                 dict(name=s["name"], platform=s.get("platform", "arm64"), status="Waiting") for s in self.plan
             )

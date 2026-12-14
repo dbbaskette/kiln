@@ -81,6 +81,9 @@ final class LibraryStore: ObservableObject {
     init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard) {
         self.pcStorage = pcStorage
         self.artworkLibrary = artworkLibrary
+        if PreferenceFile.needsRepair {
+            errorMessage = "Some settings are unreadable. Library edits are paused to protect library.json. Restore a known good backup in ~/Library/Application Support/Tart Library."
+        }
     }
 
     @Published var loginVM: VM?
@@ -98,7 +101,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func signIn(_ vm: VM, waitForAgent: Bool = false) {
-        guard vm.isTart, vm.Running, !signingIn.contains(vm.Name) else { return }
+        guard checkIdentity(vm.Name), vm.isTart, vm.Running, !signingIn.contains(vm.Name) else { return }
         do {
             guard let id = preferences.machines[vm.key]?.credentialID,
                   let credentials = try GuestCredentialStore.load(id: id) else { loginVM = vm; return }
@@ -143,6 +146,7 @@ final class LibraryStore: ObservableObject {
 
     /// By name, for a VM created moments ago that the library hasn't listed yet.
     func saveGuestLogin(_ credentials: GuestCredentials, forName name: String) throws {
+        guard checkIdentity(name) else { throw ContainerIssue("Review the machine identity first.") }
         guard credentials.isValid else { throw GuestLogin.LoginError(message: "Enter a valid guest username and a nonempty password without line breaks.") }
         var settings = preferences.machines[name] ?? VMPreferences()
         // Editing a clone's login must not change its base or siblings.
@@ -150,14 +154,16 @@ final class LibraryStore: ObservableObject {
         let id = shared ? UUID().uuidString : (settings.credentialID ?? UUID().uuidString)
         try GuestCredentialStore.save(credentials, id: id)
         settings.credentialID = id
+        settings.machineIdentity = Self.identity(name)
         preferences.machines[name] = settings
         try PreferenceFile.save(preferences)
     }
 
     func useGuestLogin(from source: String, for vm: VM) throws {
-        guard let id = preferences.machines[source]?.credentialID else { return }
+        guard checkIdentity(source), checkIdentity(vm.Name), let id = preferences.machines[source]?.credentialID else { return }
         var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.credentialID = id
+        settings.machineIdentity = Self.identity(vm.Name)
         preferences.machines[vm.key] = settings
         try PreferenceFile.save(preferences)
     }
@@ -166,7 +172,8 @@ final class LibraryStore: ObservableObject {
         guard let id = preferences.machines[vm.key]?.credentialID else { return }
         preferences.machines[vm.key]?.credentialID = nil
         try PreferenceFile.save(preferences)
-        if !preferences.machines.values.contains(where: { $0.credentialID == id }) {
+        if !preferences.machines.values.contains(where: { $0.credentialID == id }),
+           preferences.pendingAccess?.values.contains(where: { $0.credentialID == id }) != true {
             try GuestCredentialStore.delete(id: id)
         }
     }
@@ -309,6 +316,9 @@ final class LibraryStore: ObservableObject {
     func apply(_ snapshot: InventorySnapshot) {
         if snapshot != appliedSnapshot {
             appliedSnapshot = snapshot
+            for vm in snapshot.machines where vm.isTart && preferences.machines[vm.key] != nil && preferences.machines[vm.key]?.machineIdentity != Self.identity(vm.Name) {
+                _ = checkIdentity(vm.Name)
+            }
             if pcs != snapshot.pcs { pcs = snapshot.pcs }
             if machines != snapshot.machines { machines = snapshot.machines }
             if operatingSystems != snapshot.operatingSystems { operatingSystems = snapshot.operatingSystems }
@@ -690,22 +700,26 @@ final class LibraryStore: ObservableObject {
     func sendFile(to vm: VM) {
         guard vm.isTart, vm.Running, !isBusy else { return }
         let panel = NSOpenPanel()
-        panel.message = "Send one file to the guest agent’s Tart Inbox folder. Existing files are kept."
+        panel.message = "Send regular files to the guest’s Tart Inbox. Existing files are kept."
+        panel.allowsMultipleSelection = true
         panel.prompt = "Send to \(vm.Name)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK else { return }
+        let files = panel.urls
         busyCount += 1
-        beginOperation("Send \(url.lastPathComponent) to \(vm.Name)", stage: "Transferring…")
+        beginOperation("Send \(files.count) files to \(vm.Name)", stage: "Transferring…")
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                GuestTransfer.send(url, to: vm.Name)
-            }.value
-            busyCount -= 1
-            record(result)
-            updateOperationOutput(result.output)
-            finishOperation(result.succeeded)
-            if !result.succeeded {
-                errorMessage = "Couldn’t send the file. Check that the Tart Guest Agent is running.\n\(result.output)"
+            var failures = 0
+            for (index, url) in files.enumerated() {
+                updateOperationOutput("\(index + 1) of \(files.count) · \(url.lastPathComponent)")
+                let result = await Task.detached(priority: .userInitiated) {
+                    GuestTransfer.send(url, to: vm.Name)
+                }.value
+                record(result)
+                if !result.succeeded { failures += 1 }
             }
+            busyCount -= 1
+            finishOperation(failures == 0)
+            if failures > 0 { errorMessage = "\(failures) of \(files.count) transfers failed. See Activity for details." }
         }
     }
 
@@ -729,6 +743,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func startNamedVM(_ name: String, headless: Bool = false, recovery: Bool = false, provisioning: GuestProvisioning? = nil) {
+        guard checkIdentity(name) else { return }
         let settings = preferences.machines[name] ?? VMPreferences()
         do {
             if let problem = settings.unavailableAttachment { errorMessage = problem; return }
@@ -749,7 +764,7 @@ final class LibraryStore: ObservableObject {
             let bindings = try PortBinding.plan(recovery ? [] : options.forwards)
             try PortBinding.checkAvailable(bindings)
             let sharing = options.sharedPackages && !recovery && provisioning == nil
-            let session = bindings.isEmpty && !sharing ? nil : VMPortSession()
+            var session = bindings.isEmpty && !sharing ? nil : VMPortSession()
             if sharing {
                 guard options.network == .shared, !options.suspendable,
                       !settings.shares.contains(where: { $0.name == "KilnPackages" }) else {
@@ -768,6 +783,10 @@ final class LibraryStore: ObservableObject {
                 }
                 bridge = session
                 args.insert(contentsOf: ["--dir", "StudioMCP:" + session.directory.path], at: args.count-1)
+            }
+            if let bridge, bridge.wantsHTTP, options.network == .shared {
+                if session == nil { session = VMPortSession() }
+                session?.tools = bridge
             }
             run(args, bridge:bridge, portSession: session, onLaunch: { [self] pid in
                 if let session {
@@ -816,6 +835,10 @@ final class LibraryStore: ObservableObject {
     func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if machines.contains(where: { $0.isTart && $0.Name == trimmedSource }), !checkIdentity(trimmedSource) {
+            completion?(false)
+            return
+        }
         if mode == .stacked, let localVM = machines.first(where: { $0.isTart && $0.Name == trimmedSource }) {
             cloneLocalStacked(localVM, as: name, includeShares: includeShares, completion: completion)
             return
@@ -832,6 +855,7 @@ final class LibraryStore: ObservableObject {
                 self.preferences.machines[target] = base.cloneSettings(
                     source: source, pinnedImage: mode == .stacked && source.contains("@sha256:") ? source : nil,
                     includeShares: includeShares)
+                self.preferences.machines[target]?.machineIdentity = Self.identity(target)
                 self.revealName = target
                 guard self.savePreferences() else { completion?(false); return }
             }
@@ -1025,6 +1049,7 @@ final class LibraryStore: ObservableObject {
             let base = preferences.machines[vm.key] ?? VMPreferences()
             preferences.machines[target] = base.cloneSettings(
                 source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
+            preferences.machines[target]?.machineIdentity = Self.identity(target)
             revealName = target
             guard savePreferences() else { return }
             success = true
@@ -1071,6 +1096,7 @@ final class LibraryStore: ObservableObject {
         run(["rename", vm.Name, target]) { success in
             if success {
                 self.preferences.machines[target] = self.preferences.machines.removeValue(forKey: vm.Name)
+                self.preferences.machines[target]?.machineIdentity = Self.identity(target)
                 for (name, var settings) in self.preferences.machines where settings.cloneSource == vm.Name {
                     settings.cloneSource = target
                     self.preferences.machines[name] = settings
@@ -1096,6 +1122,7 @@ final class LibraryStore: ObservableObject {
         run(["delete", vm.Name]) { success in
             if success {
                 let previous = self.preferences.machines.removeValue(forKey: vm.Name)
+                self.preferences.pendingAccess?[vm.Name] = nil
                 if self.savePreferences() {
                     self.artworkLibrary.removeIfUnused(previous?.artworkID, in: self.preferences)
                 }
@@ -1152,6 +1179,11 @@ final class LibraryStore: ObservableObject {
 
     private func persistMachine(_ value: VMPreferences, for vm: VM) -> Bool {
         let previous = preferences.machines[vm.key]
+        var value = value
+        if vm.isTart {
+            guard checkIdentity(vm.Name) else { return false }
+            value.machineIdentity = Self.identity(vm.Name)
+        }
         preferences.machines[vm.key] = value
         guard savePreferences() else { preferences.machines[vm.key] = previous; return false }
         return true
