@@ -84,12 +84,24 @@ enum BaseSource: String, CaseIterable, Identifiable {
     default: return URL(string: "https://tart.run/quick-start/")!
     }
   }
+  static let macVersions = ["Golden Gate", "Tahoe", "Sequoia", "Sonoma"]
+
+  static func preferredVersion(host: Int) -> String {
+    switch host {
+    case 27...: return "Golden Gate"
+    case 26: return "Tahoe"
+    case 15: return "Sequoia"
+    default: return "Sonoma"
+    }
+  }
+
   func image(_ os: String) -> String {
     switch self {
     case .ubuntu, .debian: return "ghcr.io/cirruslabs/" + rawValue.lowercased() + ":latest"
     case .xcode, .mac, .vanilla:
       let variant = self == .mac ? "base" : self == .xcode ? "xcode" : "vanilla"
-      return "ghcr.io/cirruslabs/macos-\(os.lowercased())-\(variant):latest"
+      let slug = os.lowercased().replacingOccurrences(of: " ", with: "-")
+      return "ghcr.io/cirruslabs/macos-\(slug)-\(variant):latest"
     default: return ""
     }
   }
@@ -103,7 +115,7 @@ struct BaseChoice: Identifiable {
 
 struct BaseGallery: View {
   @EnvironmentObject var store: LibraryStore
-  @State private var version = "Tahoe"
+  @State private var version = BaseSource.preferredVersion(host: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
   @State private var choice: BaseChoice?
   @State private var tab = "Browse"
   @State private var query = ""
@@ -129,7 +141,9 @@ struct BaseGallery: View {
               subtitle: "Install a system or clone a prepared VM.", art: .fuji)
             HStack {
               Picker("Cirrus Labs macOS", selection: $version) {
-                ForEach(["Tahoe", "Sequoia", "Sonoma"], id: \.self) { Text($0) }
+                ForEach(BaseSource.macVersions, id: \.self) { name in
+                  Text(name == "Golden Gate" ? "Golden Gate (27)" : name).tag(name)
+                }
               }.fixedSize()
               Spacer()
               Link("All Tart images ↗", destination: BaseSource.mac.link)
@@ -138,7 +152,9 @@ struct BaseGallery: View {
               "Prepared images can use public default passwords. Change them before sharing. Apple installers use the latest compatible release by default."
             ).font(.callout).foregroundStyle(.secondary)
             let matches = BaseSource.allCases.filter {
-              ($0.rawValue + " " + $0.provider + " " + $0.image(version)).containsSearchTerms(query)
+              let image = $0.image(version)
+              let aliases = image.contains("macos-golden-gate-") ? " Golden Gate GoldenGate macOS 27" : ""
+              return ($0.rawValue + " " + $0.provider + " " + image + aliases).containsSearchTerms(query)
             }
             if matches.isEmpty {
               Text("No matching base. Try macOS, Ubuntu or OCI.").foregroundStyle(.secondary)

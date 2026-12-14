@@ -9,7 +9,7 @@ Use **⌘K** anywhere in Kiln to find the tools below. Catalog requests happen a
 **VMs → Discover VMs** offers two ways to start.
 
 - Install macOS using the latest compatible restore image or a local IPSW from [Apple](https://developer.apple.com/download/). For Linux, use the [Ubuntu ARM64 installer](https://ubuntu.com/download/server/arm).
-- Clone a prepared [Tart image](https://tart.run/quick-start/). Choose a macOS base, vanilla image, or Xcode image. The picker also includes Ubuntu, Debian, and a custom OCI reference. Review the tag and choose standalone or stacked in the creation sheet. A tag can change over time. Pin a digest when reproducibility matters.
+- Clone a prepared [Tart image](https://tart.run/quick-start/). Choose Golden Gate (macOS 27), Tahoe, Sequoia or Sonoma in the Cirrus Labs picker, then select a base, vanilla or Xcode image. The picker also includes Ubuntu, Debian, and a custom OCI reference. Review the tag and choose standalone or stacked in the creation sheet. A tag can change over time. Pin a digest when reproducibility matters.
 
 Prepared images may have well-known login credentials. Change those before sharing access or signing into services.
 

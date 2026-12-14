@@ -10,6 +10,17 @@ final class DiscoverTests: XCTestCase {
     return root
   }
 
+  func testGoldenGatePreparedImages() {
+    let version = BaseSource.preferredVersion(host: 27)
+    XCTAssertEqual(version, "Golden Gate")
+    XCTAssertTrue(BaseSource.macVersions.contains(version))
+    XCTAssertEqual(BaseSource.preferredVersion(host: 26), "Tahoe")
+    XCTAssertEqual(BaseSource.preferredVersion(host: 15), "Sequoia")
+    for (source, variant) in [(BaseSource.mac, "base"), (.vanilla, "vanilla"), (.xcode, "xcode")] {
+      XCTAssertEqual(source.image(version), "ghcr.io/cirruslabs/macos-golden-gate-\(variant):latest")
+    }
+  }
+
   func testCatalogKeepsRestoreImagesSeparateFromClones() {
     XCTAssertEqual(BaseSource.apple.image("Tahoe"), "")
     XCTAssertEqual(BaseSource.linux.image("Tahoe"), "")
