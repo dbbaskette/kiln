@@ -287,7 +287,6 @@ final class GalleryPreviewTests: XCTestCase {
     }
 
     @MainActor
-    @MainActor
     private func render(_ content: some View, size: CGSize, dark: Bool, output: URL) async throws {
         let view = NSHostingView(rootView: content)
         view.frame = NSRect(origin: .zero, size: size)
