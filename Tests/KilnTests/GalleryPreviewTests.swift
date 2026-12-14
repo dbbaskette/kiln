@@ -9,6 +9,18 @@ final class GalleryPreviewTests: XCTestCase {
             throw XCTSkip("Provide a preview output path to render")
         }
         _ = NSApplication.shared
+        // Measure AppKit's actual control frames instead of assuming a fixed traffic light inset.
+        let chrome = NSWindow(contentRect: NSRect(x:0,y:0,width:960,height:640),
+                              styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],
+                              backing:.buffered,defer:false)
+        chrome.toolbar = NSToolbar(identifier: "KilnGalleryTest")
+        chrome.toolbarStyle = .unified
+        chrome.contentView?.superview?.layoutSubtreeIfNeeded()
+        let rightmost = try XCTUnwrap(chrome.standardWindowButton(.zoomButton))
+        let edge = rightmost.convert(rightmost.bounds, to: nil).maxX
+        XCTAssertGreaterThan(edge, 0)
+        XCTAssertGreaterThanOrEqual(StudioRail.width - edge, 8)
+        print("Native window controls right edge \(edge) pt, rail \(StudioRail.width) pt")
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -115,9 +127,11 @@ final class GalleryPreviewTests: XCTestCase {
         ci.snapshot.runs.insert(CIRun(id:"3a5f39",project:"Kiln",name:"Kiln",mode:"verify",status:"Failed",
             directory:"",started:1797000010,finished:1797000088,cleaned:true,commit:"f1ab307c",
             fingerprint:"d8379f2a41667",verification:evidence,steps:checks),at:0)
+        try await render(BaseGallery().padding().background(LibraryBackdrop()).environmentObject(store),size:CGSize(width:750,height:680),dark:false,
+                         output:file.appendingPathExtension("discover.png"))
         let palette = StudioPalette(desk: ci, select: { _ in }).background(LibraryBackdrop())
         try await render(palette, size: CGSize(width:508,height:445),dark:false,output:file.appendingPathExtension("palette.png"))
-        for page in ["templates","stacks","verify","Dashboard","secrets","mcp","lab","Environments","Resources","Mock","Detective","Gateway","Data services","Checkpoints","Dependencies","Performance","Artifacts","github"] {
+        for page in ["skill-library","kits","templates","stacks","verify","Dashboard","secrets","mcp","lab","Environments","Resources","Mock","Detective","Gateway","Data services","Checkpoints","Dependencies","Performance","Artifacts","github"] {
             ci.visit(page,project:"Kiln")
             for narrow in [false,true] {
                 let size = narrow ? CGSize(width:960,height:640) : CGSize(width:1280,height:820)
@@ -190,7 +204,7 @@ final class GalleryPreviewTests: XCTestCase {
                 .frame(width: size.width, height: size.height)
             try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "agents-small.png" : "agents.png"))
         }
-        let ciEditor = PipelineEditor(desk: ci, project: projects[0]).tint(LibraryTheme.berry).background(LibraryBackdrop())
+        let ciEditor = PipelineEditor(desk: ci, project: projects[0]).environmentObject(store).tint(LibraryTheme.berry).background(LibraryBackdrop())
         try await render(ciEditor, size: CGSize(width: 630, height: 628), dark: false, output: file.appendingPathExtension("pipeline.png"))
 
         let desk = ContainerDesk()

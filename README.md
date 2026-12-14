@@ -91,6 +91,17 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 **[Explore Stacks](docs/stacks.md)** · [Compose compatibility](docs/stacks.md#what-works-in-21) · [CLI and CI examples](docs/stacks.md#cli-local-ci-and-assistants)
 
+## Discover in Kiln 2.2
+
+**Start with a base. Give it the tools you use. Keep the recipe.**
+
+- **VMs → Discover VMs** offers Apple restores, prepared Tart images, and a Mac builder. Review the provisioning script and turn a clean clone into a reusable developer Mac.
+- **Containers → Images** lets you browse Docker Hub tags, compare Linux architectures and sizes, and send an image straight to a kit.
+- **Agents → Skill Library** brings public and local skills together. Read the files, test a script in a disposable guest, then assign a pinned profile to Claude Code, Codex, a VM, or a container.
+- **Stacks → Development Kits** suggests a runtime from your project. Add a database, a disposable VM, and optional read-only skills. Save a reviewable `kiln-kit.yaml` alongside your code.
+
+[Build your first kit and learn how sharing works](docs/discover.md)
+
 ## New in Kiln 2.0
 
 - **Manage → What’s Running** brings active VMs, containers, jobs and pending cleanup into one view. Open any row to manage it.
@@ -101,7 +112,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.1.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.1.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/Kiln-2.1.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/Kiln-2.1.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/SHA256SUMS)
+**[Download Kiln 2.2.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.2.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/Kiln-2.2.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/Kiln-2.2.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 

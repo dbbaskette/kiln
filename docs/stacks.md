@@ -112,7 +112,7 @@ steps:
 
 This step runs in Full CI, Release Test, Hybrid checks at the same level, and Kiln Verify. A review-only run skips checks. Use a single guest for an Isolated coding session. Verify can apply the resulting patch to its private test checkout and run this step there.
 
-Use a prebuilt stack with exitFrom. Each attempt uses its own disposable copy of the proposed files, fresh volumes and dynamic local ports. CI stacks reject local builds, MCP, packages and Keychain bindings. Approve specific clean test bases in the saved step with bases: [macos-base]. Never approve a signed-in VM. Add profiles: [test] to enable a test profile. The child stack reserves memory separately when it starts and follows parent cancellation. Its run ID and output appear in the parent log.
+Use a prebuilt stack with exitFrom. Each attempt uses its own disposable copy of the proposed files, fresh volumes and dynamic local ports. CI stacks reject local builds, MCP, [skill mounts](discover.md), packages and Keychain bindings. Approve specific clean test bases in the saved step with bases: [macos-base]. Never approve a signed-in VM. Add profiles: [test] to enable a test profile. The child stack reserves memory separately when it starts and follows parent cancellation. Its run ID and output appear in the parent log.
 
 ## What works in 2.1
 

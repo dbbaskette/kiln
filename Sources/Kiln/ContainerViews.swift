@@ -83,6 +83,7 @@ struct ContainerWorkspace: View {
     var preview = false
     var sampleLog = ""
     var published: [RegistryImage] = []
+    let useInKit: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reference = ""
     @State private var platform: ContainerArchitecture = .automatic
@@ -101,6 +102,7 @@ struct ContainerWorkspace: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 if let problem = ContainerRuntime.problem, !preview {
+                    Link("Browse Docker Hub ↗",destination:URL(string:"https://hub.docker.com/")!)
                     Label(problem, systemImage: "info.circle").padding().modifier(LibraryGlassSurface())
                 } else {
                     if let operation = desk.operation {
@@ -236,6 +238,13 @@ struct ContainerWorkspace: View {
                 Button("Pull Image", action: pull).buttonStyle(LibraryPrimaryButtonStyle()).controlSize(.large)
                     .disabled(desk.loading || reference.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            RegistryShelf(reference:$reference, useInKit:useInKit) { image in
+                var spec = ContainerRecipe.identify(image).spec
+                spec.image = image
+                spec.architecture = platform
+                if spec.name.isEmpty { spec.name = String(image.prefix { $0 != ":" }) }
+                desk.new(spec)
+            }
             PlatformPicker(choice: $platform).padding(15).modifier(LibraryGlassSurface())
             let registryMatches = published.filter {
                 ("registry " + $0.reference + " " + ($0.digest ?? "")).containsSearchTerms(search)
@@ -278,6 +287,9 @@ struct ContainerWorkspace: View {
                     PlatformBadge(architecture: image.architecture, compact: true)
                     Menu {
                         Button("Copy image reference") { copy(image.reference) }
+                        Button("Add to development kit…") {
+                            useInKit(image.reference)
+                        }
                         Button("Copy manifest digest") { copy(image.digest) }
                         Button("Pull again") { desk.library(["pull", image.reference, image.architecture.rawValue]) }.disabled(desk.loading)
                         Divider()

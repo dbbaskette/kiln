@@ -50,6 +50,46 @@ struct ToolCatalog: Codable, Equatable {
     }
 }
 
+/// Ask the same verifier used by stacks to resolve an explicitly assigned, pinned profile.
+/// No process is launched for unassigned workloads.
+enum SkillMount {
+    struct Bindings: Decodable { let bindings: [String:String] }
+    struct Response: Decodable { let folder: String }
+
+    static func assigned(_ targets: [String], root: URL = ToolCatalog.root) throws -> Bool {
+        let file = root.appendingPathComponent("skills/library.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        let db = try JSONDecoder().decode(Bindings.self, from: Data(contentsOf: file))
+        return targets.contains { db.bindings[$0] != nil }
+    }
+
+    static func resolve(_ targets: [String], resources: URL?, root: URL = ToolCatalog.root) throws -> URL? {
+        guard try assigned(targets, root: root) else { return nil }
+        guard let resources else { throw ContainerIssue("Missing skill verifier.") }
+        let task = Process(), input = Pipe(), output = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = ["-I", "-B", resources.appendingPathComponent("CI/tart_ci.py").path, "discover", "mount"]
+        task.environment = ["PATH": "/usr/bin:/bin", "TART_CI_HOME": root.path]
+        task.standardInput = input
+        task.standardOutput = output
+        task.standardError = output
+        try task.run()
+        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(["targets":targets]))
+        try input.fileHandleForWriting.close()
+        let result = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard task.terminationStatus == 0 else { throw ContainerIssue(String(decoding:result.suffix(500),as:UTF8.self)) }
+        let path = try JSONDecoder().decode(Response.self, from: result).folder
+        guard !path.isEmpty else { return nil }
+        let url = URL(fileURLWithPath:path)
+        guard url.deletingLastPathComponent().path == root.appendingPathComponent("skills/profiles").path,
+              url.resolvingSymlinksInPath().path == path, !path.contains(":") else {
+            throw ContainerIssue("Invalid skill mount. Check the profile in Skill Library.")
+        }
+        return url
+    }
+}
+
 // The directory is the capability. Its parent, server policy and target selection are host-only.
 // Stdio wakes a single worker. HTTP is an explicit, private per-guest option.
 final class ToolBridge: @unchecked Sendable {

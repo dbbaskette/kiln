@@ -10,6 +10,17 @@ import sys
 sys.dont_write_bytecode = True
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
+if sys.argv[1:2] == ["discover"]:
+    import discovery
+    os.umask(0o077)
+    try:
+        data=json.loads(sys.stdin.buffer.read(262145) or b"{}") if not sys.stdin.isatty() else {}
+        print(json.dumps(discovery.dispatch(sys.argv[2] if len(sys.argv)>2 else "list",data),indent=2))
+    except Exception as error:
+        print(str(error)[:500],file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
+
 import stacks  # noqa: E402
 
 parser = argparse.ArgumentParser(prog="kiln")
@@ -47,6 +58,7 @@ parser.add_argument(
     default="",
     help="Inspect HTTP through a separate local service:guest-port gateway",
 )
+parser.add_argument("--allow-skills", dest="allowSkills", action="store_true", help="Allow reviewed read-only skill mounts")
 parser.add_argument("--scan", action="store_true")
 parser.add_argument("--build", action="store_true")
 parser.add_argument("--service", default="")

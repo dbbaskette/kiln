@@ -55,7 +55,9 @@ struct CIWorkspace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if desk.area == .stacks { StackDesk(desk: desk) } else if desk.selection == "lab" { DeveloperLab(desk:desk) } else if desk.selection == "mcp" {
+            if desk.selection == "skill-library" { SkillDesk(desk: desk, query: query) }
+            else if desk.selection == "kits" { KitDesk(desk:desk) }
+            else if desk.area == .stacks { StackDesk(desk: desk) } else if desk.selection == "lab" { DeveloperLab(desk:desk) } else if desk.selection == "mcp" {
                 ToolProfiles(desk:desk,query:query)
             } else if desk.selection == "secrets" {
                 StudioSecrets(desk:desk,query:query)

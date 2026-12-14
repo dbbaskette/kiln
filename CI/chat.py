@@ -143,7 +143,7 @@ def workspace_result(directory, project, client, wait=0):
             break
         time.sleep(.25)
     result = {k: record[k] for k in ("client", "execution", "status", "steps", "cleaned",
-                                      "commit", "fingerprint", "patch", "finished", "verifyID", "verifyStatus") if k in record}
+                                      "commit", "fingerprint", "patch", "finished", "verifyID", "verifyStatus", "skillProfile", "skillPins") if k in record}
     result.update(run_id=directory.name, directory=str(directory),
                   output=ci.redact(ci.tail(directory / "console.log", 10000)))
     if result.get("finished"):
@@ -156,7 +156,7 @@ def workspace_result(directory, project, client, wait=0):
     return result
 
 
-def run(project, options, directory, ready, profile=None):
+def run(project, options, directory, ready, profile=None, skills=None):
     """Establish ownership before acknowledging the detached worker to the chat."""
     with (directory / "lease").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -166,6 +166,7 @@ def run(project, options, directory, ready, profile=None):
             signal.signal(sig, stop)
         job = work.Workspace(project, directory, options)
         ci.check(job.profile == profile, "Profile changed. Preview again before starting.")
+        ci.check(job.skills == skills, "Skill profile changed. Preview again before starting.")
         job.record["origin"] = "chat"
         job.save()
         ready()
@@ -181,7 +182,7 @@ def worker(uid):
     def acknowledge():
         print("ready", flush=True)
         sys.stdout.close()
-    run(project, payload["options"], directory, acknowledge, payload.get("profile"))
+    run(project, payload["options"], directory, acknowledge, payload.get("profile"), payload.get("skills"))
 
 
 def launch(directory, payload):
@@ -222,11 +223,14 @@ class Chat:
             grant = hub.scope(["agent:"+self.client],project["id"])
             if grant:
                 result["profile"] = dict(name=grant["name"],tools=grant["tools"])
+            skills = work.skill_profile(self.client, project["id"], result["mode"])
+            if skills:
+                result["skillProfile"] = skills
             uid = uuid.uuid4().hex
             if len(self.plans) >= 64:
                 self.plans.pop(next(iter(self.plans)))
             new = project.get("registration") == "automatic"
-            self.plans[uid] = (project["id"], fingerprint(project), options, time.monotonic(), new, grant)
+            self.plans[uid] = (project["id"], fingerprint(project), options, time.monotonic(), new, grant, skills)
             result["registration"] = "on_start" if new else "saved"
             return dict(result, client=self.client, request_id=uid)
         uid = ci.identifier(args["request_id"] if name == "workspace_start" else args["run_id"])
@@ -243,6 +247,8 @@ class Chat:
                 ci.check(plan and plan[0] == project["id"] and plan[1] == fingerprint(project)
                          and time.monotonic() - plan[3] < 900, "Preview this project again before starting.")
                 ci.check(plan[5] == hub.scope(["agent:"+self.client],project["id"]), "Profile changed. Preview again.")
+                ci.check(plan[6] == work.skill_profile(self.client, project["id"], plan[2].get("mode", "hybrid")),
+                         "Skill profile changed. Preview again.")
                 new = project.get("registration") == "automatic"
                 if new:
                     ci.check(plan[4], "Project was removed. Preview again before starting.")
@@ -252,7 +258,7 @@ class Chat:
                     register_new(project)
                 directory.mkdir(parents=True)
                 ci.write(directory / "request.json", dict(digest=digest))
-                launch(directory, dict(project=project["id"], fingerprint=plan[1], profile=plan[5],
+                launch(directory, dict(project=project["id"], fingerprint=plan[1], profile=plan[5], skills=plan[6],
                                        options=dict(plan[2], client=self.client, prompt=prompt)))
             return workspace_result(directory, project, self.client)
         result = workspace_result(directory, project, self.client, args.get("wait", 0))

@@ -19,7 +19,7 @@ struct HubCommand {
         return try JSONDecoder().decode(T.self, from: data)
     }
 }
-private struct ToolTarget: Identifiable {
+struct ToolTarget: Identifiable {
     let id, title, group: String
     static func guestTargets() -> [Self] {
         var items = [Self]()

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct StackPlan: Decodable {
     struct Node: Decodable, Identifiable {
+        var skills: SkillProfile?
         struct Mount: Decodable {
             let source, target: String
             let readOnly: Bool
@@ -180,6 +181,7 @@ struct StackDesk: View {
     private var busy: Bool { pendingProjects.contains(launchKey) }
     @State private var build = false
     @State private var scan = false
+    @State private var allowSkills = false
     @State private var builder = false
     @State private var focus: String?
     @State private var lan = Set<String>()
@@ -204,7 +206,7 @@ struct StackDesk: View {
     }
     private var inputs: [String: Any] {
         ["path": path, "file": file, "branch": branch, "profiles": profiles.sorted(),
-         "digest": plan?.digest ?? "", "snapshot": snapshot, "build": build, "scan": scan, "lan": lan.sorted(), "observe": observe]
+         "digest": plan?.digest ?? "", "snapshot": snapshot, "build": build, "scan": scan, "allowSkills": allowSkills, "lan": lan.sorted(), "observe": observe]
     }
 
     var body: some View {
@@ -244,7 +246,16 @@ struct StackDesk: View {
                 }.padding(2)
             }
         }
-        .task { if !path.isEmpty && !templatePage { refresh() } }
+        .task {
+            if let folder = desk.pendingKit {
+                path = folder
+                desk.pendingKit = nil
+                file = "kiln-kit.yaml"
+                branch = ""
+                invalidate()
+            }
+            if !path.isEmpty && !templatePage && !desk.preview { refresh() }
+        }
         .onChange(of: active.flatMap { $0.steps.compactMap(\.vm) }) { _ in store.refreshLocalState() }
         .sheet(isPresented: $editing) { editor }
         .sheet(isPresented: Binding(get: { logs != nil }, set: { if !$0 { logs = nil } })) {
@@ -355,7 +366,8 @@ struct StackDesk: View {
                 Spacer()
                 Button(plan.legacy ? "Start environment" : "Start stack") { pending = "up"; confirming = true }
                     .buttonStyle(CIActionStyle())
-                    .disabled(busy || current != nil || (plan.nodes.contains(where: \.buildRequired) && !build))
+                    .disabled(busy || current != nil || (plan.nodes.contains(where: \.buildRequired) && !build)
+                              || (plan.nodes.contains { $0.skills != nil } && !allowSkills))
             }
             if !lan.isEmpty {
                 Label("Public on your LAN · " + lan.sorted().joined(separator: ", "), systemImage: "network").foregroundStyle(.orange)
@@ -366,6 +378,14 @@ struct StackDesk: View {
             }
             if !plan.legacy && plan.nodes.contains(where: { $0.kind == "container" }) {
                 Toggle("Scan container images with Trivy before launch", isOn: $scan)
+            }
+            if plan.nodes.contains(where: { $0.skills != nil }) {
+                ForEach(plan.nodes) { node in
+                    if let p = node.skills {
+                        Label("\(node.name) · \(p.name) · " + p.members.keys.sorted().joined(separator: ", "), systemImage: "books.vertical")
+                    }
+                }
+                Toggle("Allow these read-only skill folders for this launch", isOn: $allowSkills)
             }
             StackMap(nodes: plan.nodes, live: current, focus: $focus)
             if focus != nil { Button("Show all workloads") { focus = nil }.buttonStyle(.link) }
@@ -433,6 +453,7 @@ struct StackDesk: View {
         if node.checks { items.append("Health check") }
         if let build = node.build { items.append("Build \(build.context)/\(build.dockerfile)") }
         if node.packages == true { items.append("Package Library") }
+        if let p = node.skills { items.append("Skills · " + p.name) }
         if node.mcp == true { items.append("MCP grants") }
         items += node.secretNames.map { "Keychain " + $0 }
         return items.joined(separator: "  ·  ")
@@ -598,6 +619,7 @@ struct StackDesk: View {
         if !keepProfiles { profiles = []; profileInput = ""; message = "" }
         build = false
         scan = false
+        allowSkills = false
         lan.removeAll()
         observe = ""
         focus = nil
@@ -631,7 +653,7 @@ struct StackDesk: View {
         args["service"] = service
         let long = run == nil
         let key = launchKey
-        if action == "up" { lan.removeAll(); observe = ""; build = false }
+        if action == "up" { allowSkills = false; lan.removeAll(); observe = ""; build = false }
         if long { pendingProjects.insert(key) }
         message = ""
         problem = ""

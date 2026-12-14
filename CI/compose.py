@@ -12,6 +12,7 @@ FILES = (
     "compose.yml",
     "docker-compose.yaml",
     "docker-compose.yml",
+    "kiln-kit.yaml",
     ".kiln.yml",
     ".tart-studio.yml",
 )
@@ -164,7 +165,7 @@ def volume(root, raw, volumes, vm=False):
         directory(root, source)
     if vm:
         label(target)
-        ci.check(target.lower() != "kilnstack", "KilnStack is a reserved share.")
+        ci.check(target.lower() not in ("kilnstack","kilnskills"), "KilnStack and KilnSkills are reserved shares.")
     else:
         ci.check(
             target.startswith("/")
@@ -325,8 +326,17 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
             health=None,
         )
         nodes[name] = n
+        extra = spec if vm else spec.get("x-kiln", {})
+        if isinstance(extra, dict) and "skills" in extra:
+            import discovery
+            requested = extra["skills"]
+            ci.check(isinstance(requested,dict), "Use a profile name and stamp for skills.")
+            ci.keys(requested,"profile stamp")
+            p = discovery.profile(discovery.library(), discovery.checked(requested.get("profile")))
+            ci.check(requested.get("stamp")==p["stamp"],"Skill profile changed. Review and refresh its pin.")
+            n["skills"] = p
         if vm:
-            ci.keys(spec, "base memory clone depends_on shares profiles cpus")
+            ci.keys(spec, "base memory clone depends_on shares profiles cpus skills")
             base = ci.string(spec["base"])
             mode = spec.get("clone", "disposable")
             ci.check(
@@ -356,7 +366,7 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
             "image command entrypoint working_dir environment env_file ports expose volumes depends_on profiles healthcheck restart mem_limit cpus platform secrets x-kiln build",
         )
         extra = spec.get("x-kiln", {})
-        ci.keys(extra, "packages mcp secrets")
+        ci.keys(extra, "packages mcp secrets skills")
         build = spec.get("build")
         if build is not None:
             if isinstance(build, str):
@@ -547,6 +557,7 @@ def public(plan):
         "mounts",
         "platform",
         "packages",
+        "skills",
         "mcp",
         "clone",
         "restart",

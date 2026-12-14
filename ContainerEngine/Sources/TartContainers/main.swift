@@ -147,6 +147,14 @@ func runtime(group: StackNetwork?, service: String, spec: ContainerSpec, log: Ou
         let descriptor = try await image.descriptor(for: arch.platform)
         bridge = try ToolBridge.open(["container:"+id.uuidString,"image:"+descriptor.digest],resources:assets.deletingLastPathComponent())
     }
+    var skillFolder: URL?
+    if !spec.registry, paths.root.path == ToolCatalog.root.deletingLastPathComponent().appendingPathComponent("Containers").path,
+       !FileManager.default.fileExists(atPath: paths.folder(id).appendingPathComponent("ci-owner").path),
+       FileManager.default.fileExists(atPath: ToolCatalog.root.appendingPathComponent("skills/library.json").path) {
+        let descriptor = try await image.descriptor(for: arch.platform)
+        skillFolder = try SkillMount.resolve(["container:"+id.uuidString,"image:"+descriptor.digest],resources:assets.deletingLastPathComponent())
+    }
+    let skills = skillFolder
     let tools = bridge
     let container = try LinuxContainer(name,
         rootfs: .block(format: "ext4", source: rootfs.path, destination: "/"), vmm: vmm,
@@ -205,6 +213,12 @@ func runtime(group: StackNetwork?, service: String, spec: ContainerSpec, log: Ou
                 throw ContainerIssue("Keep /studio-mcp free for assigned MCP tools.")
             }
             config.mounts.append(.share(source:tools.directory.path,destination:target,options:[]))
+        }
+        if let skills {
+            guard !spec.mounts.contains(where: { $0.guest == "/kiln-skills" || $0.guest.hasPrefix("/kiln-skills/") }) else {
+                throw ContainerIssue("Reserve /kiln-skills for assigned skills.")
+            }
+            config.mounts.append(.share(source: skills.path, destination: "/kiln-skills", options: ["ro"]))
         }
         for folder in spec.mounts {
             config.mounts.append(.share(source: folder.host, destination: folder.guest, options: folder.readOnly ? ["ro"] : []))
