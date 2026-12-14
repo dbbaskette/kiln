@@ -1,15 +1,24 @@
 <h1 align="center">
-  <img src="docs/images/kiln.svg" alt="Kiln — Virtual machines and Linux containers for Mac" width="100%">
+  <img src="docs/images/kiln.svg" alt="Kiln · Powered by Tart" width="100%">
+  <br>
+  Your Mac is your development cloud.
 </h1>
 
 <p align="center">
-  <strong><a href="https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796">▶ Watch Kiln in 60 seconds</a></strong> &nbsp; · &nbsp; VMs, containers, local CI and agent workspaces
+  <strong>Build locally. Experiment freely. Ship confidently.</strong>
+</p>
+
+<p align="center">
+  <a href="#get-started"><strong>Get started</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796"><strong>▶ Watch Kiln in 60 seconds</strong></a> &nbsp; · &nbsp;
+  <a href="#top-10-features"><strong>Top 10 features</strong></a>
 </p>
 
 https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
+**Kiln** brings [Tart](https://tart.run/) virtual machines, Linux containers, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
+
 <p align="center">
-  <a href="#get-started">Get started</a> &nbsp; · &nbsp;
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
   <a href="#linux-containers">Containers</a> &nbsp; · &nbsp;
   <a href="#local-ci">Local CI</a> &nbsp; · &nbsp;
@@ -18,9 +27,35 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
   <a href="#reference">Reference</a>
 </p>
 
-**Kiln** brings [Tart](https://tart.run/) virtual machines and Linux containers into one native app for Apple silicon. Clone a clean desktop, run a service or share a port with another device on your network.
+## Top 10 features
 
-Use either library on its own. For development, [run local CI](#local-ci) in fresh VMs and containers or [give Codex or Claude Code a workspace](#agent-workspaces). You can get started without Docker Desktop or an AI account.
+1. 🤖 **[AI agent workspaces](#agent-workspaces)** — Stay in Claude Code or Codex. Edit locally and test in a clean guest with **Hybrid**, review a patch before applying it with **Isolated**, or work directly in your checkout with **Local**.
+
+2. ⚡ **[Local CI before you push](#local-ci)** — Test uncommitted changes in Linux containers and fresh macOS clones. Kiln keeps the logs and build artifacts, then cleans up the guests.
+
+3. 🖥️ **[Virtual machines](#virtual-machines) and [containers](#linux-containers)** — Run macOS and Linux desktops, pull images from Docker Hub or try Intel software. Share a web server with your phone over Wi-Fi.
+
+4. 🔍 **[Kiln Verify](#kiln-verify)** — Have Claude write a fix and Codex review it, or use a fresh session of the same assistant. See the review, CI results and Trivy scan in one report.
+
+5. 📦 **[Shared Package Library](#package-library)** — Fresh machines, warm caches. Let guests reuse verified downloads from your Mac across **npm, Maven, pip, Gradle, SwiftPM, Cargo and Go**.
+
+6. 🧬 **[Disposable VM clones](#clone-a-test-machine)** — Keep a base with your favorite tools installed. Make a standalone copy or, on macOS 27+, try a lightweight stacked clone that stores only changes to the disk.
+
+7. 🧪 **[Developer Lab](#developer-lab)** — Launch your app with PostgreSQL and Redis. Give a mock payment API a two-second delay and a 503 response, then trace what happens at checkout.
+
+8. 🕵️ **[Failure Detective](docs/developer-lab.md#trace-a-regression)** — Replay yesterday’s failed build from its saved files. For supported Linux pipelines, bisect the commits since the last passing run to find a likely cause.
+
+9. 🛡️ **[Security scans](#security) and [Kiln Secrets](#kiln-secrets)** — Scan projects and cached dependencies with Trivy. Block new findings and grant individual workloads access to credentials in macOS Keychain.
+
+10. 🔌 **[MCP tool profiles](#mcp-tools)** — Give a reviewer access to test results and a container access to mock routes. Choose the tools each agent, image or VM can call.
+
+> **Try it in Claude Code.** After you [connect your assistant](#connect-once), send these prompts one at a time. In Codex, replace `/` with `$`.
+>
+> `/kiln-hybrid Upgrade the compatible npm dependencies, fix any breakage and run the full test suite.`
+>
+> `/kiln-verify --reviewer codex`
+>
+> Have one subscription? Use `--reviewer same` for a fresh review session.
 
 <details>
 <summary>See the VM and container libraries</summary>
