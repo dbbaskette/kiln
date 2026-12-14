@@ -91,7 +91,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 **[Explore Stacks](docs/stacks.md)** · [Compose compatibility](docs/stacks.md#what-works-in-21) · [CLI and CI examples](docs/stacks.md#cli-local-ci-and-assistants)
 
-## Discover in the 2.2 preview
+## Discover in Kiln 2.2
 
 **Start with a base. Give it the tools you use. Keep the recipe.**
 
@@ -112,7 +112,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.1.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.1.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/Kiln-2.1.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/Kiln-2.1.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.1.0/SHA256SUMS)
+**[Download Kiln 2.2.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.2.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/Kiln-2.2.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/Kiln-2.2.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.2.0/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 
