@@ -10,11 +10,15 @@
 
 <p align="center">
   <a href="#get-started"><strong>Get started</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796"><strong>▶ Watch Kiln in 60 seconds</strong></a> &nbsp; · &nbsp;
+  <a href="https://raw.githubusercontent.com/dbbaskette/kiln/main/docs/media/kiln-tour.mp4"><strong>▶ Watch Kiln in 60 seconds</strong></a> &nbsp; · &nbsp;
   <a href="#top-10-features"><strong>Top 10 features</strong></a>
 </p>
 
-https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
+<p align="center">
+  <a href="https://raw.githubusercontent.com/dbbaskette/kiln/main/docs/media/kiln-tour.mp4"><img src="docs/images/kiln-tour.jpg" width="680" alt="Play the 60-second Kiln tour"></a>
+  <br>
+  <a href="docs/media/kiln-tour.mp4">View the MP4 in this repository</a> · 60 seconds · 9.8 MiB
+</p>
 
 **Kiln** brings [Tart](https://tart.run/) virtual machines, Linux containers, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
 
