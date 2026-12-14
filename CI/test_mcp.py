@@ -63,6 +63,21 @@ class AccessTests(unittest.TestCase):
         with self.assertRaises(ci.Issue):
             hub.dispatch("probe", dict(self.params, target="agent:claude"))
 
+    def test_missing_server_does_not_block_revocation(self):
+        path = self.repo/"tool"
+        path.write_text("fixture")
+        path.chmod(0o700)
+        server = dict(name="tool", path=str(path), args=[],
+                      tools=[dict(name="check", description="", schema="{}")])
+        self.profile["tools"] = ["tool__check"]
+        data = hub.publish(dict(self.data, servers=[server]))
+        path.unlink()
+        data["profiles"][0]["targets"] = []
+        hub.publish(data)
+        data["profiles"][0]["targets"] = [self.target]
+        with self.assertRaises(ci.Issue):
+            hub.publish(data)
+
     def test_guest_transport(self):
         server = guesthost.Gateway("127.0.0.1", "127.0.0.1", self.params)
         self.addCleanup(server.close)

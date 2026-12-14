@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
 """Owned one-job Tart VM lifecycle for explicitly configured owner-only repositories."""
-import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import fcntl
 import hashlib
 import json
 import os
@@ -10,7 +7,6 @@ from pathlib import Path
 from public_policy import public_workflows_approved
 from demand import authorized_run
 import re
-import signal
 import shutil
 import subprocess
 import threading

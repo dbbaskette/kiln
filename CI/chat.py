@@ -108,6 +108,7 @@ def preview(project, options):
     if mode == "hybrid":
         check = options.get("check", "full")
         ci.check(check in (*ci.SLOTS, "scan"), "Unknown CI check.")
+        result["guestMiB"] = max(1152, ci.reservation(ci.plan(config, check), config.get("services", {})))
         result.update(check=check, checks=[environment(s) for s in ci.plan(config, check)],
                       edits="Current checkout. Checks run in guests after editing.")
     elif mode == "isolated":

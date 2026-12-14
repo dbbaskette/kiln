@@ -70,9 +70,17 @@ https://github.com/user-attachments/assets/1524e0ba-372d-4326-b81e-8829d9ebe796
 
 </details>
 
+## New in Kiln 2.0
+
+- **Manage → What’s Running** brings active VMs, containers, jobs and pending cleanup into one view. Open any row to manage it.
+- **Local CI** previews the actual checks, secret names, services and peak Linux memory before launch. Each Linux guest includes 128 MiB of runtime overhead.
+- **Dependency Doctor** runs npm or Maven upgrade trials in guests. Review the patch from the dashboard before changing your checkout.
+- **Pull and compare update** compares a container’s pinned manifest with the newly downloaded image. Prepare a separate disk and keep the original for rollback.
+- **Upgrading from 1.x** — Review saved access in each VM’s Overview. Kiln pauses unbound or mismatched settings until you choose to restore them or start fresh. New clones no longer inherit saved logins or package access.
+
 ## Get started
 
-**[Download Kiln 1.8.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v1.8.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v1.8.0/Kiln-1.8.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v1.8.0/Kiln-1.8.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v1.8.0/SHA256SUMS)
+**[Download Kiln 2.0.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.0.0)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.0.0/Kiln-2.0.0-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.0.0/Kiln-2.0.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.0.0/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 

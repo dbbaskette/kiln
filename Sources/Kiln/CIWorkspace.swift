@@ -46,7 +46,7 @@ struct CIWorkspace: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var control = ""
     @State private var confirm = false
-    @State private var reviewing: CIRun?
+    @State private var configure = false
     @State private var remove = false
     @State private var clearCache = false
     @State private var logSearch = ""
@@ -124,7 +124,9 @@ struct CIWorkspace: View {
                 try? await Task.sleep(nanoseconds: delay)
             }
         }
-        .sheet(item: $reviewing) { PatchReview(desk: desk, run: $0) }
+        .sheet(isPresented: $configure) { RunnerSetup(desk: desk) }
+        .sheet(item: $desk.launchPlan) { RunPreviewSheet(plan: $0, desk: desk) }
+        .sheet(item: $desk.reviewing) { PatchReview(desk: desk, run: $0) }
         .sheet(item: $desk.editing) { project in PipelineEditor(desk: desk, project: project) }
         .alert("Clear this project’s dependency cache?", isPresented: $clearCache) {
             Button("Clear cache", role: .destructive) {
@@ -197,7 +199,7 @@ struct CIWorkspace: View {
                 .help("Run the fast steps against a disposable copy of your changes.")
             Button { desk.command(["run", project.id, "full"]) } label: {
                 Label("Full CI", systemImage: "play.fill")
-            }.help("Run quick and full steps, including any configured Mac checks.")
+            }.disabled(!project.supports("full")).help("Run quick and full steps, including any configured Mac checks.")
             Button("Release Test") { desk.command(["run", project.id, "release"]) }
                 .disabled(!project.supports("release")).help("Add a release step in Pipeline to enable packaging tests.")
             Button { desk.startScan(project.id) } label: {
@@ -301,7 +303,7 @@ struct CIWorkspace: View {
                 }
             }
             if run.patch != nil && run.cleaned == true {
-                Button { reviewing = run } label: {
+                Button { desk.reviewing = run } label: {
                     Label("Review changes…", systemImage: "doc.text.magnifyingglass")
                 }.buttonStyle(LibraryPrimaryButtonStyle())
             }
@@ -383,27 +385,32 @@ struct CIWorkspace: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(agent.status, systemImage: "antenna.radiowaves.left.and.right").font(.headline)
-                Text("\(agent.active) / \(agent.capacity) jobs").foregroundStyle(.secondary)
+                Text(agent.loaded && !agent.live ? "Job count unknown" : "\(agent.active) / \(agent.capacity) jobs").foregroundStyle(.secondary)
                 Spacer()
                 if !agent.loaded {
                     Button(agent.installed ? "Update service…" : "Install…") { control = "install"; confirm = true }
                 }
                 Button(agent.loaded ? "Stop…" : "Start…") { control = agent.loaded ? "stop" : "start"; confirm = true }
-                    .disabled(!agent.installed || agent.active > 0)
+                    .disabled(!agent.installed || (agent.loaded && (!agent.live || !agent.error.isEmpty || agent.active > 0)))
             }.disabled(desk.managing)
             Text("Only matching GitHub jobs start a VM. Local tests work with this service off.")
                 .font(.callout).foregroundStyle(.secondary)
             if !agent.error.isEmpty { Text(agent.error).foregroundStyle(.red).lineLimit(2) }
             if agent.projects.isEmpty {
-                Text("Create ~/.local/share/local-ci-service/config.json with your reviewed repository allowlist first.").textSelection(.enabled)
+                HStack {
+                    Button("Set up a private repository…") { configure = true }.disabled(agent.installed)
+                    Button("Show configuration") {
+                        NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/local-ci-service"))
+                    }
+                }
             }
-            ForEach(agent.projects.prefix(4), id: \.name) { repo in
+            ScrollView { LazyVStack { ForEach(agent.projects, id: \.name) { repo in
                 HStack {
                     Text(repo.name).fontWeight(.medium)
                     Spacer()
                     Text(repo.workflows.joined(separator: ", ")).foregroundStyle(.secondary)
                 }.font(.callout).lineLimit(1)
-            }
+            } } }.frame(maxHeight: agent.projects.isEmpty ? 0 : 90)
         }.padding(12).modifier(LibraryGlassSurface())
     }
 

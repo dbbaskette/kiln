@@ -220,8 +220,8 @@ struct AgentWorkspace: View {
             }
             ForEach(runs.filter { $0.active || $0.patch != nil } + Array(runs.filter { !$0.active && $0.patch == nil }.prefix(8))) { run in
                 Button {
-                    desk.select(run.project)
-                    desk.selectedRun = run.id
+                    if run.patch != nil && run.cleaned == true { desk.reviewing = run }
+                    else { desk.select(run.project); desk.selectedRun = run.id }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: run.active ? "clock" : run.patch != nil ? "doc.text.magnifyingglass" : "terminal")

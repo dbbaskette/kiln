@@ -10,7 +10,7 @@ struct CIProject: Decodable, Identifiable {
     var scan: String { settings["security"] as? String ?? "off" }
     func supports(_ mode: String) -> Bool {
         if mode == "scan" { return true }
-        if mode == "full" { return !steps.isEmpty }
+        if mode == "full" { return steps.contains { ($0["when"] as? String ?? "quick") != "release" } }
         return steps.contains { ($0["when"] as? String ?? "quick") == mode }
     }
 }
@@ -141,6 +141,8 @@ final class CIDesk: ObservableObject {
     @Published var log = ""
     @Published var logID: String?
     @Published var error: String?
+    @Published var reviewing: CIRun?
+    @Published var launchPlan: RunPreview?
     @Published var editing: CIProject?
     @Published var editingError: String?
     @Published var saving = false
@@ -283,7 +285,18 @@ final class CIDesk: ObservableObject {
         }
     }
 
-    func command(_ args: [String]) {
+    func command(_ args: [String], confirmed: Bool = false) {
+        if !confirmed, args.first == "run", args.count == 3 {
+            Task {
+                do {
+                    let data = try await CITool.invoke(["preview",args[1],args[2]])
+                    var plan = try JSONDecoder().decode(RunPreview.self, from: data)
+                    plan.args = args
+                    launchPlan = plan
+                } catch { self.error = error.localizedDescription }
+            }
+            return
+        }
         if args.first == "run" {
             selectedRun = nil
             filter = "All"

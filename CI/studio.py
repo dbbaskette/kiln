@@ -43,22 +43,17 @@ def admit(job):
     ceiling = min(options["memory"] or total, total - options["reserve"])
     if options["battery"] and battery:
         ceiling //= 2
-    estimate = sum(s.get("memory", 512) for s in job.config.get("services", {}).values())
-    estimate += max(
-        [s.get("memory", 1024) for s in job.config.get("steps", []) if s.get("platform") != "macos"]
-        + (
-            [2048]
-            if job.record["mode"] in ("scan", "verify") or job.config.get("security", "off") != "off"
-            else [0]
-        )
-    )
+    steps = job.planned_steps()
+    estimate = ci.reservation(steps, job.config.get("services", {}))
+    if job.record.get("execution") == "hybrid":
+        estimate = max(estimate, 1152)  # isolated npm resolution runs before checks
     used = 0
     for file in (ci.ROOT / "runs").glob("*/run.json"):
+        if file.parent == job.dir or not ci.leased(file.parent):
+            continue
         run = ci.load(file, {})
-        if file.parent != job.dir and run.get("estimate") and not run.get("cleaned") and ci.leased(file.parent):
+        if run.get("estimate") and not run.get("cleaned"):
             used += run["estimate"]
-    if getattr(job, "just_review", False):
-        estimate = 0
     job.record["estimate"] = estimate
     ci.check(
         used + estimate <= ceiling,
@@ -155,8 +150,10 @@ def run_record(uid):
 
 def active_environments():
     for f in (ci.ROOT / "runs").glob("*/run.json"):
+        if not ci.leased(f.parent):
+            continue
         r = ci.load(f, {})
-        if r.get("mode") == "environment" and not r.get("cleaned") and ci.leased(f.parent):
+        if r.get("mode") == "environment" and not r.get("cleaned"):
             yield r
 
 
@@ -191,8 +188,38 @@ def env_config(project):
     raise ci.Issue("Add .kiln.yml at the Git root. See the environment template.")
 
 
+class DependencyTrial(ci.Pipeline):
+    """Create a reviewable diff only after every guest test succeeds."""
+
+    def execute(self):
+        import difflib
+        super().execute()
+        lines = []
+        for index, step in enumerate(self.config["steps"], 1):
+            name = step["name"].split(" · ")[-1]
+            ci.check(name in ("pom.xml", "package-lock.json"), "Unexpected dependency file.")
+            artifacts = self.dir / "results" / f"{index:02}" / "artifacts"
+            if not artifacts.exists():  # No output from a dry-run fixture.
+                continue
+            before = work.read_text(work.safe_path(self.source, name), work.PATCH_LIMIT)
+            after = work.read_text(work.safe_path(artifacts, name), work.PATCH_LIMIT)
+            for line in difflib.unified_diff(before.splitlines(True), after.splitlines(True), "a/"+name, "b/"+name):
+                lines.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+        if lines:
+            path = self.dir / "review.patch"
+            path.write_text("".join(lines))
+            patch = work.patch_bytes(path)
+            self.record.update(patch=hashlib.sha256(patch).hexdigest(), detail="Dependency Doctor · Tests passed")
+        else:
+            self.record.update(detail="Dependency Doctor · No dependency changes returned")
+        self.save()
+
+
 class Environment(ci.Pipeline):
     """A long-running guest group with a separate lease so unrelated CI is never held behind it."""
+
+    def planned_steps(self):
+        return self.config["steps"]
 
     def run(self):
         self.record.update(mode="environment", detail="Preparing environment", endpoint=None)
@@ -416,7 +443,7 @@ def dependency_map(projects):
                         if group and artifact and version:
                             entries.append((group + ":" + artifact, version, "", "Maven"))
                 for name, version, license, kind in entries:
-                    key = (name, version)
+                    key = (kind, name, version)
                     row = found.setdefault(
                         key, dict(name=name, version=version, license=license, kind=kind, projects=[])
                     )
@@ -428,7 +455,7 @@ def dependency_map(projects):
 
     matches = packages.scan_matches(ci.ROOT.resolve())
     for key, row in found.items():
-        row["matches"] = sorted(matches[key])
+        row["matches"] = sorted(matches[packages.coordinate(*key)])
     return sorted(found.values(), key=lambda x: (not x["matches"], x["name"]))
 
 
@@ -610,7 +637,7 @@ def dispatch(action, args):
                 )
         ci.check(steps, "Add a root npm lockfile or Maven POM first.")
         config = ci.validate(dict(steps=steps, cache=True, artifacts=["package-lock.json", "pom.xml"]))
-        return launch(ci.Pipeline, project, config, "quick")
+        return launch(DependencyTrial if action == "trial" else ci.Pipeline, project, config, "quick")
     if action == "checkpoint":
         with tempfile.TemporaryDirectory(dir=ci.ROOT) as tmp:
             commit, fp = ci.snapshot(repo, Path(tmp) / "files")

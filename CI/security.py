@@ -24,6 +24,9 @@ def identify(rows):
         if item.get("line"):
             row["line"] = int(item["line"])
         key = tuple(row[k] for k in FIELDS if k != "fixed") + (row.get("line", 0),)
+        if item.get("purl"):
+            row["purl"] = ci.string(item["purl"])
+            key += (row["purl"],)
         occurrences[key] += 1
         digest = hashlib.sha256(json.dumps([key, occurrences[key]]).encode()).hexdigest()
         result[digest] = dict(row, id=digest)
@@ -180,9 +183,9 @@ def inventory_bom(packages):
 
 
 def verify_coverage(report, bom):
-    expected = {(p["name"], p["version"]) for p in bom["components"]}
-    actual = {(p["Name"], p["Version"]) for target in report.get("Results", [])
-              for p in target.get("Packages", [])}
+    expected = {p["purl"] for p in bom["components"]}
+    actual = {(p.get("Identifier") or {}).get("PURL") or (p.get("PkgIdentifier") or {}).get("PURL")
+              for target in report.get("Results", []) for p in target.get("Packages", [])}
     ci.check(expected and actual == expected, "Incomplete package inventory in Trivy report. No baseline updated.")
 
 

@@ -124,13 +124,13 @@ extension VMPreferences {
     func cloneSettings(source: String, pinnedImage: String?, includeShares: Bool) -> VMPreferences {
         var options = runOptions
         options?.disks = []
+        options?.sharedPackages = false
         // A second VM cannot bind the same host ports while its base is running.
         options?.exposedPorts = ""
         options?.forwards = []
         return VMPreferences(shares: includeShares ? shares : [], cloneSource: source,
                              cloneImageReference: pinnedImage, runOptions: options,
-                             displayRefit: displayRefit, credentialID: credentialID,
-                             signInOnConnect: signInOnConnect, intelApps: intelApps)
+                             displayRefit: displayRefit, intelApps: intelApps)
     }
 
     var unavailableAttachment: String? {

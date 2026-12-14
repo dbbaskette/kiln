@@ -252,8 +252,7 @@ struct ProjectHub: View {
                     }
                     if let proposal = proposals.first {
                         Button {
-                            desk.select(pid)
-                            desk.selectedRun = proposal.id
+                            desk.reviewing = proposal
                         } label: {
                             Label(proposals.count == 1 ? "Review patch" : "Review latest of \(proposals.count) patches",
                                   systemImage: "doc.text.magnifyingglass")
@@ -270,6 +269,15 @@ struct ProjectHub: View {
                         systemImage: "shield.lefthalf.filled")
                 }.buttonStyle(.link)
             }
+            if let last = runs.first(where: { $0.mode == "verify" }), last.status != "Passed" {
+                HStack {
+                    RunMark(status: last.status)
+                    Text("Verification · " + last.status).font(.headline)
+                    Spacer()
+                    Button("Open report") { desk.visit("verify", project: pid, run: last.id) }
+                }.padding().modifier(LibraryGlassSurface())
+            }
+            Button("What’s running on this Mac?") { desk.select("live") }.buttonStyle(.link)
             if !history.isEmpty { chart }
             HStack {
                 Text("Recent activity").font(.title3.bold())
@@ -556,10 +564,10 @@ struct ProjectHub: View {
                 Text(project.name).lineLimit(1).fontWeight(.medium)
                 Spacer()
                 Button("Warm cache…") { trial = "warm" }
-                Button("Try upgrades…") { trial = "trial" }
+                Button("Dependency Doctor…") { trial = "trial" }
             }
             Text(
-                "Run npm update and tests or Maven release upgrades and verify in a disposable guest. Inspect the resulting lockfile or POM in Artifacts."
+                "Run npm update and tests or Maven release upgrades and verify in a disposable guest. Review the proposed patch after tests pass. Your checkout stays untouched until you apply it."
             ).font(.callout).foregroundStyle(.secondary)
         }
         let names = Dictionary(grouping: dependencies, by: \.name)

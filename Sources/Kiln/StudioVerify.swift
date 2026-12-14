@@ -102,7 +102,7 @@ struct StudioVerify: View {
     @State private var confirm = false
     private var project: CIProject? { desk.studioProject }
     private var runs: [CIRun] { desk.snapshot.runs.filter { $0.project == project?.id && $0.mode == "verify" } }
-    private var current: CIRun? { runs.first { $0.id == desk.reportID } ?? runs.first }
+    private var current: CIRun? { desk.reportID == nil ? runs.first : runs.first { $0.id == desk.reportID } }
     private var busy: Bool { submitting || runs.contains(where: \.active) }
     private var checksOnly: Bool { noAgent || policy.settings.reviewer == "none" }
     private var ready: Bool { desk.preview || (loaded == project?.id && !busy) }
@@ -128,6 +128,8 @@ struct StudioVerify: View {
                         if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
                         if let run = current {
                             report(run)
+                        } else if desk.reportID != nil {
+                            Button("Requested verification unavailable · Show latest") { desk.reportID = nil }
                         } else {
                             VStack(alignment: .leading, spacing: 9) {
                                 Text("Start in your editor or here").font(.headline)

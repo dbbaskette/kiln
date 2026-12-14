@@ -60,7 +60,7 @@ struct StudioTool: Identifiable {
     static let all: [Self] = [
         .init(
             .machines, "vms", "Local VMs", "desktopcomputer", "Virtual machines and clones",
-            "guest boot mac linux emulation"),
+            "guest boot mac linux emulation qemu softnet"),
         .init(.machines, "images", "VM Images", "shippingbox", "Registry and cached bases", "publish pull oci stacked"),
         .init(
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",
@@ -114,11 +114,13 @@ struct StudioTool: Identifiable {
             .quality, "Dependencies", "Dependencies", "point.3.connected.trianglepath.dotted",
             "Versions and upgrade trials", "license libraries packages"),
         .init(
+            .manage, "live", "What’s Running", "waveform.path.ecg", "Active workloads and cleanup", "activity monitor memory owner ports age"),
+        .init(
             .manage, "Resources", "Resources", "memorychip", "Memory, cleanup and alerts",
             "ram limits capacity idle storage notifications"),
         .init(
             .manage, "network", "Network & Ports", "network", "Shared services and local ports",
-            "LAN IP TCP QR interface forwarded networking"),
+            "LAN IP TCP QR interface forwarded networking environment ports"),
         .init(
             .manage, "secrets", "Kiln Secrets", "key.fill", "Keychain and grants",
             "tokens passwords environment credentials"),

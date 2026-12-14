@@ -185,7 +185,12 @@ struct ToolProfiles: View {
                     ) {
                         var data = catalog
                         if action.hasPrefix("server:") {
+                            let prefix = String(action.dropFirst(7)) + "__"
                             data.servers.removeAll { "server:" + $0.name == action }
+                            for index in data.profiles.indices {
+                                data.profiles[index].tools.removeAll { $0.hasPrefix(prefix) }
+                            }
+                            data.profiles.removeAll { $0.tools.isEmpty }
                         } else if let p = draft {
                             data.profiles.removeAll { $0.id == p.id }
                             if action == "save" { data.profiles.append(p) }
@@ -200,7 +205,7 @@ struct ToolProfiles: View {
                         "All processes in an assigned guest can call these tools. An image grant covers every manually launched container using that digest. Local servers run as your Mac user. External tools may modify data or send it off this Mac. Existing guests see tool edits on the next request. Restart after changing a guest’s profile, project or transport."
                     )
                 } else {
-                    Text("Remove this configuration and revoke associated access? Existing calls may finish.")
+                    Text("Remove this configuration and revoke associated access? Removing a server removes its tools from every profile and deletes empty profiles. Existing calls may finish.")
                 }
             }
     }
@@ -354,11 +359,6 @@ struct ToolProfiles: View {
                         Button("Test connection") { test(server) }
                         if server.credential != nil { Button("Reconnect…") { reconnect = server } }
                         Button("Remove…", role: .destructive) { confirm = "server:" + server.name }
-                            .disabled(
-                                catalog.profiles.contains { p in
-                                    p.tools.contains { $0.hasPrefix(server.name + "__") }
-                                }
-                            )
                     }
                     Text(server.path).textSelection(.enabled)
                     if let result = checks[server.id] {

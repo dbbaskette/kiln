@@ -142,6 +142,26 @@ struct ContainerWorkspace: View {
                 try? await Task.sleep(nanoseconds: scenePhase == .active && desk.selected?.status.phase == .running ? 800_000_000 : 4_000_000_000)
             }
         }
+        .alert("Container image", isPresented: Binding(get: { desk.upgrade != nil }, set: { if !$0 { desk.upgrade = nil } }), presenting: desk.upgrade) { change in
+            if change.current != change.latest {
+                Button("Prepare replacement…") {
+                    var spec = change.item.spec
+                    spec.id = UUID()
+                    spec.architecture = change.item.architecture
+                    spec.secretBindings = nil
+                    spec.secretContext = nil
+                    spec.mounts = []
+                    spec.environment = []
+                    spec.ports = []
+                    spec.sharedPackages = false
+                    desk.new(spec)
+                }
+            }
+            Button("Close", role: .cancel) {}
+        } message: { change in
+            Text(change.current == change.latest ? "Your pinned image is current." :
+                 "Current \(change.current)\nDownloaded \(change.latest)\nReview a new disk without copying ports, secrets, environment or mounts. Keep the original for rollback.")
+        }
         .sheet(item: $desk.editor) { spec in ContainerEditor(desk: desk, initial: spec) }
         .alert("Container operation failed", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
             Button("OK") { desk.error = nil }
@@ -359,6 +379,8 @@ struct ContainerWorkspace: View {
                     Menu {
                         Button("Edit…") { desk.editor = spec }.disabled(active || busy)
                         Button("Restart") { desk.stop(item, restart: true) }.disabled(!running || busy)
+                        Button("Pull and compare update…") { desk.checkUpdate(item) }
+                            .disabled(item.disk == nil || busy || desk.loading)
                         Button("Duplicate Settings…") {
                             var copy = spec
                             copy.id = UUID()

@@ -41,7 +41,7 @@ final class PackageLibraryTests: XCTestCase {
         var network = original
         network.sharedPackages = true
         let base = VMPreferences(runOptions: original.replacingNetwork(with: network))
-        XCTAssertEqual(base.cloneSettings(source: "mac", pinnedImage: nil, includeShares: false).runOptions?.sharedPackages, true)
+        XCTAssertEqual(base.cloneSettings(source: "mac", pinnedImage: nil, includeShares: false).runOptions?.sharedPackages, false)
         var spec = ContainerSpec(name: "example", image: "python:3")
         XCTAssertNil(spec.sharedPackages)
         spec.sharedPackages = true

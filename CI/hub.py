@@ -260,9 +260,19 @@ def publish(data):
         and len(json.dumps(data).encode()) <= 900000,
         "Use up to 48 profiles and 12 servers within 900 KB.",
     )
+    previous = read()
+    # Missing executables must never trap an existing grant. Only an unchanged
+    # server with a strict subset (or the same set) of grants may skip probing.
+    def grants(model, server):
+        return {(p["id"], p["project"], target, tool, http)
+                for p in model["profiles"] for tool in p["tools"]
+                if tool.startswith(server["name"] + "__")
+                for target in [None] + p["targets"]
+                for http in ([False, True] if p.get("guestHTTP") else [False])}
     seen = set()
     for s in data["servers"]:
-        validate_command(s)
+        if s not in previous["servers"] or not grants(data, s) <= grants(previous, s):
+            validate_command(s)
         ci.check(s["name"] not in seen, "Choose a unique server ID.")
         seen.add(s["name"])
     items = catalog(data)
@@ -307,9 +317,8 @@ def publish(data):
     ci.ROOT.mkdir(parents=True, exist_ok=True)
     with (ci.ROOT / "tools.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        previous = read()
         ci.check(
-            previous["revision"] == data["revision"],
+            read()["revision"] == previous["revision"] == data["revision"],
             "Profiles changed. Reload and retry.",
         )
         for s in data["servers"]:

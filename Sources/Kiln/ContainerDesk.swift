@@ -165,6 +165,33 @@ final class ContainerDesk: ObservableObject {
     @Published var error: String?
     @Published var operation: String?
     @Published var pending: Set<UUID> = []
+    struct Upgrade: Identifiable {
+        let item: ContainerItem
+        let current, latest: String
+        var id: UUID { item.id }
+    }
+    @Published var upgrade: Upgrade?
+
+    func checkUpdate(_ item: ContainerItem) {
+        guard !loading else { return }
+        loading = true
+        operation = "Checking " + item.spec.image
+        Task {
+            defer {
+                operation = nil
+                loading = false
+                if !queued.isEmpty { library(queued.removeFirst()) }
+            }
+            do {
+                let result = try await Task.detached {
+                    try ContainerRuntime.images(["update-check", item.id.uuidString, item.architecture.rawValue])
+                }.value
+                guard result.count == 2 else { throw ContainerIssue("Could not compare image manifests.") }
+                upgrade = Upgrade(item: item, current: result[0].digest, latest: result[1].digest)
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
     @Published var removal: ContainerItem?
     @Published var forget: ContainerImage?
     private var scanning = false

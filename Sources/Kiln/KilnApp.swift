@@ -271,7 +271,11 @@ struct LibraryView: View {
             StudioTool(.machines, "base:" + image.id, image.preferredReference, "shippingbox",
                        "VM image · " + image.subtitle, image.searchIndex)
         }
-        return vms + guests + images
+        let localOCI = containers.images.map { item in
+            StudioTool(.containers, "oci:" + item.id, item.reference, "shippingbox",
+                       "OCI · " + item.architecture.rawValue, item.digest + " image")
+        }
+        return vms + guests + images + localOCI
     }
 
     private var area: StudioArea {
@@ -288,6 +292,7 @@ struct LibraryView: View {
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
+            case "live": return "Search workloads"
             case "network": return "Search services or ports"
             case "packages": return "Search packages"
             case "security": return "Search findings"
@@ -549,7 +554,9 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 262, ideal: 296, max: 362)
             .background(.bar)
         } detail: {
-            if filter == .ci, ci.selection == "network" {
+            if filter == .ci, ci.selection == "live" {
+                LiveWorkloads(store: store, containers: containers, desk: ci, query: search, open: openPage)
+            } else if filter == .ci, ci.selection == "network" {
                 NetworkPanel(store: store, containers: containers, desk: ci, query: search, openVM: { vm in
                     openPage("vms")
                     open(vm)
@@ -628,7 +635,7 @@ struct LibraryView: View {
         .onChange(of: ci.selection) { _ in if filter == .ci { search = "" } }
 
         .sheet(isPresented: $palette, onDismiss: { if filter != .ci { ci.releaseHistory() } }) { StudioPalette(desk: ci, workloads: paletteWorkloads, select: openPage)
-            .task { if !previewContainers { await containers.refresh() } } }
+            .task { if !previewContainers { await containers.refresh(); containers.library() } } }
         .focusedSceneValue(\.libraryActions, LibraryActions(
             canCreate: ci.unsaved == nil, ci: filter == .ci, containers: filter == .containers, refresh: refreshLibrary,
             create: {
@@ -786,6 +793,13 @@ struct LibraryView: View {
             filter = .containers
             containers.showImages = false
             containers.selection = item.id
+            return
+        }
+        if page.hasPrefix("oci:") {
+            guard let item = containers.images.first(where: { "oci:" + $0.id == page }) else { return }
+            containers.showImages = true
+            filter = .containers
+            search = item.digest
             return
         }
         if page.hasPrefix("base:") {

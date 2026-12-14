@@ -12,6 +12,22 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testReplacementCannotReuseAccess() {
+        var library = LibraryPreferences(machines: ["test": VMPreferences(machineIdentity: "one",
+            shares: [SharedDirectory(name: "test", path: "/test", readOnly: false)], credentialID: "fixture")])
+        XCTAssertFalse(library.reconcile("test", identity: "one"))
+        XCTAssertTrue(library.reconcile("test", identity: "two"))
+        XCTAssertNil(library.machines["test"]?.credentialID)
+        XCTAssertEqual(library.machines["test"]?.shares.count, 0)
+        XCTAssertEqual(library.pendingAccess?["test"]?.credentialID, "fixture")
+    }
+
+    func testReleaseOnlyPlan() {
+        let project = CIProject(id: "fixture", name: "fixture", path: "", text: #"{"steps":[{"when":"release"}]}"#)
+        XCTAssertFalse(project.supports("full"))
+        XCTAssertTrue(project.supports("release"))
+    }
+
     func testStudioMenuShortcutsAreDistinct() {
         XCTAssertEqual(Set(StudioDestination.allCases.map { $0.key.character }), Set("1234567"))
     }
@@ -72,7 +88,7 @@ final class WorkspaceTests: XCTestCase {
         let clone = source.cloneSettings(source: "mac", pinnedImage: "digest", includeShares: false)
         XCTAssertEqual(clone.cloneSource, "mac")
         XCTAssertEqual(clone.cloneImageReference, "digest")
-        XCTAssertEqual(clone.credentialID, "key")
+        XCTAssertNil(clone.credentialID)
         XCTAssertNil(clone.displayName)
         XCTAssertNil(clone.note)
         XCTAssertNil(clone.purpose)

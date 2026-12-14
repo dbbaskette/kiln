@@ -40,6 +40,7 @@ class Scheduler:
         temp.replace(self.state/'status.json')
 
     def tick(self):
+        self.last_error = None
         for key, (demand, future) in list(self.active.items()):
             if future.done():
                 del self.active[key]
