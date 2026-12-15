@@ -86,11 +86,12 @@ def prepare(src, iso, checksum):
 
 
 CI_AGENT = r"""agent_dir=$(mktemp -d)
-curl --fail --location --proto '=https' --proto-redir '=https' --max-time 240 --retry 3 \\
-  'https://github.com/openai/tart-guest-agent/releases/download/v0.16.0/tart-guest-agent-linux-arm64.tar.gz' -o "$agent_dir/agent.tar.gz"
+curl --fail --location --proto '=https' --proto-redir '=https' --max-time 240 --retry 3 'https://github.com/openai/tart-guest-agent/releases/download/v0.16.0/tart-guest-agent-linux-arm64.tar.gz' -o "$agent_dir/agent.tar.gz"
 echo "f056bcb6dd849d1b9e80363dd30b3725025d91bdb9876b3d8ef3b6b6ea01ab70  $agent_dir/agent.tar.gz" | sha256sum -c -
 tar -xzf "$agent_dir/agent.tar.gz" -C "$agent_dir" tart-guest-agent
 install -m755 "$agent_dir/tart-guest-agent" /usr/local/bin/tart-guest-agent
+rm -f "$agent_dir/agent.tar.gz" "$agent_dir/tart-guest-agent"
+rmdir "$agent_dir"
 install -d -m755 /mnt/kiln
 cat > /etc/systemd/system/kiln-ci.service <<'EOF'
 [Unit]

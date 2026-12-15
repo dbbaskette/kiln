@@ -35,6 +35,25 @@ class QuickInstall(unittest.TestCase):
             self.assertEqual("systemctl is-active display-manager" in script, c["desktop"])
             self.assertEqual("systemctl is-active ssh" in script, c["ssh"])
 
+    def test_ci_agent_download_and_install(self):
+        # Exercise the actual shell argv without network, sudo or a real install.
+        for desktop in (False, True):
+            profile = dict(settings(desktop), profile="ci", user="runner")
+            script = quick.setup(profile)
+            agent = script[script.index("agent_dir=$(mktemp -d)"):]
+            self.assertIn("User=runner", agent)
+            self.assertIn("runner ALL=(root) NOPASSWD: /usr/bin/mount -t virtiofs", agent)
+            mock = """set -eu
+curl() {
+    [[ "$*" == *"https://github.com/openai/tart-guest-agent/releases/download/v0.16.0/tart-guest-agent-linux-arm64.tar.gz -o $agent_dir/agent.tar.gz" ]] || exit 1
+    touch "$agent_dir/agent.tar.gz"
+}
+sha256sum() { grep -Eq '^[[:xdigit:]]{64}  .+/agent.tar.gz$'; }
+tar() { test -f "$2"; touch "$agent_dir/tart-guest-agent"; }
+install() { test -f "$2"; test "$3" = /usr/local/bin/tart-guest-agent; }
+"""
+            subprocess.run(["bash"], input=mock + agent.split("install -d", 1)[0], text=True, check=True)
+
     def test_invalid_options(self):
         for key, value in [("name", "../existing"), ("name", "-x"), ("packages", "curl;id"),
                            ("user", "root"), ("user", "x$(id)"), ("profile", "bad"), ("password", "a\nb12345")]:
