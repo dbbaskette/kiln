@@ -132,9 +132,9 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.4.3 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.3)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.3/Kiln-2.4.3-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.3/Kiln-2.4.3-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.3/SHA256SUMS)
+**[Download Kiln 2.4.4 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.4)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/SHA256SUMS)
 
-Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The installer is unsigned and the app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
+Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. Kiln 2.4.4 and its three helpers are signed with an Apple Development certificate. The PKG installer is unsigned. Neither the app nor the installer is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 
 The app requires macOS 13 or later. Containers and the managed registry require macOS 26 or later. Install Tart separately for Tart VMs. Local CI and agent tools use Python 3.9 or later at `/usr/bin/python3`, available with Xcode Command Line Tools.
 
@@ -151,6 +151,12 @@ open dist
 ```
 
 Move **Kiln.app** into **Applications** and open it. The first build downloads Swift dependencies and [verifies the bundled Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources). The VM interface targets macOS 13+. Containers and the built-in registry require macOS 26+.
+
+### Signing local builds
+
+Kiln signs the app and its three native helpers with hardened runtime. The build uses your Apple Development certificate when one valid identity is available and requests an Apple timestamp. With no identity, local builds use ad hoc signing. To select among multiple identities, set `KILN_SIGN_IDENTITY` to the 40-character fingerprint shown by `security find-identity -v -p codesigning`. Use `KILN_SIGN_IDENTITY=-` for an explicit ad hoc build.
+
+`./scripts/package-release.sh` requires Apple Development signing by default and checks both the ZIP and the installer payload. Set `KILN_RELEASE_DIR` to keep test packages separate from existing releases. The PKG itself is unsigned. Apple Development signing is for testing. Public distribution requires a separate [Developer ID and notarization workflow](https://developer.apple.com/developer-id/).
 
 **Already using Tart?** Open **VMs → Local VMs** to see the machines in your Tart library, including those started from Terminal. **New to Kiln?** Try **Containers → New… → Use preset → Linux shell**, choose **Create & Start**, then open **Terminal**. You’ll have an Alpine Linux shell without downloading an OS installer.
 

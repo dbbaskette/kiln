@@ -4,6 +4,11 @@ set -euo pipefail
 project_dir="${0:A:h:h}"
 cd "$project_dir"
 
+if (( $# > 1 )) || [[ -n "${1:-}" && "${1:-}" != --stage-for-package ]]; then
+    echo "Usage: ./scripts/build-app.sh [--stage-for-package]" >&2
+    exit 2
+fi
+
 export SWIFTPM_MODULECACHE_OVERRIDE="${TMPDIR:-/private/tmp}/kiln-module-cache"
 export CLANG_MODULE_CACHE_PATH="$SWIFTPM_MODULECACHE_OVERRIDE"
 swift build --disable-sandbox --scratch-path .build -c release
@@ -16,12 +21,9 @@ mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
 cp "$bin_dir/Kiln" "$app_dir/Contents/MacOS/Kiln"
 cp "$bin_dir/KilnMCPKey" "$app_dir/Contents/MacOS/KilnMCPKey"
-codesign --force --sign - "$app_dir/Contents/MacOS/KilnMCPKey"
 cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
 bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
 cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
-codesign --force --sign - --entitlements ContainerEngine/virtualization.entitlements "$app_dir/Contents/MacOS/TartContainers"
-codesign --force --sign - "$app_dir/Contents/MacOS/TartRegistryRelay"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
 cp CI/storage.py CI/guest_storage.py CI/discovery.py CI/kit.py CI/compose.py CI/stacks.py CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/connect.sh CI/relay.sh CI/mcp_remote.py CI/tart_ci.py CI/packages.py CI/shared.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
@@ -55,8 +57,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.4.3</string>
-  <key>CFBundleVersion</key><string>39</string>
+  <key>CFBundleShortVersionString</key><string>2.4.4</string>
+  <key>CFBundleVersion</key><string>40</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>
@@ -65,6 +67,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   </dict>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app_dir"
-codesign --verify --deep --strict "$app_dir"
+if [[ "${1:-}" != --stage-for-package ]]; then
+    bash scripts/sign-app.sh "${KILN_SIGN_IDENTITY:-auto}"
+fi
 echo "$app_dir"
