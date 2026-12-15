@@ -30,6 +30,6 @@ Kiln checks identity and locks, rechecks exclusive allocation and exchanges veri
 
 Maintenance defaults to **Manual**. Under **Review**, save a per-machine rule to analyze after shutdown, report growth in exclusive space or allow weekly reclaim. Weekly maintenance requires a stopped eligible machine, Kiln running in the background and an idle local CI queue. It never schedules guest file deletion.
 
-**Policies** lets you set a minimum free-space reserve for new local jobs. It defaults to zero. Cache budgets are warnings. Review older cached macOS installers, choose how many recent downloads to keep and confirm before removal. Recover interrupted runs individually after their leases expire. Existing disposable CI and Quick Launch cleanup still applies.
+**Policies** lets you set a minimum free-space reserve for new local jobs. It defaults to zero. Cache budgets are warnings. Review older cached macOS installers, choose how many recent downloads to keep and confirm before removal. Recover interrupted runs individually after their leases expire. Existing disposable CI and Disposable Clone cleanup still applies.
 
 For the managed registry, stop the service and scan before collecting. Kiln keeps published revisions including those without a current tag, checks references again before deletion and refuses incomplete uploads. Only unreferenced blobs are eligible. Starting and stopping the managed service once may be necessary to establish the runtime lock. An older image that is still referenced will remain on disk.

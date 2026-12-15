@@ -471,6 +471,11 @@ struct LibraryView: View {
         .sheet(item: $store.storageSelection) { vm in
             DiskReview(center: store.storage, vm: vm).environmentObject(store)
         }
+        .sheet(item: $store.snapshotVM) { vm in
+            if let origin = store.preferences.machines[vm.key]?.snapshot {
+                SnapshotSheet(vm: vm, origin: origin).environmentObject(store)
+            }
+        }
         .sheet(item: $store.goldenSheet) { request in GoldenSheet(request: request).environmentObject(store) }
         .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
         .sheet(item: $store.artworkVM) { vm in
@@ -493,7 +498,7 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
         .sheet(item: $cloneVM) { vm in
-            CloneVMSheet(sourceVM: vm, preferStacked: store.golden.image(vm.key) == nil && store.supportsStacking(vm.Name))
+            CloneVMSheet(sourceVM: vm)
                 .environmentObject(store)
         }
         .sheet(item: $cloneImage) { image in
@@ -780,6 +785,8 @@ struct LibraryView: View {
             LibraryImageDetailView(image: image) { cloneImage = image }
         } else if filter == .images {
             goldenLibrary(store.golden.images.first { $0.id.uuidString == selectedImageID })
+        } else if showGallery && filter == .clones && !filteredMachines.isEmpty {
+            CloneTree(machines: filteredMachines, select: open, create: createFromBase) { vm in machineMenu(for: vm) }
         } else if showGallery && !filteredMachines.isEmpty {
             VMGallery(title: search.isEmpty ? filter.rawValue : "Search results",
                       machines: filteredMachines, select: open, stop: { stopVM = $0 }) { vm in machineMenu(for: vm) }
@@ -976,8 +983,8 @@ struct LibraryView: View {
     private func machineMenu(for vm: VM) -> some View {
         if let image = store.golden.image(vm.key) {
             Group {
-                Button("Create from Base…") { createFromBase(vm) }
-                Button("Quick Launch…") { store.goldenSheet = GoldenRequest(action: .quick, image: image) }
+                Button("Snapshot Clone…") { createFromBase(vm) }
+                Button("Disposable Clone…") { store.goldenSheet = GoldenRequest(action: .quick, image: image) }
                 Button("Create Maintenance Clone…") { store.goldenSheet = GoldenRequest(action: .maintenance, image: image) }
                 if vm.isTart {
                     Button("Publish to registry…") { publishVM = vm }
@@ -1003,6 +1010,9 @@ struct LibraryView: View {
             }
             ArtworkMenu(vm: vm)
             Divider()
+            if store.preferences.machines[vm.key]?.snapshot != nil {
+                Button("Checkpoints & Reset…") { store.snapshotVM = vm }
+            }
             Button("Review storage…") { store.storageSelection = vm }.disabled(store.isBusy)
             GoldenPromotionMenu(vm: vm)
             Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running || store.temporaryGuests[vm.key] != nil)

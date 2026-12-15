@@ -111,7 +111,7 @@ struct GoldenVault {
     }
 
     // A directory lock serializes catalog writers across app instances.
-    private func withLock<T>(_ work: () throws -> T) throws -> T {
+    func withLock<T>(_ work: () throws -> T) throws -> T {
         try fm.createDirectory(at: vault, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fd = open(vault.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw PCError("Cannot open the Golden Images folder.") }
@@ -144,7 +144,7 @@ struct GoldenVault {
         for name in names where name != image.key {
             let prefs = preferences.machines[name]
             let source = prefs?.cloneSource ?? (prefs?.suppressCloneInference == true ? nil : inferred[name])
-            if source?.caseInsensitiveCompare(image.key) == .orderedSame {
+            if prefs?.snapshot?.baseID == image.id || prefs?.stackedGoldenID == image.id || source?.caseInsensitiveCompare(image.key) == .orderedSame {
                 blockers.append("Clone · " + name)
             } else if image.pcID == nil && inventory.layouts[name] == .stacked {
                 let pin = prefs?.cloneImageReference.flatMap(OCIImageReference.init)
@@ -153,7 +153,7 @@ struct GoldenVault {
                 }
             }
         }
-        for (key, settings) in preferences.machines where key.hasPrefix("qemu:") && settings.cloneSource == image.key {
+        for (key, settings) in preferences.machines where key.hasPrefix("qemu:") && (settings.snapshot?.baseID == image.id || settings.cloneSource == image.key) {
             if let id = UUID(uuidString: String(key.dropFirst(5))), fm.fileExists(atPath: pcStorage.directory(id).path) {
                 blockers.append("PC clone · " + ((try? pcStorage.read(id).name) ?? key))
             }
@@ -232,7 +232,7 @@ struct GoldenVault {
         }
     }
 
-    private func stamps(_ directory: URL, _ files: [String]) throws -> [String] {
+    func stamps(_ directory: URL, _ files: [String]) throws -> [String] {
         guard ToolCatalog.vm(directory) != nil else { throw PCError("Missing or linked machine folder.") }
         return try files.map { name in
             var info = stat()
@@ -264,7 +264,7 @@ struct GoldenVault {
         return ToolCatalog.vm(dir) == image.identity && (try? stamps(dir, image.files)) == image.stamp
     }
 
-    private func copy(_ files: [String], from source: URL, to destination: URL) throws {
+    func copy(_ files: [String], from source: URL, to destination: URL) throws {
         _ = try stamps(source, files)
         try fm.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {

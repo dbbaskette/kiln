@@ -62,7 +62,7 @@ struct MacOccupancy: Equatable {
             }
         }
         if suite != name { return VMIdentity.displayName(suite, preference: nil) + " · CI" }
-        if name.hasPrefix("kiln-quick-") { return "Quick Launch" }
+        if name.hasPrefix("kiln-quick-") { return "Disposable Clone" }
         return name
     }
 }

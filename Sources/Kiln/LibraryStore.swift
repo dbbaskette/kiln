@@ -91,6 +91,8 @@ final class LibraryStore: ObservableObject {
     let goldenVault: GoldenVault
     @Published var golden = GoldenCatalog()
     @Published var goldenProblem: String?
+    @Published var snapshotVM: VM?
+    @Published var disposableOrigins: [String: GoldenImage] = [:]
     @Published var goldenSheet: GoldenRequest?
     @Published var promoting: String?
     @Published var temporaryGuests: [String: String] = [:]
@@ -264,6 +266,9 @@ final class LibraryStore: ObservableObject {
     func relationship(for vm: VM) -> CloneRelationship? {
         guard vm.isLocal else { return nil }
         let settings = preferences.machines[vm.key]
+        if let image = disposableOrigins[vm.key] {
+            return CloneRelationship(sourceName: image.key, isInferred: false)
+        }
         if settings?.suppressCloneInference == true { return nil }
         if let recorded = settings?.cloneSource, !recorded.isEmpty {
             return CloneRelationship(sourceName: recorded, isInferred: false)
@@ -661,7 +666,7 @@ final class LibraryStore: ObservableObject {
             // Drain an existing list/get before opening the VM. A hung inspector
             // should produce a retryable error, never an unsafe concurrent boot.
             let deadline = ContinuousClock.now + .seconds(20)
-            while !tartRefresh.isIdle || !fetchingDetails.isEmpty {
+            while !tartRefresh.isIdle || !localRefresh.isIdle || !fetchingDetails.isEmpty {
                 if ContinuousClock.now >= deadline {
                     bridge?.close()
                     portSession?.stop()
@@ -730,6 +735,13 @@ final class LibraryStore: ObservableObject {
     }
 
     func runAdvanced(_ arguments: [String]) {
+        if let command = arguments.first, ["delete", "rename"].contains(command),
+           arguments.dropFirst().contains(where: { name in
+               preferences.machines.contains { $0.value.snapshot != nil && $0.key.caseInsensitiveCompare(name) == .orderedSame }
+           }) {
+            errorMessage = "Use the VM menu to rename or delete a Snapshot Clone so its history stays linked."
+            return
+        }
         if let problem = golden.commandProblem(arguments, advanced: true) {
             errorMessage = problem
             return
@@ -841,13 +853,14 @@ final class LibraryStore: ObservableObject {
     }
 
     func endStorageInspection() {
+        storageIsStale = true
         storageBusy = false
         inspectionDeferred = false
     }
 
     func waitForDiskReaders() async throws {
         let deadline = ContinuousClock.now + .seconds(25)
-        while !tartRefresh.isIdle || !fetchingDetails.isEmpty {
+        while !tartRefresh.isIdle || !localRefresh.isIdle || !fetchingDetails.isEmpty {
             guard ContinuousClock.now < deadline else { throw PCError("Disk inspection is busy. Try again shortly.") }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -1097,7 +1110,8 @@ final class LibraryStore: ObservableObject {
     func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let image = golden.image(trimmedSource), !goldenVault.isIntact(image) {
+        let origin = golden.image(trimmedSource)
+        if let image = origin, !goldenVault.isIntact(image) {
             errorMessage = "The Golden Image has changed. Restore a copy from version history."
             completion?(false)
             return
@@ -1123,6 +1137,10 @@ final class LibraryStore: ObservableObject {
                     source: source, pinnedImage: mode == .stacked && source.contains("@sha256:") ? source : nil,
                     includeShares: includeShares)
                 self.preferences.machines[target]?.machineIdentity = Self.identity(target)
+                if mode == .standalone, let origin, self.golden.image(source) == origin,
+                   self.goldenVault.isIntact(origin) {
+                    self.preferences.machines[target]?.snapshot = SnapshotOrigin(origin)
+                }
                 if self.creating == nil { self.revealName = target }
                 guard self.savePreferences() else { completion?(false); return }
             }
@@ -1147,6 +1165,7 @@ final class LibraryStore: ObservableObject {
             completion?(false)
             return
         }
+        let sourceVersion = golden.image(vm.key)
         let plan = LocalStackedClonePlan(sourceName: vm.Name)
         busyCount += 1
         stopAfterCurrentCloneStep = false
@@ -1317,6 +1336,9 @@ final class LibraryStore: ObservableObject {
             preferences.machines[target] = base.cloneSettings(
                 source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
             preferences.machines[target]?.machineIdentity = Self.identity(target)
+            if let sourceVersion, golden.image(vm.key) == sourceVersion, goldenVault.isIntact(sourceVersion) {
+                preferences.machines[target]?.stackedGoldenID = sourceVersion.id
+            }
             if creating == nil { revealName = target }
             guard savePreferences() else { return }
             success = true
@@ -1398,6 +1420,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func delete(_ vm: VM) {
+        if let issue = checkpointRemovalIssue(vm) { errorMessage = issue; return }
         guard canModify(vm.key), temporaryGuests[vm.key] == nil else { return }
         if vm.isEmulated {
             guard let pc = pcs[vm.key] else { return }
@@ -1460,6 +1483,8 @@ final class LibraryStore: ObservableObject {
     }
 
     func setCloneSource(_ source: String, for vm: VM) {
+        guard preferences.machines[vm.key]?.snapshot == nil, preferences.machines[vm.key]?.stackedGoldenID == nil,
+              temporaryGuests[vm.key] == nil else { return }
         var value = preferences.machines[vm.key] ?? VMPreferences()
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         value.cloneSource = trimmed.isEmpty ? nil : trimmed

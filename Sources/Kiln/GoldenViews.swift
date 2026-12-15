@@ -205,12 +205,12 @@ private struct GoldenPanel: View {
                     }
                 }
                 Button { store.goldenSheet = GoldenRequest(action: .quick, image: image) } label: {
-                    Label("Quick Launch", systemImage: "bolt.fill")
-                }.disabled(!available).fixedSize()
+                    Label("Disposable Clone", systemImage: "bolt.fill")
+                }.disabled(!available).fixedSize().help("Start a temporary clone and delete it after shutdown")
                 Button {
                     if let live { create(live) }
                 } label: {
-                    Label("Create from Base", systemImage: "square.on.square")
+                    Label("Snapshot Clone", systemImage: "square.3.layers.3d")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 13).padding(.vertical, 7)
                         .background(LibraryTheme.action, in: Capsule())
@@ -332,7 +332,10 @@ struct GoldenSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Label(request.action.rawValue, systemImage: quick ? "bolt.fill" : "lock.shield.fill")
                 .font(.system(size: 22, weight: .bold, design: .rounded))
-            Text(request.vm?.Name ?? request.image?.name ?? "").font(.headline).textSelection(.enabled)
+            HStack {
+                Text(request.vm?.Name ?? request.image?.name ?? "").font(.headline).textSelection(.enabled)
+                if let image = request.image { GoldenBadge(image: image) }
+            }
             if promoting {
                 if !request.installers.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -359,7 +362,9 @@ struct GoldenSheet: View {
             } else if quick {
                 Text("Start a disposable copy. When its VM process exits, Kiln deletes the temporary disk and all changes. Keep Kiln open until shutdown for automatic cleanup.")
             } else {
-                Text(request.action == .maintenance
+                Text(request.action == .copy
+                     ? "Keep a separate VM with a space-efficient APFS disk. Save checkpoints and reset to this exact Golden version after shutdown."
+                     : request.action == .maintenance
                      ? "Update this copy and test it. Shut it down, then choose Promote as New Version."
                      : "Kiln verifies the recovery copy and gives the new VM its own identity. Existing machines stay untouched.")
                 TextField("New VM name", text: $name).textFieldStyle(.roundedBorder)
