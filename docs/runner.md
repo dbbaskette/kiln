@@ -47,5 +47,5 @@ Choose **Install** and review the configured projects before **Start**. During m
 
 - Review `~/Library/Logs/Local CI Service` and `~/.local/share/local-ci-service/state` for controller logs and worker records. Worker history is limited to 30 cleaned records per project and platform and 14 days. Local pipeline results have a separate location and retention policy.
 - A pending cleanup blocks new allocations until recovery succeeds. Keep the original installed configuration for recovery. Never stop unrelated or interactive machines to clear capacity.
-- The packaged controller comes from the user's local-ci-service project at revision `b407f0e`. Its installer reads the machine-local configuration outside the signed bundle and can reuse an installed allowlist. The fixture in the test tree is test data only.
+- The packaged controller is maintained in CI/Runner and was adapted from local-ci-service revision `b407f0e`. Its installer reads the machine-local configuration outside the signed bundle and can reuse an installed allowlist. The fixture in the test tree is test data only.
 - Read [GitHub’s self-hosted runner overview](https://docs.github.com/en/actions/concepts/runners/self-hosted-runners) for the distinction between hosting and orchestration.

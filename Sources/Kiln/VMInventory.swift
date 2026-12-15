@@ -72,6 +72,7 @@ enum VMInventory {
         var directoryNames: Set<String> = []
         var layouts: [String: VMDiskLayout] = [:]
         var candidates: [CloneCandidate] = []
+        var recordedParents: [String: String] = [:]
     }
 
     /// `known` carries sizes measured earlier so a frequent caller does not
@@ -92,7 +93,9 @@ enum VMInventory {
             guard layout != .unknown,
                   manager.fileExists(atPath: directory.appendingPathComponent("nvram.bin").path),
                   let data = try? Data(contentsOf: directory.appendingPathComponent("config.json")) else { continue }
-            if layout == .standalone, let created = values.creationDate,
+            if layout == .standalone, let parent = CloneInference.recordedParent(at: directory) {
+                inventory.recordedParents[name] = parent
+            } else if layout == .standalone, let created = values.creationDate,
                let fingerprint = CloneInference.fingerprint(for: data) {
                 inventory.candidates.append(CloneCandidate(name: name, fingerprint: fingerprint, createdAt: created))
             }
@@ -228,6 +231,7 @@ struct InventorySnapshot: Equatable {
     var clipboardDisabled: Set<String> = []
     var clipboardEnabled: Set<String> = []
     var suspendable: Set<String> = []
+    var recordedParents: [String: String] = [:]
     var inferredCloneSources: [String: String] = [:]
     var diskLayouts: [String: VMDiskLayout] = [:]
     var allocatedStorage: [String: Int64] = [:]
@@ -254,6 +258,7 @@ struct InventorySnapshot: Equatable {
                 if options.clipboardDisabled { snapshot.clipboardDisabled.insert(name) } else { snapshot.clipboardEnabled.insert(name) }
             }
         }
+        snapshot.recordedParents = local.recordedParents
         snapshot.inferredCloneSources = CloneInference.infer(candidates: local.candidates)
         return snapshot
     }

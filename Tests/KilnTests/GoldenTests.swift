@@ -270,3 +270,45 @@ extension GoldenTests {
         XCTAssertEqual(try vault.checkpoints(origin), [point])
     }
 }
+
+extension GoldenTests {
+    func testLinuxCIDependencyAndReadinessIdentity() throws {
+        let vm = try fixture("Ubuntu Server")
+        let image = try XCTUnwrap(promote(vm).image(vm.Name))
+        let directory = home.appendingPathComponent("projects")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("pipeline.json")
+        try Data(#"{"name":"API","config":{"linuxBase":"Ubuntu Server","steps":[{"platform":"linux-vm"}]}}"#.utf8).write(to: file)
+        XCTAssertEqual(try vault.checkedProjects(using: image, at: directory), ["API"])
+        try Data(#"{"name":"API","config":{"linuxBase":"Ubuntu Server","steps":[{"platform":"arm64"}]}}"#.utf8).write(to: file)
+        XCTAssertEqual(try vault.checkedProjects(using: image, at: directory), [])
+        let status = home.appendingPathComponent("readiness/\(image.id.uuidString).json")
+        try FileManager.default.createDirectory(at: status.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for stamp in [image.stamp, ["wrong"]] {
+            let result = CIReadiness(name: image.name, run: "test", log: "", date: 1, stamp: stamp, ready: true)
+            try JSONEncoder().encode(result).write(to: status)
+            XCTAssertEqual(CIReadiness.read(image, root: home)?.ready == true, stamp == image.stamp)
+        }
+    }
+
+    func testRunnerProvenanceBoundToDirectory() throws {
+        let vm = try fixture("job")
+        let url = vault.root.appendingPathComponent(vm.Name)
+        var info = stat()
+        XCTAssertEqual(lstat(url.path, &info), 0)
+        for inode in [info.st_ino, info.st_ino + 1] {
+            let bytes = Array("\(inode):Golden Gate".utf8)
+            XCTAssertEqual(setxattr(url.path, "dev.kiln.clone-source", bytes, bytes.count, 0, 0), 0)
+            let inventory = VMInventory.loadLocal(root: vault.root)
+            XCTAssertEqual(inventory.recordedParents[vm.Name], inode == info.st_ino ? "Golden Gate" : nil)
+        }
+    }
+
+    func testArtifactSearch() {
+        let artifact = BuildArtifact(name: "report.json", path: "/demo/report.json", run: "run42", project: "API",
+                                     commit: "abdef", status: "Passed", size: 14, relative: "01/artifacts/unit/report.json")
+        XCTAssertTrue(artifact.matches("unit abd"))
+        XCTAssertTrue(artifact.matches("run42"))
+        XCTAssertFalse(artifact.matches("failed"))
+    }
+}

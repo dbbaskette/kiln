@@ -68,6 +68,7 @@ final class LibraryStore: ObservableObject {
     @Published var busyCount = 0
     @Published var preferences = PreferenceFile.load()
     let writePreferences: (LibraryPreferences) throws -> Void
+    @Published var recordedParents: [String:String] = [:]
     @Published var inferredCloneSources: [String: String] = [:]
     @Published var diskLayouts: [String: VMDiskLayout] = [:]
     @Published var registryContainers: [RegistryImage] = []
@@ -273,6 +274,9 @@ final class LibraryStore: ObservableObject {
         if let recorded = settings?.cloneSource, !recorded.isEmpty {
             return CloneRelationship(sourceName: recorded, isInferred: false)
         }
+        if let parent = recordedParents[vm.Name] {
+            return CloneRelationship(sourceName: parent, isInferred: false, copyOnWrite: true)
+        }
         if let inferred = inferredCloneSources[vm.Name] {
             return CloneRelationship(sourceName: inferred, isInferred: true)
         }
@@ -372,6 +376,7 @@ final class LibraryStore: ObservableObject {
             if operatingSystems != snapshot.operatingSystems { operatingSystems = snapshot.operatingSystems }
             if clipboardDisabledVMs != snapshot.clipboardDisabled { clipboardDisabledVMs = snapshot.clipboardDisabled }
             if clipboardEnabledVMs != snapshot.clipboardEnabled { clipboardEnabledVMs = snapshot.clipboardEnabled }
+            if recordedParents != snapshot.recordedParents { recordedParents = snapshot.recordedParents }
             if inferredCloneSources != snapshot.inferredCloneSources { inferredCloneSources = snapshot.inferredCloneSources }
             if diskLayouts != snapshot.diskLayouts { diskLayouts = snapshot.diskLayouts }
             if allocatedStorage != snapshot.allocatedStorage { allocatedStorage = snapshot.allocatedStorage }
@@ -739,7 +744,7 @@ final class LibraryStore: ObservableObject {
            arguments.dropFirst().contains(where: { name in
                preferences.machines.contains { $0.value.snapshot != nil && $0.key.caseInsensitiveCompare(name) == .orderedSame }
            }) {
-            errorMessage = "Use the VM menu to rename or delete a Snapshot Clone so its history stays linked."
+            errorMessage = "Use the VM menu to rename or delete a Clone so its history stays linked."
             return
         }
         if let problem = golden.commandProblem(arguments, advanced: true) {
@@ -788,7 +793,7 @@ final class LibraryStore: ObservableObject {
                   dirs.filter({ !$0.lastPathComponent.hasPrefix(".") }).allSatisfy({
                       ToolCatalog.vm($0) != nil && VMDiskLayout.inspect(name: $0.lastPathComponent, root: root) == .standalone
                   }) else {
-                errorMessage = "Keep cached images while a stacked or unverified VM is present."
+                errorMessage = "Keep cached images while a linked or unverified VM is present."
                 completion?(false)
                 return
             }
@@ -1161,7 +1166,7 @@ final class LibraryStore: ObservableObject {
             return
         }
         guard vm.State.lowercased() == "stopped" else {
-            errorMessage = "Stop \(vm.Name) before creating a stacked clone from it."
+            errorMessage = "Stop \(vm.Name) before creating a linked clone from it."
             completion?(false)
             return
         }
@@ -1169,7 +1174,7 @@ final class LibraryStore: ObservableObject {
         let plan = LocalStackedClonePlan(sourceName: vm.Name)
         busyCount += 1
         stopAfterCurrentCloneStep = false
-        beginOperation("Create stacked clone", stage: "Checking source VM…")
+        beginOperation("Create linked clone", stage: "Checking source VM…")
         updateCloneStage("Checking source VM…")
         Task {
             var success = false
@@ -1190,13 +1195,13 @@ final class LibraryStore: ObservableObject {
                   let details = try? JSONDecoder().decode(VMDetails.self, from: data),
                   details.OS.lowercased() == "darwin", details.State.lowercased() == "stopped" else {
                 errorMessage = getResult.succeeded
-                    ? "A stacked base must be a stopped macOS VM."
+                    ? "A linked base must be a stopped macOS VM."
                     : getResult.output
                 return
             }
 
             guard VMDiskLayout.inspect(name: vm.Name) == .standalone else {
-                errorMessage = "A stacked clone needs a standalone macOS base image."
+                errorMessage = "A linked clone needs a standalone macOS base image."
                 return
             }
 
@@ -1301,7 +1306,7 @@ final class LibraryStore: ObservableObject {
                 return
             }
 
-            updateCloneStage("Creating stacked clone…")
+            updateCloneStage("Creating linked clone…")
             let cloneResult = await Task.detached(priority: .userInitiated) {
                 TartProcess.run(cloneArguments) { chunk in
                     DispatchQueue.main.async { self.updateOperationOutput(chunk) }
@@ -1309,7 +1314,7 @@ final class LibraryStore: ObservableObject {
             }.value
             record(cloneResult)
             guard cloneResult.succeeded else {
-                errorMessage = cloneResult.output.isEmpty ? "Could not create the stacked clone." : cloneResult.output
+                errorMessage = cloneResult.output.isEmpty ? "Could not create the linked clone." : cloneResult.output
                 return
             }
 

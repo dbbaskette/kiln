@@ -47,7 +47,7 @@ def load(path):
         for platform, lane in project['platforms'].items():
             if not {'base','label','profile','python'} <= set(lane) or set(lane)-{'base','label','profile','python','rosetta'}:
                 raise ValueError('Invalid platform keys')
-            if not NAME.fullmatch(lane['base']) or not NAME.fullmatch(lane['label']) or lane['label'] in labels:
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._ -]{0,90}', lane['base']) or lane['base'].endswith((' ', '.')) or not NAME.fullmatch(lane['label']) or lane['label'] in labels:
                 raise ValueError('Invalid or repeated base/label')
             labels.add(lane['label'])
             if lane['profile'] not in ('basic','blog-studio') or not re.fullmatch(r'/[A-Za-z0-9_./-]+', lane['python']):

@@ -100,6 +100,8 @@ def preview(project, options):
     steps = config["steps"]
     def environment(step):
         view = dict(name=step["name"], image=step.get("image"), platform=step.get("platform", "arm64"))
+        if step.get("platform") in ci.VM_PLATFORMS:
+            view["image"] = ci.vm_base(config, step["platform"])
         if step.get("platform") == "stack":
             view.update(file=step["file"], bases=step.get("bases", []), memory="Reserved at launch")
         if step.get("secrets"):
@@ -110,7 +112,7 @@ def preview(project, options):
     if mode == "hybrid":
         check = options.get("check", "full")
         ci.check(check in (*ci.SLOTS, "scan"), "Unknown CI check.")
-        result["guestMiB"] = max(1152, ci.reservation(ci.plan(config, check), config.get("services", {})))
+        result["guestMiB"] = max(1152, ci.reservation(ci.plan(config, check), config.get("services", {}), config))
         result.update(check=check, checks=[environment(s) for s in ci.plan(config, check)],
                       edits="Current checkout. Checks run in guests after editing.")
     elif mode == "isolated":

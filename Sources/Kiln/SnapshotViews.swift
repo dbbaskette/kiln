@@ -274,7 +274,7 @@ private struct CloneBranch: View {
                                 Text(VMStorageUsage.format(disk.exclusive) + " private").lineLimit(1)
                             }.font(.caption)
                         } else {
-                            Text(quick ? "Removed after shutdown" : store.diskLayouts[vm.key] == .stacked ? "Stacked clone" : "Local clone")
+                            Text(quick ? "Removed after shutdown" : store.diskLayouts[vm.key] == .stacked ? "Linked Clone" : "Local clone")
                         }
                     }.font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())

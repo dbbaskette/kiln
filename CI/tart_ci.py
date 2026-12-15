@@ -26,16 +26,27 @@ HOME = Path.home()
 ROOT = Path(os.environ.get("TART_CI_HOME", HOME / "Library/Application Support/Tart Library/CI"))
 ENGINE = Path(os.environ.get("TART_CONTAINER_HELPER", Path(__file__).resolve().parents[2] / "MacOS/TartContainers"))
 STORE = Path(os.environ.get("TART_CONTAINER_HOME", HOME / "Library/Application Support/Tart Library/Containers"))
-RUNNER = Path(os.environ.get("TART_CI_SUITE", HOME / "Projects/macos-test-suite/scripts/tart-test-vm.sh"))
+RUNNER = Path(os.environ.get("TART_CI_SUITE", Path(__file__).with_name("tart-test-vm.sh")))
 AGENT = HOME / ".local/share/local-ci-service"
 LABEL = "com.dbbaskette.local-ci-service"
 TARGET = f"gui/{os.getuid()}/{LABEL}"
 PLIST = HOME / "Library/LaunchAgents" / (LABEL + ".plist")
 GIT = ["/usr/bin/git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 SLOTS = ("quick", "full", "release")
+def protected_default(name, os_name):
+    home = Path(os.environ.get("TART_HOME", HOME / ".tart"))
+    try:
+        catalog = json.loads((home / "kiln-golden/catalog.json").read_bytes())
+        return any(i["name"] == name and i["os"] == os_name and not i.get("pcID") for i in catalog["images"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 BASE = os.environ.get("TART_CI_BASE") or ("tanzu-brand-golden-gate-base" if
     (Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms/tanzu-brand-golden-gate-base/config.json").is_file()
+    else "Golden Gate" if protected_default("Golden Gate", "darwin")
     else "macos-base")
+VM_PLATFORMS = ("macos", "linux-vm")
 MOUNTS = "/Volumes/My Shared Files"
 LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "requirements.txt", "requirements-dev.txt",
          "uv.lock", "poetry.lock", "go.sum", "go.mod", "pom.xml", "gradle.lockfile", "Cargo.lock", "Package.resolved")
@@ -139,7 +150,7 @@ def secret_bindings(step):
     check(isinstance(requested, dict) and len(requested) <= 16, "Use up to 16 secret references.")
     if not requested:
         return []
-    check(step.get("platform") != "macos", "Secret delivery requires a Linux container.")
+    check(step.get("platform") not in VM_PLATFORMS, "Secret delivery requires a Linux container.")
     result = []
     reserved = set(CACHE) | {"CI", "CI_SOURCE", "CI_RESULTS", "MAVEN_ARGS", "MAVEN_OPTS", "CARGO_HOME",
                              "PGPASSWORD", "PGUSER", "PGDATABASE", "PGHOST", "PGPORT", "REDIS_PASSWORD"}
@@ -163,11 +174,13 @@ def secret_bindings(step):
 
 
 def validate(config):
-    keys(config, "project base steps services artifacts cache timeout security")
+    keys(config, "project base linuxBase steps services artifacts cache timeout security")
     check(config.get("security", "off") in ("off", "report", "block", "block-new"), "Security must be off, report, block or block-new.")
     steps = config.get("steps")
     check(isinstance(steps, list) and 1 <= len(steps) <= 24, "Define 1–24 steps.")
-    check(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,90}", string(config.get("base", BASE))), "Invalid base name.")
+    for name in (config.get("base", BASE), config.get("linuxBase", "Ubuntu Server")):
+        check(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._ -]{0,90}", string(name))
+              and not name.endswith((" ", ".")), "Invalid base name.")
     check(type(config.get("cache", True)) is bool, "Cache must be true or false.")
     number(config.get("timeout", 1800), 10, 7200)
     artifacts = config.get("artifacts", [])
@@ -205,21 +218,21 @@ def validate(config):
         check(step.get("when", "quick") in SLOTS, "Choose quick, full or release.")
         check(type(step.get("services", True)) is bool, "Use true or false for services.")
         platform = step.get("platform", "arm64")
-        check(platform in ("arm64", "amd64", "macos"), "Choose arm64, amd64 or macos.")
+        check(platform in ("arm64", "amd64", *VM_PLATFORMS), "Choose arm64, amd64, linux-vm or macos.")
         check(("run" in step) != ("guest" in step), "Each step needs either run or guest.")
         if "guest" in step:
-            check(platform == "macos", "Guest scripts require macos.")
+            check(platform in VM_PLATFORMS, "Guest scripts require a VM.")
             relative(step["guest"])
         else:
             string(step["run"])
             check(step["run"].strip() and step["run"].strip() != "echo 'Set a test command' && exit 1",
                   "Enter a real test command before saving.")
-        if platform != "macos":
+        if platform not in VM_PLATFORMS:
             string(step.get("image"))
             number(step.get("cpus", 2), 1, 8)
             number(step.get("memory", 1024), 256, 8192)
         else:
-            check(not {"cpus", "memory", "image"}.intersection(step), "Mac resources come from the selected base.")
+            check(not {"cpus", "memory", "image"}.intersection(step), "VM resources come from the selected base.")
     return config
 
 
@@ -309,7 +322,13 @@ def plan(config, mode):
     return chosen
 
 
-def reservation(steps, services):
+def vm_base(config, platform):
+    if platform == "linux-vm":
+        return config.get("linuxBase", "Ubuntu Server")
+    return config.get("base", BASE)
+
+
+def reservation(steps, services, config=None):
     # Apple Containerization 0.60.0 reserves 128 MiB per VM above the workload limit.
     services = sum(128 + s.get("memory", 512) for s in services.values())
     # Service guests stay up from their first use until cleanup. Checks run serially.
@@ -319,7 +338,12 @@ def reservation(steps, services):
             continue  # Child stacks join the live budget at launch, using the edited snapshot.
         if step.get("services", True):
             live = services
-        size = 0 if step.get("platform") == "macos" else 128 + step.get("memory", 1024)
+        if step.get("platform") in VM_PLATFORMS:
+            name = vm_base(config or {}, step["platform"])
+            folder = Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms" / name
+            size = load(folder / "config.json", {}).get("memorySize", 4096 << 20) >> 20
+        else:
+            size = 128 + step.get("memory", 1024)
         estimate = max(estimate, live + size)
     return estimate
 
@@ -443,12 +467,12 @@ def redact(text):
     return re.sub(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "[hidden]", text)
 
 
-def artifact_script(config):
+def artifact_script(config, copy="cp -RP"):
     lines = []
     for name in config.get("artifacts", []):
         name = shlex.quote(name.rstrip("/"))
         lines.append(f'if [ -e {name} ]; then mkdir -p "$CI_RESULTS/artifacts/$(dirname {name})"; '
-                     f'cp -RP {name} "$CI_RESULTS/artifacts/{name}" || exit 1; fi')
+                     f'{copy} {name} "$CI_RESULTS/artifacts/{name}" || exit 1; fi')
     return "\n".join(lines)
 
 
@@ -457,7 +481,8 @@ def script(config, step, mac=False, exports=None):
     preamble = "set -eu\n"
 
     if mac:
-        preamble += (f'export CI_RESULTS="{MOUNTS}/results"\nexport CI_SOURCE="{MOUNTS}/source"\n'
+        mount_root = "/mnt/kiln" if step.get("platform") == "linux-vm" else MOUNTS
+        preamble += (f'export CI_RESULTS="{mount_root}/results"\nexport CI_SOURCE="{mount_root}/source"\n'
                      'export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\n')
     else:
         preamble += 'export CI_RESULTS=/results CI_SOURCE=/source\n'
@@ -468,8 +493,10 @@ def script(config, step, mac=False, exports=None):
         return preamble + "cd /tmp\n" + step["run"]
     if "guest" in step:
         return preamble + 'exec /bin/bash "$CI_SOURCE/' + step["guest"] + '"\n'
-    return (preamble + 'work=$(mktemp -d)\ncp -R "$CI_SOURCE/." "$work/"\ncd "$work"\n'
-            + 'collect() {\n:\n' + artifact_script(config) + '\n}\ntrap collect EXIT\n'
+    # macOS virtiofs can reject extended-attribute reads even on ordinary files.
+    copy = "cp -RXP" if mac and step.get("platform") != "linux-vm" else "cp -RP"
+    return (preamble + f'work=$(mktemp -d)\n{copy} "$CI_SOURCE/." "$work/"\ncd "$work"\n'
+            + 'collect() {\n:\n' + artifact_script(config, copy) + '\n}\ntrap collect EXIT\n'
             + step["run"] + '\n' + ('printf "PASS\\n" > "$CI_RESULTS/result.txt"\n' if mac else ''))
 
 
@@ -874,7 +901,7 @@ class Pipeline:
                  '  kiln_wait=$((kiln_wait+1))\n  if [ "$kiln_wait" -gt 90 ]; then echo "Package Library unavailable"; exit 1; fi\n'
                  f"  sleep 1\ndone\nunset kiln_wait\n. {path}\n")
         # Keep short-lived capability URLs out of the working copy and collected artifacts.
-        if folder.startswith(MOUNTS):
+        if folder.startswith((MOUNTS, "/mnt/kiln/")):
             command = command.replace(
                 'cd "$work"\n', 'cd "$work"\nrm -f "./' + Path(folder).name + '/setup.sh"\n', 1)
         return setup + command
@@ -924,16 +951,23 @@ class Pipeline:
                 break
             self.watch()
             time.sleep(2)
-        check(RUNNER.is_file(), f"Install the shared macos-test-suite runner at {RUNNER}.")
-        base = self.config.get("base", BASE)
+        check(RUNNER.is_file(), f"Install the Kiln VM runner at {RUNNER}.")
+        platform = step["platform"]
+        base = vm_base(self.config, platform)
+        if platform == "linux-vm" and not self.config.get("linuxBase"):
+            check(protected_default(base, "linux"), "Choose a Linux base in Edit Pipeline or protect Ubuntu Server.")
+        root = Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms"
+        check((root/base/"config.json").is_file() and not (root/base).is_symlink(),
+              f"Missing VM base {base}. Choose a stopped local base in Edit Pipeline.")
         check_golden(base)
-        check(shutil.which("node", path=environment()["PATH"]), "Install Node.js for the macOS runner.")
+        check(shutil.which("node", path=environment()["PATH"]), "Install Node.js for the VM runner.")
         if "guest" in step:
-            check((self.source / step["guest"]).is_file(), "Missing Mac guest script.")
+            check((self.source / step["guest"]).is_file(), "Missing VM guest script.")
         config = self.source / ("ci-" + uuid.uuid4().hex + ".sh")
         command = script(self.config, step, mac=True, exports=env)
         if self.package_dir:
-            command = self.with_packages(command, MOUNTS+"/source/"+self.package_dir.name)
+            mount_root = "/mnt/kiln" if platform == "linux-vm" else MOUNTS
+            command = self.with_packages(command, mount_root+"/source/"+self.package_dir.name)
         config.write_text(command)
         command = ["/bin/bash", RUNNER, "--auto", "--project", self.source, "--name",
                    "tart-ci-" + self.dir.name[:10], "--base", base, "--guest", config.name]
@@ -943,7 +977,7 @@ class Pipeline:
         try:
             with self.mac_admission(base) as gate, file.open("wb") as log:
                 check_golden(base)
-                proc = sp.Popen(command, env=dict(environment(), TART_TEST_RUNS_DIR=str(output)),
+                proc = sp.Popen(command, env=dict(environment(), TART_TEST_RUNS_DIR=str(output), KILN_VM_PLATFORM=platform),
                                 stdin=sp.DEVNULL, stdout=log, stderr=log)
                 try:
                     while proc.poll() is None:
@@ -969,7 +1003,7 @@ class Pipeline:
                         state["vm"] = result.parent.name
                         if (Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms" / result.parent.name).exists():
                             self.record["remainingVM"] = result.parent.name
-            check(proc.returncode == 0 and any(output.glob("*/success.txt")), "Mac suite failed. Inspect runner and guest logs.")
+            check(proc.returncode == 0 and any(output.glob("*/success.txt")), "VM suite failed. Inspect runner and guest logs.")
         finally:
             config.unlink(missing_ok=True)
 
@@ -1008,7 +1042,7 @@ class Pipeline:
                     self.package_kinds = pool().selected(step, self.source)
                     if self.package_kinds:
                         self.package_dir = Path(tempfile.mkdtemp(prefix=".kiln-", dir=self.source))
-                if state["platform"] == "macos":
+                if state["platform"] in VM_PLATFORMS:
                     self.mac(step, output, env, state)
                 else:
                     self.linux(step, output, env, state)
@@ -1132,7 +1166,9 @@ def agent_status():
 def configure_runner(request):
     sys.path.insert(0, str(Path(__file__).resolve().parent / "Runner"))
     import configuration
-    keys(request, "repository workflow base label python")
+    keys(request, "repository workflow base label python platform")
+    platform = request.get("platform", "macos")
+    check(platform in ("macos", "linux"), "Choose macOS or Linux.")
     repo = string(request["repository"])
     check(configuration.REPOSITORY.fullmatch(repo), "Enter owner/repository.")
     folder = AGENT
@@ -1141,8 +1177,8 @@ def configure_runner(request):
     check(not (folder / "app/config.json").exists(), "Edit your existing allowlist first.")
     project = dict(id="private-project", repository=repo, owner=repo.split("/")[0],
                    workflows=[request["workflow"]], events=["workflow_dispatch"],
-                   platforms=dict(macos=dict(base=request["base"], label=request["label"],
-                                              python=request["python"], profile="basic")))
+                   platforms={platform:dict(base=request["base"], label=request["label"],
+                                              python=request["python"], profile="basic")})
     spec = dict(version=1, max_vms=1, poll_seconds=30, idle_seconds=120, job_seconds=2100, projects=[project])
     with tempfile.TemporaryDirectory(dir=folder) as staging:
         file = Path(staging) / "config.json"
@@ -1273,7 +1309,7 @@ def recover(directory):
             write(directory / "run.json", record)
         vms = Path(os.environ.get("TART_HOME", HOME / ".tart")) / "vms"
         for vm in vms.glob("tart-ci-" + directory.name[:10] + "-test-*"):
-            raise Issue(f"Check the Mac runner before recovering {vm.name}. No VMs were deleted.")
+            raise Issue(f"Check the VM runner before recovering {vm.name}. No VMs were deleted.")
         if (directory / "source").exists():
             shutil.rmtree(directory / "source")
         (directory/"server.key").unlink(missing_ok=True)
@@ -1351,7 +1387,54 @@ def windowed_runs(limit, compact=False):
     return sorted(ongoing + list(selected.values()), key=lambda r:-r["started"]), count > len(selected)
 
 
+class Readiness(Pipeline):
+    def capture(self):
+        # Do not include project files, host logins, caches or service grants.
+        self.source.mkdir()
+        (self.source / "probe.txt").write_text("original")
+        self.log("Checking a disposable clone of " + self.repo.name + "\n")
+
+
+def check_readiness(name):
+    home = Path(os.environ.get("TART_HOME", HOME / ".tart"))
+    item = next((i for i in load(home/"kiln-golden/catalog.json", {}).get("images", [])
+                 if i["name"] == name and not i.get("pcID")), None)
+    check(item and item["os"] in ("darwin", "linux"), "Choose a protected Tart VM.")
+    check_golden(name)
+    image = str(uuid.UUID(item["id"])).upper()
+    target = ROOT/"readiness"/(image + ".json")
+    mac = item["os"] == "darwin"
+    platform = "macos" if mac else "linux-vm"
+    tools = ("sw_vers; xcodebuild -version; swift --version; git --version; "
+             "echo 'print(42)' > probe.swift; swiftc probe.swift -o probe; ./probe" if mac else
+             "uname -mrs; git --version; python3 --version; python3 -c 'import unittest'; "
+             "test -d /run/systemd/system")
+    probe = ('echo "Testing guest account and workspace"; id; test "$(id -u)" != 0\ntest "$(cat probe.txt)" = original\n'
+             'echo changed > probe.txt\ntest "$(cat "$CI_SOURCE/probe.txt")" = original\n'
+             'echo "Checking read-only source mount"\n'
+             'if (echo changed > "$CI_SOURCE/probe.txt") 2>/dev/null; then echo "Source is writable"; exit 1; fi\n'
+             'test "$(cat "$CI_SOURCE/probe.txt")" = original\n' + tools)
+    config = validate({"base" if mac else "linuxBase":name, "cache":False, "timeout":300,
+                       "steps":[dict(platform=platform, name="CI readiness", run=probe)]})
+    directory = ROOT/"runs"/uuid.uuid4().hex
+    directory.mkdir(parents=True)
+    with (directory/"lease").open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        job = Readiness(home/"vms"/name, config, "quick", directory, "readiness-"+image)
+        job.record.update(name=name + " · CI readiness", readiness=True)
+        job.save()
+        record = job.run()
+    check_golden(name)
+    check(item in load(home/"kiln-golden/catalog.json", {})["images"], "Golden version changed.")
+    result = dict(ready=record["status"] == "Passed" and record["cleaned"], run=directory.name,
+                  stamp=item["stamp"], date=time.time(), name=name, log=tail(directory/"console.log", 2800))
+    write(target, result)
+    return result
+
+
 def dispatch(command, value, mode):
+    if command == "ci-ready":
+        return check_readiness(value)
     if command in ("stack", "discover"):
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1551,8 +1634,8 @@ def dispatch(command, value, mode):
                 if s.get("platform") == "stack":
                     recipe_plan = stacks.check_plan(Path(project["path"]),s)
                     extra.append(recipe_plan["memory"])
-        return dict(memory=reservation(steps, services)+max(extra,default=0), checks=[
-            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",project["config"].get("base",BASE)),
+        return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
+            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
                  services=sorted(services) if s.get("services", True) and s.get("platform")!="stack" else [], secrets=sorted(s.get("secrets", {})))
             for s in steps])
     if command == "run":
@@ -1591,7 +1674,7 @@ def dispatch(command, value, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()

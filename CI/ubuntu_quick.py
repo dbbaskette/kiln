@@ -41,7 +41,7 @@ def validate(c):
         raise Problem("Choose a different Linux username.")
     if not 8 <= len(c["password"].encode()) <= 128 or any(x in c["password"] for x in "\r\n\0"):
         raise Problem("Use a password of 8 to 128 bytes.")
-    if c["profile"] not in ("clean", "developer", "ai", "ci", "custom") or (c["desktop"] and c["profile"] == "ci"):
+    if c["profile"] not in ("clean", "developer", "ai", "ci", "custom"):
         raise Problem("Choose a supported Ubuntu profile.")
     if any(not re.fullmatch(r"[a-z0-9][a-z0-9.+-]+", pkg) for pkg in c["packages"].split()):
         raise Problem("Enter space-separated Ubuntu package names.")
@@ -85,6 +85,33 @@ def prepare(src, iso, checksum):
                 media[pos:pos+32] = hashlib.md5(new).hexdigest().encode()
 
 
+CI_AGENT = r"""agent_dir=$(mktemp -d)
+curl --fail --location --proto '=https' --proto-redir '=https' --max-time 240 --retry 3 'https://github.com/openai/tart-guest-agent/releases/download/v0.16.0/tart-guest-agent-linux-arm64.tar.gz' -o "$agent_dir/agent.tar.gz"
+echo "f056bcb6dd849d1b9e80363dd30b3725025d91bdb9876b3d8ef3b6b6ea01ab70  $agent_dir/agent.tar.gz" | sha256sum -c -
+tar -xzf "$agent_dir/agent.tar.gz" -C "$agent_dir" tart-guest-agent
+install -m755 "$agent_dir/tart-guest-agent" /usr/local/bin/tart-guest-agent
+rm -f "$agent_dir/agent.tar.gz" "$agent_dir/tart-guest-agent"
+rmdir "$agent_dir"
+install -d -m755 /mnt/kiln
+cat > /etc/systemd/system/kiln-ci.service <<'EOF'
+[Unit]
+Description=Kiln CI guest agent
+After=network.target
+[Service]
+User=$USER_NAME
+ExecStart=/usr/local/bin/tart-guest-agent --run-rpc
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+EOF
+echo '$USER_NAME ALL=(root) NOPASSWD: /usr/bin/mount -t virtiofs com.apple.virtio-fs.automount /mnt/kiln' > /etc/sudoers.d/kiln-mount
+chmod 440 /etc/sudoers.d/kiln-mount
+visudo -cf /etc/sudoers.d/kiln-mount
+systemctl enable --now kiln-ci
+systemctl is-active kiln-ci
+"""
+
+
 def setup(c):
     steps = [
         "set -e", MOUNT, "mark() { touch /run/kiln/$1; }",
@@ -103,7 +130,7 @@ def setup(c):
     if c["profile"] in ("developer", "ai", "ci"):
         packages += TOOLS.split()
     if c["profile"] == "ci":
-        packages += ["maven", "jq"]
+        packages += ["maven", "jq", "ruby", "curl", "ca-certificates"]
     if c["profile"] == "custom":
         packages += c["packages"].split()
     if packages or c["updates"]:
@@ -114,6 +141,8 @@ def setup(c):
         steps += ["mark tools", "apt install " + " ".join(packages)]
     if c["ssh"]:
         steps += ["systemctl enable --now ssh"]
+    if c["profile"] == "ci":
+        steps.append(CI_AGENT.replace("$USER_NAME", c["user"]))
     if c["profile"] == "ai":
         steps += ["mark agents", "npm install -g @openai/codex @anthropic-ai/claude-code",
                   "codex --version", "claude --version"]

@@ -496,7 +496,7 @@ struct LibraryImageDetailView: View {
                     let clones = image.linkedVMs(store.preferences.machines, local: Set(store.machines.filter(\.isLocal).map(\.key)))
                     if !clones.isEmpty { detailRow("Local clones", clones.joined(separator: ", ")) }
                 }
-                Text("Tags and digests can name the same OCI image. A stacked clone keeps the image as its immutable base and writes to a private overlay.")
+                Text("Tags and digests can name the same OCI image. A linked clone keeps the image as its immutable base and writes to a private overlay.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: 920, alignment: .leading)

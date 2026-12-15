@@ -39,7 +39,8 @@ final class UbuntuQuickTests: XCTestCase {
         XCTAssertEqual(plan.memory, 4)
         plan.profile = .ci
         plan.choose(.desktop)
-        XCTAssertEqual(plan.profile, .clean)
+        XCTAssertEqual(plan.profile, .ci)
+        XCTAssertNil(plan.problem)
         XCTAssertEqual(plan.memory, 8)
         plan.profile = .custom
         plan.packages = "curl;touch /tmp/no"
@@ -84,7 +85,7 @@ final class UbuntuQuickTests: XCTestCase {
         var source = VMPreferences(publishedImageDigest: digest, publishedImageReference: tag)
         XCTAssertFalse(item.origin(in: ["mac":source]).contains("mac"))
         source.publishedImageReference = plan.imageReference
-        XCTAssertTrue(item.origin(in: ["mac":source]).contains("Stacked"))
+        XCTAssertTrue(item.origin(in: ["mac":source]).contains("Linked"))
         XCTAssertEqual(item.linkedVMs(["child":VMPreferences(cloneImageReference: item.pinnedReference)], local: ["child"]), ["child"])
     }
 

@@ -10,6 +10,8 @@ struct PipelineEditor: View {
     @State private var cache: Bool
     @State private var advanced = false
     @State private var base: String
+    @State private var linuxBase: String
+    @State private var ready = Set<String>()
 
     init(desk: CIDesk, project: CIProject) {
         self.desk = desk
@@ -18,6 +20,7 @@ struct PipelineEditor: View {
         _security = State(initialValue: config.removeValue(forKey: "security") as? String ?? "off")
         _cache = State(initialValue: config.removeValue(forKey: "cache") as? Bool ?? true)
         _base = State(initialValue: config.removeValue(forKey: "base") as? String ?? "")
+        _linuxBase = State(initialValue: config.removeValue(forKey: "linuxBase") as? String ?? "")
         _text = State(initialValue: Self.format(config))
     }
 
@@ -52,7 +55,7 @@ struct PipelineEditor: View {
                 var array = steps
                 guard array.indices.contains(index) else { return }
                 if key == "platform" {
-                    if value == "macos" {
+                    if Self.isVM(value) {
                         for field in ["image", "cpus", "memory", "secrets"] { array[index].removeValue(forKey: field) }
                     } else if array[index]["image"] == nil { array[index]["image"] = "alpine:3.22" }
                 }
@@ -107,7 +110,8 @@ struct PipelineEditor: View {
                             Picker("Platform", selection: field(i, "platform", "arm64")) {
                                 Text("Linux ARM64").tag("arm64")
                                 Text("Linux AMD64").tag("amd64")
-                                Text("macOS").tag("macos")
+                                Text("Linux VM").tag("linux-vm")
+                                Text("macOS VM").tag("macos")
                                 if stack { Text("Stack").tag("stack") }
                             }.labelsHidden().frame(width: 128).disabled(guest || stack)
                             Picker("Run starting with", selection: field(i, "when", "quick")) {
@@ -127,7 +131,7 @@ struct PipelineEditor: View {
                             TextField("Compose file", text: field(i, "file"))
                             Text("Use a prebuilt stack with x-kiln.lifecycle.exitFrom. Add approved test bases in Advanced.")
                                 .font(.caption).foregroundStyle(.secondary)
-                        } else if steps[i]["platform"] as? String != "macos" {
+                        } else if !Self.isVM(steps[i]["platform"] as? String) {
                             TextField("Linux image", text: field(i, "image"))
                             DisclosureGroup("Secrets · "+String(secrets(i).wrappedValue.count)) {
                                 SecretBindingsEditor(bindings:secrets(i),grant:.init(scope:"ci",target:project.id,label:project.name))
@@ -145,6 +149,26 @@ struct PipelineEditor: View {
     }
 
 
+    private static func isVM(_ value: String?) -> Bool {
+        value == "macos" || value == "linux-vm"
+    }
+
+    private func baseRow(_ title: String, os: String, selection: Binding<String>) -> some View {
+        let candidates = store.cloneSources.filter { $0.State.lowercased() == "stopped" && store.operatingSystems[$0.Name] == os }
+        return HStack {
+            Label(title, systemImage: "desktopcomputer").frame(width: 84, alignment: .leading)
+            TextField("Stopped base", text: selection).textFieldStyle(.roundedBorder)
+            if ready.contains(selection.wrappedValue) {
+                Label("CI Ready", systemImage: "checkmark.seal.fill").foregroundStyle(LibraryTheme.mint)
+            }
+            Menu("Choose base") {
+                ForEach(candidates) { vm in
+                    Button((ready.contains(vm.Name) ? "✓ " : "") + store.sourceLabel(vm)) { selection.wrappedValue = vm.Name }
+                }
+            }.fixedSize()
+        }.help("A temporary APFS clone shares unchanged blocks and is removed after the check.")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             Text("Pipeline for \(project.name)").font(.title2.bold())
@@ -160,14 +184,10 @@ struct PipelineEditor: View {
             Toggle("Cache dependencies and allow Package Library access", isOn: $cache)
                 .help("View shared downloads in Manage → Package Library. Other dependency caches are scoped to this project.")
             if steps.contains(where: { $0["platform"] as? String == "macos" }) {
-                HStack {
-                    TextField("Stopped macOS base", text: $base)
-                    Menu("Choose base") {
-                        ForEach(store.cloneSources.filter { !$0.Running && store.operatingSystems[$0.Name] == "darwin" }) { vm in
-                            Button(store.sourceLabel(vm)) { base = vm.Name }
-                        }
-                    }.fixedSize()
-                }
+                baseRow("macOS", os: "darwin", selection: $base)
+            }
+            if steps.contains(where: { $0["platform"] as? String == "linux-vm" }) {
+                baseRow("Linux", os: "linux", selection: $linuxBase)
             }
             Divider()
             HStack {
@@ -179,7 +199,8 @@ struct PipelineEditor: View {
                 Menu("Add step") {
                     Button("Linux ARM64") { step("arm64", "quick") }
                     Button("Linux AMD64") { step("amd64", "quick") }
-                    Button("macOS") { step("macos", "full") }
+                    Button("Linux VM") { step("linux-vm", "quick") }
+                    Button("macOS VM") { step("macos", "full") }
                     Button("Compose integration check") { step("stack", "full") }
                     Button("Release check") { step("macos", "release") }
                 }.fixedSize()
@@ -204,13 +225,23 @@ struct PipelineEditor: View {
                         config["security"] = security
                         config["cache"] = cache
                         if !base.isEmpty { config["base"] = base }
+                        if !linuxBase.isEmpty { config["linuxBase"] = linuxBase }
                         desk.save(project.path, text: Self.format(config))
                     }
                 }.buttonStyle(CIActionStyle()).disabled(desk.saving || steps.isEmpty ||
                     steps.contains { ($0["platform"] as? String != "stack" && $0["guest"] == nil && ($0["run"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
-                        ($0["platform"] as? String == "macos" && base.isEmpty) })
+                        ($0["platform"] as? String == "macos" && base.isEmpty) ||
+                        ($0["platform"] as? String == "linux-vm" && linuxBase.isEmpty) })
             }
         }.padding(22).frame(width: 630, height: 628)
+        .task {
+            let vault = store.goldenVault, images = store.golden.images
+            ready = await Task.detached(priority: .utility) {
+                Set(images.filter { CIReadiness.read($0)?.ready == true && vault.isIntact($0) }.map(\.name))
+            }.value
+            if base.isEmpty, ready.contains("Golden Gate") { base = "Golden Gate" }
+            if linuxBase.isEmpty, ready.contains("Ubuntu Server") { linuxBase = "Ubuntu Server" }
+        }
     }
 
     private func step(_ platform: String, _ when: String) {
@@ -219,7 +250,7 @@ struct PipelineEditor: View {
             var added = ["name": "New check", "run": "", "platform": platform, "when": when]
             if platform == "stack" {
                 added = ["name": "Integration", "platform": platform, "file": "compose.yaml", "when": when]
-            } else if platform != "macos" { added["image"] = "alpine:3.22" }
+            } else if !Self.isVM(platform) { added["image"] = "alpine:3.22" }
             steps.append(added)
             config["steps"] = steps
         }

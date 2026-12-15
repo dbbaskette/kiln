@@ -50,8 +50,8 @@ struct OperationPanel: View {
                             Button("Retry command") { store.retryOperation() }
                                 .disabled(store.isBusy)
                         }
-                        if operation.finishedAt == nil && operation.title == "Create stacked clone"
-                            && operation.stage != "Creating stacked clone…" {
+                        if operation.finishedAt == nil && operation.title == "Create linked clone"
+                            && operation.stage != "Creating linked clone…" {
                             Button(store.stopAfterCurrentCloneStep ? "Stopping after this step…" : "Stop after current step") {
                                 store.stopAfterCurrentCloneStep = true
                             }.disabled(store.stopAfterCurrentCloneStep)

@@ -357,6 +357,9 @@ class Stack(ci.Pipeline):
             if path.exists():
                 self.record["stackVMs"][vm] = identity(path)
                 self.save()
+        if local:
+            from golden import record_clone  # check_golden loads the trusted helpers
+            record_clone(path, base)
         tart("set", vm, "--memory", str(n["memory"]), "--cpu", str(n["cpus"]))
         args = [
             "tart",

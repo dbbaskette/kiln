@@ -42,7 +42,6 @@ struct UbuntuQuickForm: View {
                 ForEach(UbuntuProfile.allCases, id: \.self) { item in
                     let selected = plan.profile == item
                     Button {
-                        if item == .ci && plan.desktop { plan.choose(.server) }
                         plan.profile = item
                     } label: {
                         VStack(spacing: 7) {

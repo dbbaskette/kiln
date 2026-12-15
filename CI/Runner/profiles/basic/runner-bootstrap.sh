@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$(uname -s)" == Linux ]]; then shared=/mnt/shared/bootstrap
+if [[ "$(uname -s)" == Linux ]]; then shared="$(dirname "$0")"
 else shared='/Volumes/My Shared Files/bootstrap'; fi
 runner=/tmp/local-ci-actions-runner
 [[ ! -e "$runner" ]] || { echo 'Base has an existing runner; refusing reuse.' >&2; exit 1; }

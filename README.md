@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="docs/guide.md"><strong>Illustrated manual</strong></a> &nbsp; · &nbsp;
   <a href="#get-started"><strong>Get started</strong></a> &nbsp; · &nbsp;
   <a href="https://raw.githubusercontent.com/dbbaskette/kiln/main/docs/media/kiln-tour.mp4"><strong>▶ Watch Kiln in 60 seconds</strong></a> &nbsp; · &nbsp;
   <a href="#top-10-features"><strong>Top 10 features</strong></a>
@@ -38,7 +39,7 @@
 
 1. 🤖 **[AI agent workspaces](#agent-workspaces)** — Stay in Claude Code or Codex. Edit locally and test in a clean guest with **Hybrid**, review a patch before applying it with **Isolated**, or work directly in your checkout with **Local**.
 
-2. ⚡ **[Local CI before you push](#local-ci)** — Test uncommitted changes in Linux containers and fresh macOS clones. Kiln keeps the logs and build artifacts, then cleans up the guests.
+2. ⚡ **[Local CI before you push](#local-ci)** — Test uncommitted changes in Linux containers or disposable Ubuntu and macOS clones. Kiln keeps the logs and build artifacts, then cleans up the guests.
 
 3. 🖥️ **[Virtual machines](#virtual-machines) and [containers](#linux-containers)** — Run macOS and Linux desktops, pull images from Docker Hub or try Intel software. Share a web server with your phone over Wi-Fi.
 
@@ -46,7 +47,7 @@
 
 5. 📦 **[Shared Package Library](#package-library)** — Fresh machines, warm caches. Let guests reuse verified downloads from your Mac across **npm, Maven, pip, Gradle, SwiftPM, Cargo and Go**.
 
-6. 🧬 **[Golden Images & Snapshot Clones](#snapshot-clones)** — Build one clean VM. Spin up copies that share unchanged disk blocks, take checkpoints before upgrades and roll back a bad install.
+6. 🧬 **[Golden Images & Clones](#clones-and-checkpoints)** — Build one clean VM. Spin up copies that share unchanged disk blocks, take checkpoints before upgrades and roll back a bad install.
 
 7. 🧪 **[Stacks](#kiln-stacks) and [Developer Lab](#developer-lab)** — Run Compose services alongside a disposable Mac. Launch your app with PostgreSQL and Redis. Give a mock payment API a two-second delay and a 503 response, then trace what happens at checkout.
 
@@ -132,7 +133,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**Snapshot Clones require the 2.6 source build.** Follow the build instructions below to try them.
+**New in the 2.7 source build** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
 **[Download Kiln 2.4.4 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.4)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/SHA256SUMS)
 
@@ -185,7 +186,7 @@ Linux guests and containers use separate capacity. Kiln checks Tart’s running 
 | **Clean** | Ubuntu Desktop with clipboard integration, or a lean Server install |
 | **Developer** | Git, build tools, Java, Python, pip, venv, Node.js and npm |
 | **AI Workspace** | Developer tools plus Codex and Claude Code. Sign in inside the VM. Assign tools separately in **Agents → MCP tools**. |
-| **CI Runner** | Headless Server with the Developer tools, Maven and jq. You control runner registration and package sharing. |
+| **CI Runner** | Desktop or Server with developer tools, Maven, jq and the Tart guest agent. GitHub registration is separate. |
 | **Custom** | Extra apt packages and an optional one-time Bash script. Save a reusable preset for packages, hardware, updates and SSH. |
 
 Desktop starts with 4 CPUs, 8 GB RAM and a 100 GB disk. Server uses 4 CPUs, 4 GB RAM and 64 GB. Adjust these under **Resources & sharing**. SSH, automatic desktop login, Keychain storage, shared caches and Golden protection are opt-in. Custom scripts run as root in the guest and can remain in cloud-init logs. Keep secrets out of them. Kiln leaves passwords and scripts out of saved presets.
@@ -198,7 +199,7 @@ Quick Install requires Apple silicon, macOS 26+, Tart with ASIF support, interne
 
 **VMs → Local VMs** shows every local machine. **Clones** filters that list. **Image Library** brings protected bases, registry publications and downloads together. A **Golden** base is a locked **Local** VM. **Registry** means the image is published. **Cached** means Tart has a local copy. Select a card to inspect versions, storage and known dependencies. Registry layer sizes can include shared data.
 
-**Start with Snapshot Clone.** Publishing is optional. Open the image’s **… → Publish to Registry** only when you want a separate OCI copy. Kiln starts the local registry, suggests a valid versioned tag, checks for conflicts and verifies the uploaded digest. Publishing alone leaves the download cache empty.
+**Start with Clone.** Publishing is optional. Open the image’s **… → Publish to Registry** only when you want a separate OCI copy. Kiln starts the local registry, suggests a valid versioned tag, checks for conflicts and verifies the uploaded digest. Publishing alone leaves the download cache empty.
 
 A Golden Image and its verified OCI copies share one card. Unrelated downloads and publications remain visible on their own. Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
 
@@ -212,13 +213,13 @@ Shut down a standalone VM and choose **VMs → Image Library → Promote VM**. K
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/image-library-dark.png">
-  <img src="docs/images/image-library.png" width="630" alt="A Golden Image with Snapshot Clone and Disposable Clone actions, plus verified registry and cache copies">
+  <img src="docs/images/image-library.png" width="630" alt="A Golden Image with Clone and Disposable Clone actions, plus verified registry and cache copies">
 </picture>
 
 | I want to… | Choose |
 | --- | --- |
 | Try something once | **Disposable Clone** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
-| Keep a new workspace | **Snapshot Clone** starts with a space-efficient local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [stacked clone](#clone-a-test-machine). |
+| Keep a new workspace | **Clone** starts with a space-efficient local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [Linked Clone](#clone-a-test-machine). |
 | Update the base | **… → Create Maintenance Clone** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
 | Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
 
@@ -230,9 +231,9 @@ The version list shows notes, linked clones, registered macOS CI projects and ho
 
 **Startup fix in 2.3** · Kiln waits for disk inspection before launch and defers full inventory during startup. If a new macOS 27 guest hasn’t begun setup, choose **More → First boot provisioning → Use saved login** to reuse the account stored in Keychain.
 
-### Snapshot Clones
+### Clones and checkpoints
 
-**Try the upgrade. Keep a way back.** In **VMs → Image Library**, choose **Snapshot Clone** on a Golden Image and name the VM. APFS shares unchanged disk blocks on your Mac. Each copy writes its own changes, with no registry upload. In a fresh Ubuntu test, the clone initially shared all 7.82 GB of allocated disk data.
+**Try the upgrade. Keep a way back.** In **VMs → Image Library**, choose **Clone** on a Golden Image and name the VM. APFS shares unchanged disk blocks on your Mac. Each copy writes its own changes, with no registry upload. In a fresh Ubuntu test, the clone initially shared all 7.82 GB of allocated disk data.
 
 <p align="center">
   <img src="docs/images/snapshot-tree.png" width="610" alt="Clones grouped under Ubuntu Desktop Golden v1.0 with per-clone storage and actions">
@@ -276,16 +277,18 @@ Rosetta translates compatible applications. QEMU emulates the whole PC, so expec
 
 ### Clone a test machine
 
+**Does deleting the original double the space used?** No. APFS keeps any block still used by a clone. There is no catch-up copy. Kiln separately protects a Golden version while a clone uses it for reset. A Linked Clone uses Tart’s stacked format and needs the exact cached backing image to boot. Choose that option when you distribute a pinned registry image across machines.
+
+
 Keep a clean macOS base for trying beta software. Shut it down, choose **Clone**, and give the copy a name. The sidebar groups clones under their base. If Kiln inferred the relationship, you can confirm **Likely clone** in Overview.
 
 | Disk type | How it works |
 | --- | --- |
-| **Snapshot Clone** | The default for Golden Images. An independent APFS disk with a recorded version, checkpoints and reset. |
-| **Standalone** | The clone has an independent disk. Choose this when you want to keep it even if you remove the original. |
-| **Stacked** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln can publish the base and pin its digest. Keep the backing image while any clone uses it. |
+| **Clone** | Default for local VMs and CI. On APFS the disks share unchanged blocks. Each boots independently. A clone of a protected image also gets checkpoints and reset. |
+| **Linked Clone** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln can publish the base and pin its digest. Keep the backing image while any clone uses it. |
 
 <p align="center">
-  <img src="docs/images/clone.png" width="49%" alt="Clone sheet with standalone and stacked disk options">
+  <img src="docs/images/clone.png" width="49%" alt="Clone sheet with Clone and Linked Clone options">
   <img src="docs/images/artwork.png" width="44%" alt="Artwork picker showing built-in landscapes and a custom image">
 </p>
 
@@ -337,11 +340,22 @@ The registry stops when you quit Kiln by default. Your images stay in `~/TartReg
 
 ## Local CI
 
+**One pipeline, three ways to run.** Use a container for unit tests, a clone of Ubuntu Server for a service test and a clone of Golden Gate for the Mac build. Each VM gets its own disk changes. Kiln keeps the logs and declared outputs when the guest disappears.
+
+1. In **VMs → Image Library**, choose **Check CI readiness**. Kiln boots a temporary clone, tests the guest agent, checks its tools and cleans up.
+2. In **Projects → Local CI**, edit the pipeline, add a **Linux VM** or **macOS VM** step, then choose a stopped base. Names with spaces work.
+3. Select **Browse artifacts** on a completed run. Search the results by path, commit or run ID, reveal a file or export the evidence.
+
+[Prepare a base and copy a pipeline](docs/ci-images.md) · [Explore every workspace](docs/guide.md)
+
+<img src="docs/images/artifacts.png" width="100%" alt="Project artifacts with filenames, sizes, source commits, run details and Finder actions">
+
+
 **Turn a one-off test into a repeatable check.** In **Projects → Add Project**, choose a trusted Git checkout, review the detected commands and save. Click **Quick Test** to try them. You can run the whole pipeline locally without a GitHub runner or a coding assistant.
 
 ### Test before you push
 
-Kiln runs Linux steps in disposable containers and macOS steps in fresh Tart clones. Each step gets a copy of your working files, including uncommitted changes and non-ignored new files. The run keeps its logs, reports and a fingerprint of the files it tested.
+Choose a Linux container for fast checks, a Linux VM for system services, or a macOS VM for Swift and Xcode. Each step gets a copy of your working files, including uncommitted changes and non-ignored new files. The run keeps its logs, reports and a fingerprint of the files it tested.
 
 <img src="docs/images/local-ci.png" width="100%" alt="A Full CI run with a Trivy report, ARM64 unit tests, AMD64 Redis integration and a macOS installer check. Cleanup is verified.">
 
@@ -380,7 +394,7 @@ ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
 
 </details>
 
-Local CI uses Xcode’s Python 3 and system Ruby for YAML. Linux checks use the bundled engine. Mac checks also require Node.js, the shared `macos-test-suite` runner and a stopped, clean Tart base with the guest agent and any tools your tests need.
+Local CI uses Xcode’s Python 3 and system Ruby for YAML. Linux containers use the bundled engine. VM steps use Tart, Node.js and Kiln’s bundled runner. See [CI images](docs/ci-images.md) for guest requirements.
 
 The optional [GitHub runner](docs/runner.md) handles approved Actions jobs on demand. It holds zero worker VMs while idle. A local run leaves GitHub’s required checks unchanged.
 

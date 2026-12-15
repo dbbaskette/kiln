@@ -35,7 +35,8 @@ Desktop requests run in submission order. An installation with first boot enable
 Kiln recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
 
 ```yaml
-base: tanzu-brand-golden-gate-base
+base: Golden Gate
+linuxBase: Ubuntu Server
 cache: true
 security: report
 timeout: 1800
@@ -59,6 +60,10 @@ steps:
     memory: 2048
     cpus: 2
     run: npm ci && npm run integration
+  - name: Linux service
+    platform: linux-vm
+    when: full
+    run: systemctl is-active multi-user.target
   - name: Mac installer
     platform: macos
     when: release
@@ -67,10 +72,10 @@ artifacts:
   - reports/
 ```
 
-Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 applications via Rosetta. A Mac step accepts either a shell command in `run` or a path in `guest`. A guest script uses the shared suite's read-only source and writable results mounts and writes PASS to `result.txt` on success. Mac resources come from the base. Each step gets a fresh guest and a fresh copy of source, so install dependencies in each step. For a build and test that need the same directory, use a single multiline shell command. Standard shell exit status applies. Use explicit checks for pipelines and background processes.
+Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 applications via Rosetta. A VM step accepts either a shell command in `run` or a path in `guest`. A guest script uses the shared suite's read-only source and writable results mounts and writes PASS to `result.txt` on success. Mac resources come from the base. Each step gets a fresh guest and a fresh copy of source, so install dependencies in each step. For a build and test that need the same directory, use a single multiline shell command. Standard shell exit status applies. Use explicit checks for pipelines and background processes.
 
-- Linux checks require the bundled engine on Apple silicon, macOS 26+, an image with `/bin/sh`, and common shell utilities. Each has a disposable 4 GiB sparse disk. Use `$CI_RESULTS` for reports and large outputs. The sidebar hides CI-owned containers to prevent accidental edits.
-- Mac checks require Tart, Node, a stopped test base with Tart Guest Agent, and the shared runner at `~/Projects/macos-test-suite/scripts/tart-test-vm.sh` or `TART_CI_SUITE`. The project’s own Swift build needs a base with full Xcode. Installing Kiln does not provision Xcode or modify bases.
+- Linux container checks require the bundled engine on Apple silicon, macOS 26+, an image with `/bin/sh`, and common shell utilities. Each has a disposable 4 GiB sparse disk. Use `$CI_RESULTS` for reports and large outputs. The sidebar hides CI-owned containers to prevent accidental edits.
+- VM checks use the bundled runner adapted from macos-test-suite. They require Tart, Node.js and a stopped base with a working guest agent. Set TART_CI_SUITE only for a compatible custom runner. See [guest setup and clone lifecycle](ci-images.md).
 - Jobs have network access. Use trusted repositories and images, synthetic data, and bases without personal sign-ins. Services start on first use, persist through the run and stop during cleanup. Put `services: false` on steps that do not need them. A TCP listener must respond before the step starts. Check application-level readiness in your test if necessary.
 - Use `WEB_HOST` and `WEB_PORT` for a service named web, or the corresponding uppercase name for any other service. Each client gets a temporary port bound to its VM network bridge. The relay accepts traffic from that guest IP. No LAN port is published. This does not isolate a guest from the rest of your network.
 - The postgres preset supplies `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a generated `PGPASSWORD`. Redis uses `REDIS_HOST`, `REDIS_PORT` and a generated `REDIS_PASSWORD` with the default command. Service `env` accepts a string map and `command` accepts an argument array. Never save production credentials in pipeline files.

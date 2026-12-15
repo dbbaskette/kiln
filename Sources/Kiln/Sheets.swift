@@ -407,7 +407,7 @@ struct CreateVMSheet: View {
             reviewRow("Source", kind?.rawValue ?? "")
             if kind == .localClone || kind == .image {
                 reviewRow("Base", source)
-                reviewRow("Disk layout", kind == .localClone && cloneMode == .standalone && store.golden.image(source) != nil ? "Snapshot Clone" : cloneMode.rawValue)
+                reviewRow("Disk layout", cloneMode == .standalone ? "Clone" : "Linked Clone")
                 if cloneMode == .stacked && selectedLocalSource != nil {
                     Text("Kiln checks for a matching published base. If none exists, it publishes the stopped VM to the local registry before cloning. This may use substantial storage.")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -633,7 +633,7 @@ struct CloneVMSheet: View {
                 return "The source VM is no longer available."
             }
             if base.Running { return "Stop the source VM before cloning." }
-            if mode == .stacked && !store.supportsStacking(source) { return "Choose a standalone copy for this VM." }
+            if mode == .stacked && !store.supportsStacking(source) { return "Choose a Clone for this VM." }
         }
         return nil
     }
@@ -698,7 +698,7 @@ struct CloneVMSheet: View {
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(sourceIsLocal && store.golden.image(source) != nil && mode == .standalone ? "Create Snapshot Clone" : "Create Clone") {
+                Button(mode == .standalone ? "Create Clone" : "Create Linked Clone") {
                     let library = store
                     library.beginCreation(name.trimmingCharacters(in:.whitespacesAndNewlines))
                     library.clone(source:source, as:name, mode:mode, allowHTTP:allowHTTPRegistry, includeShares:includeShares) {
@@ -746,7 +746,7 @@ struct PublishImageSheet: View {
                 if let image = store.golden.image(vm.key) { GoldenBadge(image: image) }
             }
             Text(store.golden.image(vm.key) != nil
-                 ? "Snapshot Clones work directly from your Golden Image. Publish only if you want a separate OCI copy for tools or registry workflows."
+                 ? "Clones work directly from your Golden Image. Publish only if you want a separate OCI copy for tools or registry workflows."
                  : "Publish a separate OCI copy for other tools. You can clone this VM locally without publishing.")
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -827,11 +827,11 @@ private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking
                         HStack {
                             Image(systemName: selection.wrappedValue == mode ? "largecircle.fill.circle" : "circle")
                                 .foregroundStyle(LibraryTheme.berry)
-                            Text(mode == .standalone ? (golden ? "Snapshot Clone" : "Standalone copy") : "Stacked clone").fontWeight(.semibold)
+                            Text(mode == .standalone ? "Clone" : "Linked Clone").fontWeight(.semibold)
                         }
                         Text(mode == .standalone
-                             ? (golden ? "Share unchanged blocks on APFS. Save checkpoints or reset to this version anytime the VM is stopped." : "APFS can share unchanged disk blocks.")
-                             : "Use a private overlay on a fixed OCI image. Requires a registry. No local checkpoints.")
+                             ? (golden ? "Shares unchanged blocks on APFS. Boots independently. Keep the Golden version for checkpoints and reset." : "Boots independently. On APFS, a local clone shares unchanged disk blocks.")
+                             : "Saves changes separately. Needs its cached backing image to boot. Requires a registry to set up.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
