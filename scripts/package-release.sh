@@ -5,21 +5,19 @@ cd "$(dirname "$0")/.."
 test "$(uname -m)" = arm64 || { echo "Use an Apple silicon Mac." >&2; exit 1; }
 revision=$(git rev-parse --verify "HEAD^{commit}")
 git diff --quiet HEAD -- || { echo "Commit the release changes before packaging." >&2; exit 1; }
-output="$PWD/dist"
+output="${KILN_RELEASE_DIR:-$PWD/dist}"
 mkdir -p "$output"
+output=$(cd "$output" && pwd)
 work=$(mktemp -d /private/tmp/kiln-release.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 export COPYFILE_DISABLE=1
 git archive "$revision" | tar xf - -C "$work"
 cd "$work"
-./scripts/build-app.sh
+./scripts/build-app.sh --stage-for-package
 app="$work/dist/Kiln.app"
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
 name="Kiln-$version-arm64"
 root="$work/payload"
-mkdir "$root"
-mv "$app" "$root/Kiln.app"
-app="$root/Kiln.app"
 
 # Include licenses and the pinned source revisions with both downloads.
 resources="$app/Contents/Resources"
@@ -49,8 +47,18 @@ for pin in json.loads(Path("ContainerEngine/Package.resolved").read_text())["pin
             print("\n", f.relative_to(base), "\n", f.read_text(), file=out)
 PY
 cp scripts/notices/*.txt "$resources/Notices/"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
+# The release path must never silently fall back to an ad hoc signature.
+signing="${KILN_SIGN_IDENTITY:-development}"
+if [[ "$signing" == auto ]]; then signing=development; fi
+bash scripts/sign-app.sh "$signing"
+if [[ "$signing" == - ]]; then
+    signature="The app is ad hoc signed."
+else
+    signature="The app is signed with an Apple Development certificate."
+fi
+mkdir "$root"
+mv "$app" "$root/Kiln.app"
+app="$root/Kiln.app"
 for binary in "$app"/Contents/MacOS/*; do lipo -verify_arch arm64 "$binary"; done
 ditto -c -k --norsrc --keepParent "$app" "$name.zip"
 pkgbuild --analyze --root "$root" components.plist
@@ -79,7 +87,7 @@ cat > installer/welcome.html <<EOF
 <p><b>Before installing</b> · Finish active jobs and quit Kiln, Tart Studio or Tart Library.</p>
 <p>Installer puts Kiln.app in Applications. It replaces an existing Kiln.app and leaves your machines, projects and preferences in place.</p>
 <p><b>Apple silicon</b> · macOS 13 or later. Containers and the managed registry require macOS 26 or later. Install Tart separately for Tart VMs.</p>
-<p>This community build is ad hoc signed and has not been notarized by Apple.</p></body></html>
+<p>$signature The installer is unsigned. Neither is notarized by Apple.</p></body></html>
 EOF
 productbuild --distribution Distribution.xml --resources installer --package-path . "$name.pkg"
 pkgutil --expand-full "$name.pkg" extracted
