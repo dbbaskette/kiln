@@ -131,6 +131,7 @@ struct PCDetailView<Actions: View>: View {
                             }.foregroundStyle(.white).padding(18)
                         }.clipShape(RoundedRectangle(cornerRadius: 20))
                 }.buttonStyle(.plain).help("Change artwork…").accessibilityLabel("Change artwork for \(pc.name)")
+                if let origin = store.preferences.machines[vm.key]?.snapshot { SnapshotLink(vm: vm, origin: origin) }
                 HStack {
                     VMStateBadge(vm: vm)
                     FavoriteButton(vm: vm)

@@ -250,6 +250,10 @@ struct LibraryView: View {
         if !familyRows(filteredMachines).contains(where: { $0.id == store.selectedID }) { store.selectedID = vm.id }
     }
 
+    private var imageShelf: VMImageShelf {
+        VMImageShelf(catalog: store.golden, preferences: store.preferences, images: store.libraryImages, search: search)
+    }
+
     private var filteredImages: [LibraryImage] {
         store.libraryImages.filter { search.isEmpty || $0.searchIndex.containsSearchTerms(search) }
     }
@@ -410,6 +414,10 @@ struct LibraryView: View {
             ToolbarItem(placement: .navigation) {
                 if filter == .storage || filter == .images || filter == .containers || filter == .ci || !showGallery {
                     Button {
+                        if filter == .images, selectedImageID != "overview" {
+                            selectedImageID = "overview"
+                            return
+                        }
                         if filter == .storage || filter == .images || filter == .containers || filter == .ci { openPage("vms") }
                         showGallery = true
                     } label: {
@@ -471,6 +479,11 @@ struct LibraryView: View {
         .sheet(item: $store.storageSelection) { vm in
             DiskReview(center: store.storage, vm: vm).environmentObject(store)
         }
+        .sheet(item: $store.snapshotVM) { vm in
+            if let origin = store.preferences.machines[vm.key]?.snapshot {
+                SnapshotSheet(vm: vm, origin: origin).environmentObject(store)
+            }
+        }
         .sheet(item: $store.goldenSheet) { request in GoldenSheet(request: request).environmentObject(store) }
         .sheet(item: $store.connectionVM) { vm in ConnectionSheet(vm: vm) }
         .sheet(item: $store.artworkVM) { vm in
@@ -493,17 +506,17 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showCreate) { CreateVMSheet().environmentObject(store) }
         .sheet(item: $cloneVM) { vm in
-            CloneVMSheet(sourceVM: vm, preferStacked: store.golden.image(vm.key) == nil && store.supportsStacking(vm.Name))
+            CloneVMSheet(sourceVM: vm)
                 .environmentObject(store)
         }
         .sheet(item: $cloneImage) { image in
             CloneVMSheet(image: image).environmentObject(store)
         }
         .sheet(item: $publishVM) { vm in
-            PublishImageSheet(vm: vm) { reference in
+            PublishImageSheet(vm: vm, version: store.golden.image(vm.key)?.version) { reference in
                 filter = .images
                 search = ""
-                selectedImageID = store.libraryImages.first(where: { $0.preferredReference == reference })?.id
+                selectedImageID = store.golden.image(vm.key)?.id.uuidString ?? reference
             }
             .environmentObject(store)
         }
@@ -630,51 +643,29 @@ struct LibraryView: View {
             } else if filter == .containers {
                 ContainerSidebar(desk: containers, search: search)
             } else if filter == .images {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(store.registryRuntime.state == .running ? .green : .secondary)
-                        .frame(width: 7, height: 7)
+                let shelf = imageShelf
+                Menu {
                     Text(registryStatusLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if store.registryRuntimeBusy { ProgressView().controlSize(.mini) }
-                    Button(store.registryRuntime.state == .running ? "Stop" : "Start") {
+                    Button(store.registryRuntime.state == .running ? "Stop Registry" : "Start Registry") {
                         if store.registryRuntime.state == .running { store.stopRegistry() }
                         else { store.startRegistry() }
-                    }
-                    .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                Toggle("Keep registry available after quitting", isOn: Binding(
-                    get: { store.preferences.keepRegistryRunning == true },
-                    set: { store.setKeepRegistryRunning($0) }
-                ))
-                .font(.caption)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
-                .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
-                if let error = store.registryError, !filteredImages.isEmpty, error != "Registry is stopped." {
-                    Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).textSelection(.enabled)
-                }
+                    }.disabled(store.registryRuntimeBusy || store.isBusy || store.registryRuntime.state == .unavailable)
+                    Toggle("Keep available after quitting", isOn: Binding(
+                        get: { store.preferences.keepRegistryRunning == true },
+                        set: { store.setKeepRegistryRunning($0) }
+                    )).disabled(store.registryRuntimeBusy || store.isBusy || store.registryRuntime.state == .unavailable)
+                    if let error = store.registryError, error != "Registry is stopped." { Text(error) }
+                } label: { Label("Local Registry", systemImage: "server.rack") }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .help(registryStatusLabel + ". Optional for local clones.")
                 List(selection: $selectedImageID) {
                     Label("All images", systemImage: "square.grid.2x2").tag("overview")
-                    if !store.golden.images.isEmpty {
-                        Section("Golden · Local") {
-                            ForEach(store.golden.images.filter { store.golden.preferred($0) && (search.isEmpty || $0.name.containsSearchTerms(search)) }) { item in
-                                Label(item.name, systemImage: "lock.fill").lineLimit(1).help(item.name)
-                                    .tag(item.id.uuidString)
-                            }
-                        }
+                    ForEach(shelf.bases) { item in
+                        Label(item.name, systemImage: "lock.fill").lineLimit(1).help(item.name).tag(item.id.uuidString)
                     }
-                    if !filteredImages.isEmpty {
-                        Section("Registry & cache") {
-                            ForEach(filteredImages) { image in
-                                LibraryImageRow(image: image).tag(image.id)
-                                    .contextMenu { Button("Clone to local VM…") { cloneImage = image } }
-                            }
-                        }
+                    ForEach(shelf.separate) { image in
+                        LibraryImageRow(image: image).tag(image.id)
+                            .contextMenu { Button("Clone to local VM…") { cloneImage = image } }
                     }
                 }.listStyle(.inset).scrollContentBackground(.hidden)
             } else if !store.hasLoadedInventory {
@@ -780,6 +771,8 @@ struct LibraryView: View {
             LibraryImageDetailView(image: image) { cloneImage = image }
         } else if filter == .images {
             goldenLibrary(store.golden.images.first { $0.id.uuidString == selectedImageID })
+        } else if showGallery && filter == .clones && !filteredMachines.isEmpty {
+            CloneTree(machines: filteredMachines, select: open, create: createFromBase) { vm in machineMenu(for: vm) }
         } else if showGallery && !filteredMachines.isEmpty {
             VMGallery(title: search.isEmpty ? filter.rawValue : "Search results",
                       machines: filteredMachines, select: open, stop: { stopVM = $0 }) { vm in machineMenu(for: vm) }
@@ -928,7 +921,9 @@ struct LibraryView: View {
         case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.key]?.favorite == true }.count
         case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
         case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
-        case .images: return store.libraryImages.count + store.golden.current.count
+        case .images:
+            let shelf = VMImageShelf(catalog: store.golden, preferences: store.preferences, images: store.libraryImages)
+            return shelf.bases.count + shelf.separate.count
         case .containers: return containers.items.count
         case .ci: return ci.snapshot.projects.count
         }
@@ -939,7 +934,7 @@ struct LibraryView: View {
         if filter == .images {
             if selectedImageID == "overview" { return }
             if !filteredImages.contains(where: { $0.id == selectedImageID }),
-               !store.golden.images.contains(where: { $0.id.uuidString == selectedImageID && search.isEmpty }) {
+               !imageShelf.bases.contains(where: { $0.id.uuidString == selectedImageID }) {
                 selectedImageID = "overview"
             }
         } else {
@@ -964,7 +959,7 @@ struct LibraryView: View {
     }
 
     private func goldenLibrary(_ image: GoldenImage?) -> some View {
-        GoldenLibrary(selected: image, search: search, images: filteredImages, inspect: { selectedImageID = $0.id },
+        GoldenLibrary(selected: image, search: search, images: store.libraryImages, inspect: { selectedImageID = $0.id },
                       clone: { cloneImage = $0 }, create: createFromBase, publish: { publishVM = $0 }) { vm in
             filter = .all
             search = ""
@@ -976,8 +971,8 @@ struct LibraryView: View {
     private func machineMenu(for vm: VM) -> some View {
         if let image = store.golden.image(vm.key) {
             Group {
-                Button("Create from Base…") { createFromBase(vm) }
-                Button("Quick Launch…") { store.goldenSheet = GoldenRequest(action: .quick, image: image) }
+                Button("Snapshot Clone…") { createFromBase(vm) }
+                Button("Disposable Clone…") { store.goldenSheet = GoldenRequest(action: .quick, image: image) }
                 Button("Create Maintenance Clone…") { store.goldenSheet = GoldenRequest(action: .maintenance, image: image) }
                 if vm.isTart {
                     Button("Publish to registry…") { publishVM = vm }
@@ -1003,6 +998,9 @@ struct LibraryView: View {
             }
             ArtworkMenu(vm: vm)
             Divider()
+            if store.preferences.machines[vm.key]?.snapshot != nil {
+                Button("Checkpoints & Reset…") { store.snapshotVM = vm }
+            }
             Button("Review storage…") { store.storageSelection = vm }.disabled(store.isBusy)
             GoldenPromotionMenu(vm: vm)
             Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running || store.temporaryGuests[vm.key] != nil)

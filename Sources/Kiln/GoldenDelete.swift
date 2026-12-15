@@ -45,6 +45,10 @@ struct GoldenDeleteSheet: View {
             }
         }.padding(24).frame(width: 520).fixedSize(horizontal: false, vertical: true)
         .task {
+            if store.disposableOrigins.values.contains(image) {
+                blockers = ["Shut down this version’s disposable clone first."]
+                return
+            }
             let vault = store.goldenVault, prefs = store.preferences
             do { blockers = try await Task.detached { try vault.deletionBlockers(image, preferences: prefs) }.value }
             catch { problem = error.localizedDescription }
@@ -61,7 +65,7 @@ struct GoldenDeleteSheet: View {
 
 extension LibraryStore {
     func deleteGolden(_ image: GoldenImage, typed: String) {
-        guard !isBusy, !storageBusy, goldenProblem == nil, temporaryGuests[image.key] == nil,
+        guard !isBusy, !storageBusy, goldenProblem == nil, !disposableOrigins.values.contains(image),
               golden.images.contains(image), machines.contains(where: { $0.key == image.key && $0.isLocal && !$0.Running }) else {
             errorMessage = "Refresh and choose a stopped, protected VM."
             return

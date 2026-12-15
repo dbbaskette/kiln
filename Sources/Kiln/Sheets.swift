@@ -21,7 +21,7 @@ private enum CreationKind: String, CaseIterable {
         switch self {
         case .macOS: return "Use the latest compatible macOS or choose an IPSW."
         case .linux: return "Get Ubuntu Desktop or Server, or choose an ARM64 ISO."
-        case .localClone: return "Make a standalone copy or a stacked test VM."
+        case .localClone: return "Start with a Golden Image or another local VM."
         case .image: return "Create a VM from a published OCI image."
         }
     }
@@ -291,7 +291,7 @@ struct CreateVMSheet: View {
                     includeShares = false
                     if !store.supportsStacking(source) { cloneMode = .standalone }
                 }
-                cloneModePicker(selection: $cloneMode, supportsStacking: store.supportsStacking(source))
+                cloneModePicker(selection: $cloneMode, supportsStacking: store.supportsStacking(source), golden: store.golden.image(source) != nil)
                 CloneSharing(source: source, includeShares: $includeShares)
                 Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
             case .image:
@@ -407,7 +407,7 @@ struct CreateVMSheet: View {
             reviewRow("Source", kind?.rawValue ?? "")
             if kind == .localClone || kind == .image {
                 reviewRow("Base", source)
-                reviewRow("Disk layout", cloneMode.rawValue)
+                reviewRow("Disk layout", kind == .localClone && cloneMode == .standalone && store.golden.image(source) != nil ? "Snapshot Clone" : cloneMode.rawValue)
                 if cloneMode == .stacked && selectedLocalSource != nil {
                     Text("Kiln checks for a matching published base. If none exists, it publishes the stopped VM to the local registry before cloning. This may use substantial storage.")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -648,7 +648,11 @@ struct CloneVMSheet: View {
                     Image(systemName: "shippingbox.fill").font(.largeTitle).foregroundStyle(LibraryTheme.berry)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Clone VM").font(.system(size: 21, weight: .bold, design: .rounded))
+                    HStack {
+                        Text(sourceIsLocal && store.golden.image(source) != nil ? "Clone Golden Image" : "Clone VM")
+                            .font(.system(size: 21, weight: .bold, design: .rounded))
+                        if sourceIsLocal, let image = store.golden.image(source) { GoldenBadge(image: image) }
+                    }
                     if sourceIsLocal {
                         Text("From \(source)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             .textSelection(.enabled)
@@ -667,7 +671,8 @@ struct CloneVMSheet: View {
                     Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(LibraryTheme.berry).font(.callout)
                 }
             }
-            cloneModePicker(selection: $mode, supportsStacking: !sourceIsLocal || store.supportsStacking(source))
+            cloneModePicker(selection: $mode, supportsStacking: !sourceIsLocal || store.supportsStacking(source),
+                            golden: sourceIsLocal && store.golden.image(source) != nil)
             if sourceIsLocal { CloneSharing(source: source, includeShares: $includeShares) }
             if !sourceIsLocal {
                 Toggle("Use plain HTTP registry", isOn: $allowHTTPRegistry)
@@ -693,7 +698,7 @@ struct CloneVMSheet: View {
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create clone") {
+                Button(sourceIsLocal && store.golden.image(source) != nil && mode == .standalone ? "Create Snapshot Clone" : "Create Clone") {
                     let library = store
                     library.beginCreation(name.trimmingCharacters(in:.whitespacesAndNewlines))
                     library.clone(source:source, as:name, mode:mode, allowHTTP:allowHTTPRegistry, includeShares:includeShares) {
@@ -701,7 +706,7 @@ struct CloneVMSheet: View {
                     }
                     dismiss()
                 }
-                .buttonStyle(LibraryPrimaryButtonStyle())
+                .buttonStyle(.borderedProminent).tint(LibraryTheme.action)
                 .keyboardShortcut(.defaultAction)
                 .disabled(store.isBusy || problem != nil)
             }
@@ -721,50 +726,73 @@ struct PublishImageSheet: View {
     let vm: VM
     let onPublished: (String) -> Void
     @State private var repositoryAndTag: String
+    @State private var publishing = false
+    @State private var problem: String?
+    @State private var verified: String?
 
-    init(vm: VM, onPublished: @escaping (String) -> Void) {
+    init(vm: VM, version: Int? = nil, onPublished: @escaping (String) -> Void) {
         self.vm = vm
         self.onPublished = onPublished
-        _repositoryAndTag = State(initialValue: "\(vm.Name):base")
+        _repositoryAndTag = State(initialValue: LocalPublication.suggested(vm.Name, version: version))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
+        let plan = try? LocalPublication(repositoryAndTag)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Publish to Local Registry", systemImage: "shippingbox.fill")
+                .font(.title2.weight(.semibold))
             HStack {
-                Text("Publish VM image").font(.title2.weight(.semibold))
-                Spacer()
-                Button("Cancel") { dismiss() }
+                Text(vm.Name).font(.headline).lineLimit(1).truncationMode(.middle)
+                if let image = store.golden.image(vm.key) { GoldenBadge(image: image) }
             }
-            Text("Publish \(vm.Name) to an OCI registry so it can be used as a stacked clone base.")
-                .font(.subheadline).foregroundStyle(.secondary)
+            Text(store.golden.image(vm.key) != nil
+                 ? "Snapshot Clones work directly from your Golden Image. Publish only if you want a separate OCI copy for tools or registry workflows."
+                 : "Publish a separate OCI copy for other tools. You can clone this VM locally without publishing.")
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("localhost:5001/")
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                TextField("repository:tag", text: $repositoryAndTag)
-                    .textFieldStyle(.roundedBorder)
+                Text("localhost:5001/").font(.body.monospaced()).foregroundStyle(.secondary)
+                TextField("repository:tag", text: $repositoryAndTag).textFieldStyle(.roundedBorder)
+                    .disabled(publishing || verified != nil).onChange(of: repositoryAndTag) { _ in problem = nil }
             }
-            Text("The local registry stores images in ~/TartRegistry/data and is reachable only on this Mac at localhost:5001.")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            HStack {
-                if store.isBusy { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Publish image") {
-                    let target = "localhost:5001/" + repositoryAndTag.trimmingCharacters(in: .whitespacesAndNewlines)
-                    store.publish(vm, as: target, allowHTTP: true) { success in
-                        if success {
-                            onPublished(target)
-                            dismiss()
-                        }
-                    }
+            if let verified {
+                Label("Published and verified", systemImage: "checkmark.circle.fill").foregroundStyle(LibraryTheme.mint)
+                Text(verified).font(.caption.monospaced()).textSelection(.enabled)
+            } else if publishing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(store.operation?.stage ?? "Starting…").lineLimit(2)
+                    Spacer()
+                    if let summary = store.operation?.progressSummary { Text(summary).monospacedDigit() }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.isBusy || repositoryAndTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } else if let problem {
+                ScrollView { Text(problem).foregroundStyle(.red).textSelection(.enabled) }.frame(maxHeight: 92)
+            } else if plan == nil {
+                Text("Use a lowercase repository and a tag, such as golden-gate:v1.").foregroundStyle(.red)
+            } else {
+                Text("Kiln starts the registry if needed. This uses extra disk space and includes accounts and files on the guest disk.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }
-        .padding(24)
-        .frame(width: 560, height: 280)
+            HStack {
+                Spacer()
+                Button(verified == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(publishing)
+                if let verified {
+                    Button("Show in Library") { onPublished(verified); dismiss() }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Publish Image") {
+                        guard let plan else { return }
+                        problem = nil
+                        publishing = true
+                        Task {
+                            defer { publishing = false }
+                            do { verified = try await store.publish(vm, plan: plan) }
+                            catch { problem = error.localizedDescription }
+                        }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(store.isBusy || publishing || plan == nil || store.registryRuntimeBusy)
+                }
+            }
+        }.padding(24).frame(width: 550).fixedSize(horizontal: false, vertical: true)
+            .interactiveDismissDisabled(publishing)
     }
 }
 
@@ -787,28 +815,28 @@ private struct CloneSharing: View {
     }
 }
 
-private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking: Bool = true) -> some View {
+private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking: Bool = true, golden: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 8) {
         Text("Disk layout").font(.subheadline.weight(.medium))
         HStack(spacing: 10) {
-            ForEach(CloneDiskMode.allCases) { mode in
+            ForEach(golden && (!supportsStacking || ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27) ? [.standalone] : CloneDiskMode.allCases) { mode in
                 Button {
                     selection.wrappedValue = mode
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Image(systemName: selection.wrappedValue == mode ? "largecircle.fill.circle" : "circle")
-                                .foregroundStyle(Color.accentColor)
-                            Text(mode == .standalone ? "Standalone copy" : "Stacked clone").fontWeight(.semibold)
+                                .foregroundStyle(LibraryTheme.berry)
+                            Text(mode == .standalone ? (golden ? "Snapshot Clone" : "Standalone copy") : "Stacked clone").fontWeight(.semibold)
                         }
                         Text(mode == .standalone
-                             ? "Own disk file; APFS may share initial blocks."
-                             : "Immutable OCI base with a private overlay.")
-                            .font(.caption).foregroundStyle(.secondary)
+                             ? (golden ? "Share unchanged blocks on APFS. Save checkpoints or reset to this version anytime the VM is stopped." : "APFS can share unchanged disk blocks.")
+                             : "Use a private overlay on a fixed OCI image. Requires a registry. No local checkpoints.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(11)
-                    .background(selection.wrappedValue == mode ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
+                    .background(selection.wrappedValue == mode ? LibraryTheme.berry.opacity(0.10) : Color(nsColor: .controlBackgroundColor),
                                 in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)

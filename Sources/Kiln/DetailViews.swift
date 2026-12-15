@@ -56,6 +56,7 @@ struct VMDetailView: View {
                     HStack(spacing: 9) { vmActions }.fixedSize()
                 }
 
+                if let origin = info?.snapshot { SnapshotLink(vm: vm, origin: origin) }
                 if store.temporaryGuests[vm.key] != nil {
                     Label("Disposable session. Save your work outside this VM before shutdown.", systemImage: "bolt.fill")
                         .font(.callout.weight(.medium)).foregroundStyle(LibraryTheme.berry)
@@ -294,7 +295,12 @@ struct VMDetailView: View {
                         Button(child.Name) { onNavigateToBase(child.Name) }.buttonStyle(.link)
                     }
                 }
-                if store.relationship(for: vm) != nil || store.diskLayouts[vm.Name] == .stacked || showCloneOriginEditor {
+                if let origin = store.preferences.machines[vm.key]?.snapshot {
+                    detailRow("Golden version", origin.title)
+                } else if let id = store.preferences.machines[vm.key]?.stackedGoldenID,
+                          let image = store.golden.images.first(where: { $0.id == id }) {
+                    detailRow("Golden version", image.name + " · " + image.label)
+                } else if store.relationship(for: vm) != nil || store.diskLayouts[vm.Name] == .stacked || showCloneOriginEditor {
                     Text("Cloned from").font(.title3.weight(.semibold))
                     DisclosureGroup("Edit clone origin") {
                         VStack(alignment: .leading, spacing: 12) {

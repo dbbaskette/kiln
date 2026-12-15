@@ -425,3 +425,64 @@ final class GalleryPreviewTests: XCTestCase {
         window.contentView = nil
     }
 }
+
+extension GalleryPreviewTests {
+    @MainActor
+    func testSnapshotPreview() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["KILN_SNAPSHOT_RENDER"] else {
+            throw XCTSkip("Provide a temporary preview directory")
+        }
+        _ = NSApplication.shared
+        let out = URL(fileURLWithPath: destination)
+        let root = out.appendingPathComponent(UUID().uuidString)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        let vault = GoldenVault(root: root.appendingPathComponent("vms"), pcStorage: PCStorage(root: root))
+        func fixture(_ name: String) throws -> VM {
+            let folder = vault.root.appendingPathComponent(name)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"diskFormat":"raw","os":"linux"}"#.utf8).write(to: folder.appendingPathComponent("config.json"))
+            try Data("boot".utf8).write(to: folder.appendingPathComponent("nvram.bin"))
+            try Data(repeating: 23, count: 8 * 1024 * 1024).write(to: folder.appendingPathComponent("disk.img"))
+            return VM(Source: "local", Name: name, Disk: 64, Size: 1, Accessed: "", Running: false, State: "stopped")
+        }
+        let base = try fixture("Ubuntu Desktop")
+        let details = VMDetails(OS: "linux", CPU: 4, Memory: 8192, Disk: 64, DiskFormat: "raw", Size: "8 MB", Display: "1440x900", Running: false, State: "stopped")
+        let image = try XCTUnwrap(vault.promote(base, identity: XCTUnwrap(ToolCatalog.vm(vault.cloneFolder(base))),
+                                                details: details, parent: nil, note: "Clean install").images.first)
+        let store = LibraryStore(vault: vault, writePreferences: { _ in })
+        store.preferences = LibraryPreferences()
+        let clones = try ["Build Lab", "Release Candidate"].map(fixture)
+        store.machines = [base] + clones
+        for child in clones {
+            let identity = try XCTUnwrap(ToolCatalog.vm(vault.cloneFolder(child)))
+            let origin = SnapshotOrigin(image)
+            store.preferences.machines[child.key] = VMPreferences(machineIdentity: identity, cloneSource: base.key, snapshot: origin)
+            for title in ["Clean install", "Developer tools installed", "Before package upgrades"] {
+                try vault.applySnapshot(.save(title), vm: child, identity: identity, origin: origin)
+            }
+            let handle = try FileHandle(forWritingTo: vault.cloneFolder(child).appendingPathComponent("disk.img"))
+            try handle.write(contentsOf: Data(repeating: 42, count: 2 * 1024 * 1024))
+            try handle.close()
+        }
+        let origin = try XCTUnwrap(store.preferences.machines[clones[0].key]?.snapshot)
+        let sheet = SnapshotSheet(vm: clones[0], origin: origin).environmentObject(store).tint(LibraryTheme.berry)
+        let tree = CloneTree(machines: clones, select: { _ in }, create: { _ in }) { _ in Text("Open") }.environmentObject(store)
+        let create = CloneVMSheet(sourceVM: base).environmentObject(store).tint(LibraryTheme.berry).frame(width: 590, height: 420).background(LibraryBackdrop())
+        store.allocatedStorage[base.key] = 13_100_000_000
+        let copy = LibraryImage(id: "example", host: RegistryImage.host, repository: "ubuntu-desktop",
+                                digest: "sha256:" + String(repeating: "b", count: 64),
+                                registryTags: ["v1"], cachedReferences: ["localhost:5001/ubuntu-desktop:v1"],
+                                cacheSizeBytes: 13_100_000_000, layerBytes: 9_200_000_000)
+        store.preferences.machines[base.key] = VMPreferences(machineIdentity: image.identity, goldenPublications: [try XCTUnwrap(copy.pinnedReference): image.id])
+        let library = GoldenLibrary(selected: nil, search: "", images: [copy], create: { _ in }, publish: { _ in }, open: { _ in })
+            .environmentObject(store).tint(LibraryTheme.berry)
+        for dark in [false, true] {
+            let suffix = dark ? "-dark.png" : ".png"
+            try await render(library, size: CGSize(width: 630,height: 405), dark: dark, output: out.appendingPathComponent("library" + suffix))
+            try await render(sheet, size: CGSize(width: 620,height: 620), dark: dark, output: out.appendingPathComponent("snapshots" + suffix))
+            try await render(tree, size: CGSize(width: 625,height: 360), dark: dark, output: out.appendingPathComponent("tree" + suffix))
+            try await render(create, size: CGSize(width: 590,height: 420), dark: dark, output: out.appendingPathComponent("create" + suffix))
+        }
+    }
+}

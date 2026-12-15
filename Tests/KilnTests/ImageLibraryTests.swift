@@ -29,3 +29,46 @@ final class ImageLibraryTests: XCTestCase {
         XCTAssertEqual(images[0].pinnedReference, "localhost:5001/base@\(digest)")
     }
 }
+
+extension ImageLibraryTests {
+    func testLocalPublicationNamesAndNoImplicitCache() throws {
+        let name = "Golden Gate Base Image"
+        XCTAssertEqual(LocalPublication.suggested(name, version: 2), "golden-gate-base-image:v2")
+        let plan = try LocalPublication(LocalPublication.suggested(name))
+        XCTAssertEqual(plan.image.reference, "localhost:5001/golden-gate-base-image:base")
+        XCTAssertEqual(plan.arguments(for: name).suffix(2), [name, plan.image.reference])
+        XCTAssertFalse(plan.arguments(for: name).contains("--populate-cache"))
+        for invalid in ["", "My VM:latest", "bad", "../bad:1", "x:foo:bar", "/repo:tag", "repo:", "server:5001/invalid:base"] {
+            XCTAssertThrowsError(try LocalPublication(invalid))
+        }
+    }
+
+    func testShelfNeverGuessesGoldenOrigins() throws {
+        let id = UUID()
+        let base = GoldenImage(id: id, family: id, version: 1, name: "demo", pcID: nil, identity: "local",
+                               created: Date(), os: "linux", cpu: 2, memory: 4096, capacity: 64, note: "",
+                               digest: String(repeating: "a", count: 64), files: [], stamp: [])
+        let catalog = GoldenCatalog(images: [base], current: [id:id])
+        let item = LibraryImage(id: "one", host: RegistryImage.host, repository: "demo",
+                                digest: "sha256:" + String(repeating:"c", count:64), registryTags: ["release"])
+        var prefs = LibraryPreferences()
+        func shelf(_ search: String = "") -> VMImageShelf {
+            VMImageShelf(catalog: catalog, preferences: prefs, images: [item], search: search)
+        }
+        XCTAssertEqual(shelf().separate, [item])
+        let pin = try XCTUnwrap(item.pinnedReference)
+        prefs.machines[base.key] = VMPreferences(machineIdentity: "stale", goldenPublications: [pin:id])
+        XCTAssertEqual(shelf().separate, [item])
+        prefs.machines[base.key]?.machineIdentity = base.identity
+        XCTAssertEqual(shelf().copies[id], [item])
+        XCTAssertEqual(shelf("release").bases, [base])
+        XCTAssertTrue(shelf().separate.isEmpty)
+        prefs.machines[base.key]?.goldenPublications = [pin:UUID()]
+        XCTAssertEqual(shelf().separate, [item])
+        prefs.machines[base.key]?.publishedImageReference = item.preferredReference
+        prefs.machines[base.key]?.publishedImageDigest = item.digest
+        XCTAssertEqual(shelf().separate, [item])
+        prefs.machines[base.key]?.publishedImageFingerprint = base.digest
+        XCTAssertEqual(shelf().copies[id], [item])
+    }
+}

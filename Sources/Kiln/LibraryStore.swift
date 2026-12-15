@@ -91,6 +91,8 @@ final class LibraryStore: ObservableObject {
     let goldenVault: GoldenVault
     @Published var golden = GoldenCatalog()
     @Published var goldenProblem: String?
+    @Published var snapshotVM: VM?
+    @Published var disposableOrigins: [String: GoldenImage] = [:]
     @Published var goldenSheet: GoldenRequest?
     @Published var promoting: String?
     @Published var temporaryGuests: [String: String] = [:]
@@ -264,6 +266,9 @@ final class LibraryStore: ObservableObject {
     func relationship(for vm: VM) -> CloneRelationship? {
         guard vm.isLocal else { return nil }
         let settings = preferences.machines[vm.key]
+        if let image = disposableOrigins[vm.key] {
+            return CloneRelationship(sourceName: image.key, isInferred: false)
+        }
         if settings?.suppressCloneInference == true { return nil }
         if let recorded = settings?.cloneSource, !recorded.isEmpty {
             return CloneRelationship(sourceName: recorded, isInferred: false)
@@ -661,7 +666,7 @@ final class LibraryStore: ObservableObject {
             // Drain an existing list/get before opening the VM. A hung inspector
             // should produce a retryable error, never an unsafe concurrent boot.
             let deadline = ContinuousClock.now + .seconds(20)
-            while !tartRefresh.isIdle || !fetchingDetails.isEmpty {
+            while !tartRefresh.isIdle || !localRefresh.isIdle || !fetchingDetails.isEmpty {
                 if ContinuousClock.now >= deadline {
                     bridge?.close()
                     portSession?.stop()
@@ -730,6 +735,13 @@ final class LibraryStore: ObservableObject {
     }
 
     func runAdvanced(_ arguments: [String]) {
+        if let command = arguments.first, ["delete", "rename"].contains(command),
+           arguments.dropFirst().contains(where: { name in
+               preferences.machines.contains { $0.value.snapshot != nil && $0.key.caseInsensitiveCompare(name) == .orderedSame }
+           }) {
+            errorMessage = "Use the VM menu to rename or delete a Snapshot Clone so its history stays linked."
+            return
+        }
         if let problem = golden.commandProblem(arguments, advanced: true) {
             errorMessage = problem
             return
@@ -841,13 +853,14 @@ final class LibraryStore: ObservableObject {
     }
 
     func endStorageInspection() {
+        storageIsStale = true
         storageBusy = false
         inspectionDeferred = false
     }
 
     func waitForDiskReaders() async throws {
         let deadline = ContinuousClock.now + .seconds(25)
-        while !tartRefresh.isIdle || !fetchingDetails.isEmpty {
+        while !tartRefresh.isIdle || !localRefresh.isIdle || !fetchingDetails.isEmpty {
             guard ContinuousClock.now < deadline else { throw PCError("Disk inspection is busy. Try again shortly.") }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -1097,7 +1110,8 @@ final class LibraryStore: ObservableObject {
     func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let image = golden.image(trimmedSource), !goldenVault.isIntact(image) {
+        let origin = golden.image(trimmedSource)
+        if let image = origin, !goldenVault.isIntact(image) {
             errorMessage = "The Golden Image has changed. Restore a copy from version history."
             completion?(false)
             return
@@ -1123,6 +1137,10 @@ final class LibraryStore: ObservableObject {
                     source: source, pinnedImage: mode == .stacked && source.contains("@sha256:") ? source : nil,
                     includeShares: includeShares)
                 self.preferences.machines[target]?.machineIdentity = Self.identity(target)
+                if mode == .standalone, let origin, self.golden.image(source) == origin,
+                   self.goldenVault.isIntact(origin) {
+                    self.preferences.machines[target]?.snapshot = SnapshotOrigin(origin)
+                }
                 if self.creating == nil { self.revealName = target }
                 guard self.savePreferences() else { completion?(false); return }
             }
@@ -1147,6 +1165,7 @@ final class LibraryStore: ObservableObject {
             completion?(false)
             return
         }
+        let sourceVersion = golden.image(vm.key)
         let plan = LocalStackedClonePlan(sourceName: vm.Name)
         busyCount += 1
         stopAfterCurrentCloneStep = false
@@ -1194,29 +1213,8 @@ final class LibraryStore: ObservableObject {
             guard continueClone() else { return }
 
             updateCloneStage("Starting local registry…")
-            registryRuntimeBusy = true
-            let status = await Task.detached(priority: .userInitiated) { NativeRegistry.start() }.value
-            applyRegistryStatus(status)
-            guard status.state == .running, registryError == nil else {
-                errorMessage = registryError ?? status.message ?? "Could not start the local registry."
-                return
-            }
-
-            updateCloneStage("Waiting for local registry…")
-            var registryReady = false
-            for attempt in 0..<5 {
-                do {
-                    try await RegistryCatalog.ping(session: registrySession)
-                    registryReady = true
-                    registryError = nil
-                    break
-                } catch {}
-                if attempt < 4 { try? await Task.sleep(nanoseconds: 500_000_000) }
-            }
-            guard registryReady else {
-                errorMessage = "The local registry started but did not respond on localhost:5001."
-                return
-            }
+            do { try await ensureLocalRegistry() }
+            catch { errorMessage = error.localizedDescription; return }
             guard continueClone() else { return }
 
             var repository = plan.repository
@@ -1256,6 +1254,7 @@ final class LibraryStore: ObservableObject {
                     var sourceSettings = preferences.machines[vm.key] ?? VMPreferences()
                     sourceSettings.publishedImageFingerprint = fingerprint
                     sourceSettings.publishedImageDigest = digest
+                    sourceSettings.machineIdentity = Self.identity(vm.key)
                     sourceSettings.publishedImageReference = candidate.preferredReference
                     preferences.machines[vm.key] = sourceSettings
                     savePreferences()
@@ -1286,6 +1285,7 @@ final class LibraryStore: ObservableObject {
                 var sourceSettings = preferences.machines[vm.key] ?? VMPreferences()
                 sourceSettings.publishedImageFingerprint = fingerprint
                 sourceSettings.publishedImageDigest = digest
+                sourceSettings.machineIdentity = Self.identity(vm.key)
                 sourceSettings.publishedImageReference = plan.imageReference
                 preferences.machines[vm.key] = sourceSettings
                 savePreferences()
@@ -1317,6 +1317,9 @@ final class LibraryStore: ObservableObject {
             preferences.machines[target] = base.cloneSettings(
                 source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
             preferences.machines[target]?.machineIdentity = Self.identity(target)
+            if let sourceVersion, golden.image(vm.key) == sourceVersion, goldenVault.isIntact(sourceVersion) {
+                preferences.machines[target]?.stackedGoldenID = sourceVersion.id
+            }
             if creating == nil { revealName = target }
             guard savePreferences() else { return }
             success = true
@@ -1336,41 +1339,105 @@ final class LibraryStore: ObservableObject {
         return true
     }
 
-    func publish(_ vm: VM, as reference: String, allowHTTP: Bool, completion: ((Bool) -> Void)? = nil) {
-        if let image = golden.image(vm.key), !goldenVault.isIntact(image) {
-            errorMessage = "The Golden Image has changed. Restore a copy before publishing."
-            completion?(false)
-            return
+    private func ensureLocalRegistry() async throws {
+        guard !registryRuntimeBusy else { throw PCError("The registry is changing state. Try again shortly.") }
+        registryRuntimeBusy = true
+        let status = await Task.detached(priority: .userInitiated) { NativeRegistry.start() }.value
+        applyRegistryStatus(status)
+        guard status.state == .running, registryError == nil else {
+            throw PCError(registryError ?? status.message ?? "Could not start the local registry.")
         }
-        let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard reference.contains("/"), !reference.hasPrefix("/") else {
-            errorMessage = "Enter a registry image reference, such as localhost:5001/golden-gate:base."
-            completion?(false)
-            return
-        }
-        let localRegistry = reference.hasPrefix("localhost:5001/") || reference.hasPrefix("127.0.0.1:5001/")
-        let transferOptions = localRegistry ? ["--concurrency", "1", "--chunk-size", "4", "--populate-cache"] : []
-        let publisher = Self.identity(vm.key)
-        run(["push"] + (allowHTTP ? ["--insecure"] : []) + transferOptions + [vm.Name, reference], refreshAfter: false) { success in
-            if success {
-                self.refreshRegistry()
-                if localRegistry, let parsed = OCIImageReference(reference), !parsed.isDigest,
-                   let identity = publisher {
-                    Task {
-                        guard let digest = try? await RegistryCatalog.manifestDigest(repository: parsed.repository, reference: parsed.reference),
-                              Self.identity(vm.key) == identity else { return }
-                        var saved = self.preferences.machines[vm.key] ?? VMPreferences()
-                        var publications = saved.explicitPublications ?? [:]
-                        publications[RegistryImage.host + "/" + parsed.repository + ":" + parsed.reference] = digest
-                        saved.explicitPublications = publications
-                        saved.machineIdentity = identity
-                        self.preferences.machines[vm.key] = saved
-                        self.savePreferences()
-                    }
-                }
+        for attempt in 0..<5 {
+            do {
+                try await RegistryCatalog.ping(session: registrySession)
+                registryError = nil
+                return
+            } catch {
+                if attempt < 4 { try await Task.sleep(nanoseconds: 500_000_000) }
             }
-            completion?(success)
         }
+        throw PCError("The registry started but did not respond on localhost:5001.")
+    }
+
+    func publish(_ vm: VM, plan: LocalPublication) async throws -> String {
+        let target = plan.image
+        let version = golden.image(vm.key)
+        guard vm.isTart, !isBusy, !storageBusy, !registryRuntimeBusy, !isQueued(vm.key),
+              startingVMs[vm.key] == nil, goldenProblem == nil, temporaryGuests[vm.key] == nil,
+              let identity = Self.identity(vm.key), checkIdentity(vm.key) else {
+            throw PCError("Wait for active operations and check the VM identity.")
+        }
+        func checkSource() throws {
+            guard Self.identity(vm.key) == identity, try VMInventory.state(at: goldenVault.cloneFolder(vm)) == "stopped",
+                  try goldenVault.load().image(vm.key) == version,
+                  version.map(goldenVault.isIntact) ?? true else {
+                throw PCError("The source changed or is in use. Check the VM and shut it down first.")
+            }
+        }
+        try checkSource()
+        busyCount += 1
+        defer { busyCount -= 1 }
+        beginOperation("Publish · " + vm.Name, stage: "Starting the local registry…")
+        do {
+            try await ensureLocalRegistry()
+            operation?.stage = "Checking the destination…"
+            try await plan.checkAvailable(session: registrySession)
+            try checkSource()
+            operation?.stage = "Publishing " + target.reference
+            let result = await Task.detached(priority: .userInitiated) {
+                TartProcess.run(plan.arguments(for: vm.Name)) { chunk in
+                    DispatchQueue.main.async { self.updateOperationOutput(chunk) }
+                }
+            }.value
+            record(result)
+            guard result.succeeded else {
+                throw PCError(result.output.isEmpty ? "Tart could not publish the VM." : String(result.redactedForActivity.output.suffix(700)))
+            }
+            operation?.stage = "Verifying the published image…"
+            // A catalog request started during startup may predate the push.
+            registryRequestID += 1
+            refreshingRegistry = false
+            defer { refreshRegistry() }
+            let digest: String
+            do { digest = try await RegistryCatalog.manifestDigest(for: target, session: registrySession) }
+            catch { throw PCError("Upload completed, but verification failed. " + error.localizedDescription) }
+            try checkSource()
+            let pin = RegistryImage.host + "/" + target.repository + "@" + digest
+            var saved = preferences.machines[vm.key] ?? VMPreferences()
+            var publications = saved.explicitPublications ?? [:]
+            publications[target.reference] = digest
+            saved.explicitPublications = publications
+            if let version {
+                var links = saved.goldenPublications ?? [:]
+                links[pin] = version.id
+                saved.goldenPublications = links
+                saved.publishedImageReference = target.reference
+                saved.publishedImageDigest = digest
+                saved.publishedImageFingerprint = version.digest
+            }
+            saved.machineIdentity = identity
+            try persistPublication(saved, key: vm.key)
+            var verified = target
+            verified.digest = digest
+            registryImages.removeAll { $0.reference == target.reference }
+            registryImages.append(verified)
+            rebuildImages()
+            finishOperation(true)
+            operation?.detail = "Verified " + pin
+            return pin
+        } catch {
+            finishOperation(false)
+            operation?.detail = error.localizedDescription
+            throw error
+        }
+    }
+
+    private func persistPublication(_ saved: VMPreferences, key: String) throws {
+        var next = preferences
+        next.machines[key] = saved
+        do { try writePreferences(next) }
+        catch { throw PCError("Published, but the source link could not be saved. " + error.localizedDescription) }
+        preferences = next
     }
 
     func rename(_ vm: VM, to name: String) {
@@ -1398,6 +1465,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func delete(_ vm: VM) {
+        if let issue = checkpointRemovalIssue(vm) { errorMessage = issue; return }
         guard canModify(vm.key), temporaryGuests[vm.key] == nil else { return }
         if vm.isEmulated {
             guard let pc = pcs[vm.key] else { return }
@@ -1460,6 +1528,8 @@ final class LibraryStore: ObservableObject {
     }
 
     func setCloneSource(_ source: String, for vm: VM) {
+        guard preferences.machines[vm.key]?.snapshot == nil, preferences.machines[vm.key]?.stackedGoldenID == nil,
+              temporaryGuests[vm.key] == nil else { return }
         var value = preferences.machines[vm.key] ?? VMPreferences()
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         value.cloneSource = trimmed.isEmpty ? nil : trimmed

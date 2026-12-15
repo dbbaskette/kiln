@@ -11,10 +11,10 @@ Use a Golden Image when you want a repeatable starting point. A favorite moves u
 
 ## Which copy should I make?
 
-- **Quick Launch** is for throwaway experiments. Kiln creates a uniquely named copy, launches it and watches the process. When the process exits, Kiln checks the temporary VM’s identity and stopped state before removing it. Closing the session loses its changes. Keep Kiln running. If interrupted, review any leftover `kiln-quick-` VM before deleting it. Kiln won’t delete an unrecognized VM on the next launch.
-- **Create from Base** is for work you want to keep. Choose standalone to use APFS copy-on-write locally. For a macOS Tart base on a supported macOS 27 host, choose stacked to publish or reuse an immutable OCI image. The overlay needs its backing image. The recovery copy alone cannot replace that dependency.
-- **Maintenance** creates a separate VM for updates. Test it and shut it down. Choose **Promote as New Version** from that VM’s menu to add it to the original family. The original keeps its lock.
-- **Publish to Registry** is optional for standalone Tart images. Check what’s on disk before publishing. Registry readers can obtain the contents of the guest.
+- **Disposable Clone** is for throwaway experiments. Kiln creates a uniquely named copy, launches it and watches the process. When the process exits, Kiln checks the temporary VM’s identity and stopped state before removing it. Closing the session loses its changes. Keep Kiln running. If interrupted, review any leftover `kiln-quick-` VM before deleting it. Kiln won’t delete an unrecognized VM on the next launch.
+- **Snapshot Clone** is for work you want to keep. Kiln uses local APFS copy-on-write by default. For a macOS Tart base on a supported macOS 27 host, choose stacked to publish or reuse an immutable OCI image. The overlay needs its backing image. The recovery copy alone cannot replace that dependency.
+- **… → Create Maintenance Clone** creates a separate VM for updates. Test it and shut it down. Choose **Promote as New Version** from that VM’s menu to add it to the original family. The original keeps its lock.
+- **Publish to Registry** is optional for standalone Tart images. Snapshot and Disposable Clones work without a registry. A stacked clone can prepare its own backing image. For a manual publication, Kiln starts the registry on demand, proposes a versioned tag and verifies the manifest after upload. Choose a different tag if the name is taken. Open **Local Registry** in the sidebar to manage its lifecycle. Published and cached copies appear together under the Golden version when Kiln has verified the source and manifest. Older images without that link remain separate. Check what’s on disk before publishing. Registry readers can obtain the contents of the guest.
 - **Emulated PCs** use their saved QCOW2 disk, machine configuration and UEFI variables where applicable. Copies get a fresh UUID and no inherited installer or forwarded ports. Tart-specific CI, registry and stacked disk options apply to Tart VMs only.
 
 ## Versions and dependencies
@@ -24,6 +24,14 @@ The Image Library overview shows the current version of each family. Expand the 
 **Make Current** switches the family default. The new version appears first among the base choices. A project that names a specific base stays pinned. Change the macOS base in its pipeline editor to move future checks, including checks launched from an agent workspace. Set the image explicitly in stack recipes or runner configurations. The dependency list includes linked or inferred local clones and saved macOS pipeline configurations. External scripts and arbitrary Compose files aren’t indexed.
 
 **Restore as New VM** validates the recovery data and writes a separately named VM. Tart copies get a new MAC address. Host folder grants, saved Keychain logins and forwarded ports are not restored. Content already on the guest disk travels with the copy. Existing protected versions are retained. There is no automatic expiration or in-place unlock.
+
+## Checkpoints and reset
+
+Open **VMs → Clones** or **Checkpoints & Reset** on a Snapshot Clone. Kiln records a unique history for the clone and the exact Golden version that created it. Renaming a VM in Kiln keeps its history. A new clone starts with its own history. Inferred relationships and older name-only records do not enable destructive restores. Stacked clones use separate OCI overlays.
+
+Shut the VM down fully before saving a named checkpoint, deleting one, rolling back or resetting. Kiln checks the VM identity, disk layout, power state and file metadata. For a reset it verifies the original version’s recovery copy against the saved SHA-256 digest. Before changing a disk it saves **Before reset** or **Before rollback**. Select that checkpoint to undo the restore. A checkpoint covers the guest disk and associated firmware variables, including the guest’s files, accounts and installed applications. It does not capture RAM, the Mac’s shared files or attached data disks. Restoring an older disk can bring back older guest passwords and shrink the guest’s capacity. Host configuration, VM identity, network rules and share grants stay in place.
+
+Histories live in private \`points-<UUID>\` folders in the Golden vault. Like recovery copies, they share APFS blocks. They can keep old data allocated after files are removed in the guest. Use the trash icon in **Snapshots** to delete an individual checkpoint permanently. Remove saved checkpoints before deleting the clone or promoting it to a new base. Use Kiln to manage these files. Renaming or removing a VM outside Kiln can leave its history disconnected.
 
 ## Retire one version
 
@@ -38,3 +46,13 @@ The vault is `$TART_HOME/kiln-golden`, normally `~/.tart/kiln-golden`. It sits a
 The lock applies to Kiln’s VM controls and command sheet. It cannot prevent a direct CLI command, another application or a filesystem operation. Kiln checks source file metadata before reusing a protected base and compares SHA-256 content on promotion and recovery. If the live VM disappears or changes, open Image Library and restore a new copy. If verification fails, keep the vault and recover from your independent backup.
 
 The recovery copy shares the original storage device. For an independent backup, export a stopped Tart VM to a different disk and check that you can import it.
+
+## Reproduce the disposable guest test
+
+On an Apple silicon Mac with Tart, full Xcode and the Ubuntu Quick Install prerequisites, run the following from the checkout. Supply the path and published SHA-256 for a supported Ubuntu Server ARM64 ISO.
+
+~~~sh
+python3 scripts/test-snapshot-clones.py "$UBUNTU_ISO" "$UBUNTU_SHA256"
+~~~
+
+This opt-in test installs Ubuntu in a new temporary Tart home with a 64 GB sparse disk and 4 GB RAM. A guest service reads and changes a marker file on each boot. The test checks its contents after rollback and reset, verifies the disposable VM disappears on exit and removes the temporary base. If cleanup fails, inspect the printed lab path before removing any leftovers.

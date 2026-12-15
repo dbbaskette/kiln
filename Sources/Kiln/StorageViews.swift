@@ -287,7 +287,7 @@ struct StorageDashboard: View {
             Stepper("Review interrupted jobs after \(center.policy.hours) hours",value:$center.policy.hours,in:1...720)
             Button("Save & rescan") { center.save(); center.scan(store) }.buttonStyle(LibraryPrimaryButtonStyle()).disabled(center.scanning)
             Divider()
-            Text("Use Review on a disk for individual maintenance rules. Quick Launch and CI already remove their disposable machines after use.")
+            Text("Use Review on a disk for individual maintenance rules. Disposable Clone and CI already remove their disposable machines after use.")
             Text("Registry retention • All published versions, including untagged revisions, are protected. Only orphaned blobs qualify.").foregroundStyle(.secondary)
         }.padding(18).modifier(LibraryGlassSurface())
     }

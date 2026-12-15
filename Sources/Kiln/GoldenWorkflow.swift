@@ -6,8 +6,8 @@ struct GoldenRequest: Identifiable {
         case upgrade = "Promote as New Version"
         case maintenance = "Create Maintenance Clone"
         case restore = "Restore as New VM"
-        case quick = "Quick Launch"
-        case copy = "Create from Base"
+        case quick = "Disposable Clone"
+        case copy = "Snapshot Clone"
     }
     let id = UUID()
     let action: Action
@@ -89,6 +89,7 @@ extension LibraryStore {
     }
 
     func preparePromotion(_ vm: VM, upgrade: Bool = false) {
+        if let issue = checkpointRemovalIssue(vm) { errorMessage = issue; return }
         if let issue = promotionIssue(vm, allowInstallerEjection: true) { errorMessage = issue; return }
         let dir = vm.pcID.map(pcStorage.directory) ?? goldenVault.root.appendingPathComponent(vm.Name)
         let update = upgrade || preferences.machines[vm.key]?.maintenanceFamily != nil
@@ -125,6 +126,7 @@ extension LibraryStore {
             errorMessage = "The VM is unavailable. Refresh before promoting it."
             return
         }
+        if let issue = checkpointRemovalIssue(live) { errorMessage = issue; return }
         if let issue = promotionIssue(live, allowInstallerEjection: true) { errorMessage = issue; return }
         let dir = live.pcID.map(pcStorage.directory) ?? goldenVault.root.appendingPathComponent(live.Name)
         guard live.Name == vm.Name, ToolCatalog.vm(dir) == identity, promotionMedia(live) == request.installers else {
@@ -187,7 +189,7 @@ extension LibraryStore {
         let quick = request.action == .quick
         let target = admitted ?? (quick ? "kiln-quick-" + UUID().uuidString.lowercased() : name.trimmingCharacters(in: .whitespacesAndNewlines))
         if quick, admitted == nil, image.pcID == nil, VMIdentity.operatingSystem(name: image.name) == "darwin" {
-            submitMac(target, action: "Quick Launch · " + image.name) { store in
+            submitMac(target, action: "Disposable Clone · " + image.name) { store in
                 guard store.golden.image(image.key) == image else { store.errorMessage = "Golden Image changed."; return }
                 store.copyGolden(request, name: name, admitted: target)
             }
@@ -206,6 +208,7 @@ extension LibraryStore {
                 run(["clone", image.name, target]) { [self] ok in
                     guard ok, let identity = Self.identity(target) else { finishMac(target); return }
                     temporaryGuests[target] = identity
+                    disposableOrigins[target] = image
                     revealName = target
                     run(["run", target]) { if !$0 { self.finishMac(target); self.cleanQuickGuest(target) } }
                 }
@@ -232,11 +235,12 @@ extension LibraryStore {
                 guard let identity = ToolCatalog.vm(dir) else { throw PCError("The new VM changed. Refresh the library.") }
                 if quick, let pc = result.pc {
                     temporaryGuests[pc.key] = identity
+                    disposableOrigins[pc.key] = image
                     startPC(pc)
                     if pcProcesses[pc.id] == nil { cleanQuickGuest(pc.key, pc: pc) }
                 } else {
                     preferences.machines[result.key] = VMPreferences(machineIdentity: identity, cloneSource: image.key,
-                        maintenanceFamily: maintenance ? image.family : nil)
+                        snapshot: SnapshotOrigin(image), maintenanceFamily: maintenance ? image.family : nil)
                     guard savePreferences() else { finishOperation(false); refresh(); return }
                 }
                 revealName = result.key
@@ -253,6 +257,7 @@ extension LibraryStore {
     /// process exits and its identity and stopped state are rechecked.
     func cleanQuickGuest(_ key: String, pc: EmulatedPC? = nil) {
         guard let identity = temporaryGuests.removeValue(forKey: key) else { return }
+        disposableOrigins[key] = nil
         let vault = goldenVault
         let storage = pcStorage
         let name = pc?.name ?? key

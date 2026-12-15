@@ -46,7 +46,7 @@
 
 5. 📦 **[Shared Package Library](#package-library)** — Fresh machines, warm caches. Let guests reuse verified downloads from your Mac across **npm, Maven, pip, Gradle, SwiftPM, Cargo and Go**.
 
-6. 🧬 **[Golden Images](#golden-images)** — Lock a known-good VM, launch disposable copies and test an update before making it the new default. Restore an earlier version into a fresh VM whenever you need it.
+6. 🧬 **[Golden Images & Snapshot Clones](#snapshot-clones)** — Build one clean VM. Spin up copies that share unchanged disk blocks, take checkpoints before upgrades and roll back a bad install.
 
 7. 🧪 **[Stacks](#kiln-stacks) and [Developer Lab](#developer-lab)** — Run Compose services alongside a disposable Mac. Launch your app with PostgreSQL and Redis. Give a mock payment API a two-second delay and a 503 response, then trace what happens at checkout.
 
@@ -132,6 +132,8 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
+**Snapshot Clones require the 2.6 source build.** Follow the build instructions below to try them.
+
 **[Download Kiln 2.4.4 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.4)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/SHA256SUMS)
 
 Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. Kiln 2.4.4 and its three helpers are signed with an Apple Development certificate. The PKG installer is unsigned. Neither the app nor the installer is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
@@ -196,7 +198,9 @@ Quick Install requires Apple silicon, macOS 26+, Tart with ASIF support, interne
 
 **VMs → Local VMs** shows every local machine. **Clones** filters that list. **Image Library** brings protected bases, registry publications and downloads together. A **Golden** base is a locked **Local** VM. **Registry** means the image is published. **Cached** means Tart has a local copy. Select a card to inspect versions, storage and known dependencies. Registry layer sizes can include shared data.
 
-Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
+**Start with Snapshot Clone.** Publishing is optional. Open the image’s **… → Publish to Registry** only when you want a separate OCI copy. Kiln starts the local registry, suggests a valid versioned tag, checks for conflicts and verifies the uploaded digest. Publishing alone leaves the download cache empty.
+
+A Golden Image and its verified OCI copies share one card. Unrelated downloads and publications remain visible on their own. Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
 
 ### Golden Images
 
@@ -207,15 +211,15 @@ Shut down a standalone VM and choose **VMs → Image Library → Promote VM**. K
 **Still have the installer attached?** Finish installing the OS and shut down. Review the filenames and choose **Eject ISO & Promote**. Kiln detaches read-only installer ISOs and keeps the files on your Mac. If you also attached a data disk, remove it first under **Settings → Boot & devices** and save. Kiln never ejects data disks for you.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/golden-dark.png">
-  <img src="docs/images/golden.png" width="100%" alt="Kiln Golden Images showing protected macOS and Linux bases, recovery status and actions for disposable or permanent copies">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/image-library-dark.png">
+  <img src="docs/images/image-library.png" width="630" alt="A Golden Image with Snapshot Clone and Disposable Clone actions, plus verified registry and cache copies">
 </picture>
 
 | I want to… | Choose |
 | --- | --- |
-| Try something once | **Quick Launch** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
-| Keep a new workspace | **Create from Base** defaults to an independent local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [stacked clone](#clone-a-test-machine). |
-| Update the base | **Maintenance** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
+| Try something once | **Disposable Clone** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
+| Keep a new workspace | **Snapshot Clone** starts with a space-efficient local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [stacked clone](#clone-a-test-machine). |
+| Update the base | **… → Create Maintenance Clone** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
 | Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
 
 The version list shows notes, linked clones, registered macOS CI projects and how much recovery storage is shared or exclusive. New copies from the family use its current version. Existing clones, stacks and CI jobs keep their original sources. Pick a clean Tart base with the Guest Agent for macOS checks in CI and agent workspaces.
@@ -225,6 +229,27 @@ The version list shows notes, linked clones, registered macOS CI projects and ho
 **Before promoting**, remove personal accounts and secrets from the guest, disconnect extra disks and eject installers. Protection applies inside Kiln. External Tart commands and direct filesystem changes can still affect the source. Keep a separate backup for disk failure. [See storage, recovery and supported VM types](docs/golden-images.md).
 
 **Startup fix in 2.3** · Kiln waits for disk inspection before launch and defers full inventory during startup. If a new macOS 27 guest hasn’t begun setup, choose **More → First boot provisioning → Use saved login** to reuse the account stored in Keychain.
+
+### Snapshot Clones
+
+**Try the upgrade. Keep a way back.** In **VMs → Image Library**, choose **Snapshot Clone** on a Golden Image and name the VM. APFS shares unchanged disk blocks on your Mac. Each copy writes its own changes, with no registry upload. In a fresh Ubuntu test, the clone initially shared all 7.82 GB of allocated disk data.
+
+<p align="center">
+  <img src="docs/images/snapshot-tree.png" width="610" alt="Clones grouped under Ubuntu Desktop Golden v1.0 with per-clone storage and actions">
+</p>
+
+1. Open **VMs → Clones** and pick **Snapshots** next to your VM.
+2. Shut down the clone, type a name such as “Before Xcode beta” and choose **Save Checkpoint**.
+3. Try the upgrade. To undo it, shut down and **Roll Back** to that checkpoint. **Reset to Golden** takes you all the way back to the exact version you cloned, even if the family has a newer default.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/snapshots-dark.png">
+  <img src="docs/images/snapshots.png" width="520" alt="Snapshots showing shared and private disk space, named checkpoints and Reset to Golden">
+</picture>
+
+Kiln saves the previous state before either restore. It replaces the guest disk and firmware, including the saved disk capacity. Your VM configuration, network identity and share settings stay in place. Files in shared folders and on external disks are outside the checkpoint. **Private** shows blocks unique to this disk. **Shared** includes blocks also used by other clones or checkpoints.
+
+Snapshot controls require a recorded Golden version. Older inferred clones keep working without a guessed reset target. [See checkpoint storage, safeguards and cleanup](docs/golden-images.md#checkpoints-and-reset).
 
 ### Choose a virtual machine
 
@@ -255,6 +280,7 @@ Keep a clean macOS base for trying beta software. Shut it down, choose **Clone**
 
 | Disk type | How it works |
 | --- | --- |
+| **Snapshot Clone** | The default for Golden Images. An independent APFS disk with a recorded version, checkpoints and reset. |
 | **Standalone** | The clone has an independent disk. Choose this when you want to keep it even if you remove the original. |
 | **Stacked** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln can publish the base and pin its digest. Keep the backing image while any clone uses it. |
 
