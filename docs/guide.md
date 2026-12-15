@@ -1,5 +1,7 @@
 # Kiln illustrated manual
 
+[Open the 55-page PDF](../output/pdf/Kiln-User-Guide.pdf) · [Download the PDF](https://raw.githubusercontent.com/dbbaskette/kiln/main/output/pdf/Kiln-User-Guide.pdf)
+
 **Start with the task you want to do.** The pictures show Kiln’s native views with example data. The VM names, job results and package findings are examples. Some older screenshots use previous labels.
 
 [VMs](#virtual-machines) · [Containers](#containers) · [Stacks](#stacks) · [Projects](#projects-and-local-ci) · [Artifacts](#find-a-build-output) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage) · [Troubleshooting](#troubleshooting)
@@ -37,11 +39,15 @@ For macOS, use **New VM → Virtualize**, select the restore image and allocate 
 
 ![Virtualization options](images/virtualize.png)
 
+Use **Discover VMs → Build my Mac** to prepare a stopped Mac from a clean source with Homebrew and the guest agent. Review the provisioning script and any permanent skill copies before building.
+
+![Build my Mac tool selection](images/build-my-mac.png)
+
 **Local VMs** shows local machines, including clones. **Running**, **Favorites** and **Clones** narrow the view. Select a card to inspect it. Start a stopped machine or connect to a running one. Shut down the guest normally before changing its disk, promoting or backing it up. Force stop can lose unsaved work.
 
 ![VM details and controls](images/details.png)
 
-Use **Guest login** to save or choose credentials from Keychain. Clipboard behavior depends on guest support. Use **Send File** for a file transfer or **Sharing** for a host folder. Start with read-only sharing. A write to a read-write share changes your Mac’s file even after a clone is deleted. Check boot media, attached disks, display, network, and shared folders in the VM settings. Click the artwork to personalize a machine.
+Use **Guest login** to save or choose credentials from Keychain. On a clone, choose **Use saved login from** to reuse the base login. Clipboard behavior depends on guest support. Use **Send File** for a file transfer or **Sharing** for a host folder. Start with read-only sharing. A write to a read-write share changes your Mac’s file even after a clone is deleted. Check boot media, attached disks, display, network, and shared folders in the VM settings. Click the artwork to personalize a machine.
 
 [Connections, clipboard and login](connections-and-guest-login.md) · [VM workspace and devices](workspace.md) · [Ports](network-ports.md)
 
@@ -191,6 +197,8 @@ In **Skill Library**, inspect the source and contents of a skill before assignin
 [Verification workflow](studio-verify.md) · [Scan policies](local-ci.md#trivy)
 
 ## Manage
+
+![Active guests and shortcuts to resource limits and forwarding](images/whats-running.png)
 
 | Page | Use it to |
 | --- | --- |

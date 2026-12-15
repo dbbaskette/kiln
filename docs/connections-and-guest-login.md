@@ -47,9 +47,9 @@ the real accounts with a button to use each, and won't save or sign in with it.
 The Overview's Guest login section shows the same warning for a login saved
 earlier. When the VM is stopped or the agent can't answer, nothing is checked.
 
-Clones created through Kiln inherit their source's saved login. Editing
+A clone contains the guest accounts on the copied disk. To reuse a saved Keychain login, select **Guest login → Use saved login from** on the clone and choose the correct source. Editing
 a clone's login gives it a separate credential, preserving the base and siblings.
-Existing clones can select **Use saved login from**. Forgetting a login removes
+Forgetting a login removes
 the reference; the Keychain entry is deleted when no VM references it.
 
 The password stays masked on screen. The VM's **Overview → Guest login** section

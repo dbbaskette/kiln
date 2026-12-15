@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="output/pdf/Kiln-User-Guide.pdf"><strong>PDF user guide</strong></a> &nbsp; · &nbsp;
   <a href="docs/guide.md"><strong>Illustrated manual</strong></a> &nbsp; · &nbsp;
   <a href="#get-started"><strong>Get started</strong></a> &nbsp; · &nbsp;
   <a href="https://raw.githubusercontent.com/dbbaskette/kiln/main/docs/media/kiln-tour.mp4"><strong>▶ Watch Kiln in 60 seconds</strong></a> &nbsp; · &nbsp;
@@ -163,7 +164,7 @@ Kiln signs the app and its three native helpers with hardened runtime. The build
 
 **Already using Tart?** Open **VMs → Local VMs** to see the machines in your Tart library, including those started from Terminal. **New to Kiln?** Try **Containers → New… → Use preset → Linux shell**, choose **Create & Start**, then open **Terminal**. You’ll have an Alpine Linux shell without downloading an OS installer.
 
-[Upgrade from Tart Studio or Tart Library](#upgrading-to-kiln) · [Explore the seven areas of Kiln](docs/workspace.md#find-your-tools) · [Keyboard shortcuts](#reference)
+[Upgrade from Tart Studio or Tart Library](#upgrading-to-kiln) · [Explore the eight areas of Kiln](docs/workspace.md#find-your-tools) · [Keyboard shortcuts](#reference)
 
 ## Virtual machines
 
@@ -620,7 +621,7 @@ Kiln keeps the original preferences, Keychain service, container disks and CI hi
 <summary><strong>Keyboard shortcuts and files</strong></summary>
 
 <p align="center">
-  <img src="docs/images/studio-guide.png" width="518" alt="The Kiln Guide with the seven destinations and their keyboard shortcuts">
+  <img src="docs/images/studio-guide.png" width="518" alt="The Kiln Guide with the eight destinations and their keyboard shortcuts">
 </p>
 
 | Shortcut | Action |
