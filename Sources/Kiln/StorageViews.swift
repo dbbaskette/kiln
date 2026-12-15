@@ -203,7 +203,7 @@ struct StorageDashboard: View {
                 if plan.count > 0 && plan.token.isEmpty { Text("Start and stop the managed registry, then rescan to enable cleanup.") }
                 if plan.count > 0 && !plan.token.isEmpty { Button("Review garbage collection…") { confirmation = "registry" }.disabled(store.isBusy) }
             }
-            Button("Manage registry in VM Images") { open("images") }.buttonStyle(.link)
+            Button("Manage registry in Image Library") { open("images") }.buttonStyle(.link)
         }.padding(18).modifier(LibraryGlassSurface())
     }
 

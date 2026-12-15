@@ -120,6 +120,108 @@ struct GoldenVault {
         return try work()
     }
 
+    /// Check the on-disk inventory again while holding the catalog lock. Never
+    /// infer ownership from a display name or remove the other family members.
+    func deletionBlockers(_ image: GoldenImage, preferences: LibraryPreferences) throws -> [String] {
+        let live = folder(image), backup = snapshot(image)
+        guard isIntact(image), ToolCatalog.vm(backup) != nil else {
+            throw PCError("The base or recovery folder changed. Refresh the library.")
+        }
+        let extra = Set(try fm.contentsOfDirectory(atPath: live.path)).subtracting(image.files + ["control.sock", ".DS_Store"])
+        guard extra.isEmpty, Set(try fm.contentsOfDirectory(atPath: backup.path)).subtracting([".DS_Store"]) == Set(image.files) else {
+            throw PCError("Unexpected files in the base or recovery copy. Inspect them before deleting.")
+        }
+        _ = try stamps(backup, image.files)
+        if let pc = image.pcID {
+            guard pcStorage.processID(try pcStorage.read(pc)) == nil else { throw PCError("Stop this PC first.") }
+        } else {
+            guard try VMInventory.state(at: live) == "stopped" else { throw PCError("Shut down this VM first.") }
+        }
+        var blockers = try checkedProjects(using: image).map { "CI project · " + $0 }
+        let inventory = VMInventory.loadLocal(root: root)
+        let inferred = CloneInference.infer(candidates: inventory.candidates)
+        let names = try fm.fileExists(atPath: root.path) ? fm.contentsOfDirectory(atPath: root.path) : []
+        for name in names where name != image.key {
+            let prefs = preferences.machines[name]
+            let source = prefs?.cloneSource ?? (prefs?.suppressCloneInference == true ? nil : inferred[name])
+            if source?.caseInsensitiveCompare(image.key) == .orderedSame {
+                blockers.append("Clone · " + name)
+            } else if image.pcID == nil && inventory.layouts[name] == .stacked {
+                let pin = prefs?.cloneImageReference.flatMap(OCIImageReference.init)
+                if pin?.isDigest != true || pin?.reference == preferences.machines[image.key]?.publishedImageDigest {
+                    blockers.append("Stacked disk · " + name)
+                }
+            }
+        }
+        for (key, settings) in preferences.machines where key.hasPrefix("qemu:") && settings.cloneSource == image.key {
+            if let id = UUID(uuidString: String(key.dropFirst(5))), fm.fileExists(atPath: pcStorage.directory(id).path) {
+                blockers.append("PC clone · " + ((try? pcStorage.read(id).name) ?? key))
+            }
+        }
+        return blockers.sorted()
+    }
+
+    func deleteVersion(_ image: GoldenImage, typed: String, preferences: () throws -> LibraryPreferences,
+                       trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws -> GoldenCatalog {
+        try withLock {
+            var catalog = try load()
+            guard typed.utf8.elementsEqual(image.name.utf8), catalog.images.contains(image) else {
+                throw PCError("The selected version or typed name changed. Review the image again.")
+            }
+            let live = folder(image), backup = snapshot(image)
+            guard try deletionBlockers(image, preferences: preferences()).isEmpty else {
+                throw PCError("A dependency was found. Review this version again.")
+            }
+            let recoveryStamp = try stamps(backup, image.files)
+            let recoveryIdentity = ToolCatalog.vm(backup)
+            guard try LocalVMRevision.fingerprint(name: image.id.uuidString, root: vault, files: image.files) == image.digest else {
+                throw PCError("The recovery copy changed. Check the vault first.")
+            }
+            let dependencies = try deletionBlockers(image, preferences: preferences())
+            guard recoveryIdentity == ToolCatalog.vm(backup), try stamps(backup, image.files) == recoveryStamp else {
+                throw PCError("The recovery copy changed during verification.")
+            }
+            guard dependencies.isEmpty else { throw PCError("Resolve these dependencies first. " + dependencies.joined(separator: ", ")) }
+            let bundle = vault.appendingPathComponent("Removed-" + image.id.uuidString)
+            let base = bundle.appendingPathComponent("Source")
+            let recovery = bundle.appendingPathComponent("Recovery")
+            let original = catalog
+            catalog.images.removeAll { $0.id == image.id }
+            if catalog.preferred(image) { catalog.current[image.family] = catalog.versions(image.family).first?.id }
+            // Move the pair to Trash together. Roll back both paths if the
+            // catalog write or Finder move fails. Never recursively erase a VM.
+            try fm.createDirectory(at: bundle, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            var movedBase = false, movedRecovery = false, saved = false
+            do {
+                guard isIntact(image), renamex_np(live.path, base.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw PCError("The base is unavailable or busy.")
+                }
+                movedBase = true
+                guard try stamps(base, image.files) == image.stamp,
+                      try image.pcID != nil || VMInventory.state(at: base) == "stopped",
+                      renamex_np(backup.path, recovery.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw PCError("The base changed or the recovery copy could not be moved.")
+                }
+                movedRecovery = true
+                guard try stamps(recovery, image.files) == recoveryStamp else { throw PCError("Recovery data changed.") }
+                try save(catalog)
+                saved = true
+                try trash(bundle)
+                return catalog
+            } catch {
+                do {
+                    if saved { try save(original) }
+                    if movedRecovery { try fm.moveItem(at: recovery, to: backup) }
+                    if movedBase { try fm.moveItem(at: base, to: live) }
+                } catch {
+                    throw PCError("Could not restore the original paths. Check " + bundle.path + " before continuing.")
+                }
+                _ = rmdir(bundle.path)
+                throw error
+            }
+        }
+    }
+
     func select(_ item: GoldenImage) throws -> GoldenCatalog {
         try withLock {
             var catalog = try load()

@@ -24,6 +24,7 @@ struct OperationPanel: View {
                     if let operation = store.operation {
                         HStack(spacing: 10) {
                             if operation.finishedAt == nil { ProgressView().controlSize(.small) }
+                            if let task = store.quickTask { Button("Cancel install") { task.cancel() }.disabled(task.isCancelled) }
                             else { Image(systemName: operation.succeeded == true ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundStyle(operation.succeeded == true ? .green : .red) }
                             VStack(alignment: .leading, spacing: 3) {

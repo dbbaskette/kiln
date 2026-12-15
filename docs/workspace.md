@@ -28,7 +28,7 @@ The screenshots in this guide use demonstration data.
 
 Open [Local CI](local-ci.md) to test a Git checkout, inspect results or configure Trivy. Use [Agent workspaces](agent-workspaces.md) to connect Claude Code or Codex and start tasks from chat. The GitHub runner is optional.
 
-Open **Containers** for Linux services and **VM Images** for the managed registry and Tart bases. For x86-64 Linux tools, choose [AMD64 (Intel)](containers.md#run-an-intel-container) in the container editor. The [container guide](containers.md) covers presets, tag browsing, local ports, mounts, logs, terminals and the bundled runtime.
+Open **Containers** for Linux services and **Image Library** for the managed registry and Tart bases. For x86-64 Linux tools, choose [AMD64 (Intel)](containers.md#run-an-intel-container) in the container editor. The [container guide](containers.md) covers presets, tag browsing, local ports, mounts, logs, terminals and the bundled runtime.
 
 ## Choosing an execution mode
 

@@ -283,19 +283,28 @@ extension LibraryStore {
 
 extension GoldenVault {
     func projects(using image: GoldenImage, at location: URL? = nil) -> [String] {
+        (try? checkedProjects(using: image, at: location)) ?? []
+    }
+
+    func checkedProjects(using image: GoldenImage, at location: URL? = nil) throws -> [String] {
         let directory = location ?? projectDirectory
         guard image.pcID == nil else { return [] }
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files.compactMap { path -> String? in
-            guard path.pathExtension == "json", let data = try? Data(contentsOf: path),
-                  let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+        let fallback = FileManager.default.fileExists(atPath: root.appendingPathComponent("tanzu-brand-golden-gate-base/config.json").path)
+            ? "tanzu-brand-golden-gate-base" : "macos-base"
+        return try files.compactMap { path -> String? in
+            guard path.pathExtension == "json" else { return nil }
+            let data = try Data(contentsOf: path)
+            guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let config = record["config"] as? [String: Any],
-                  let steps = config["steps"] as? [[String: Any]],
-                  steps.contains(where: { $0["platform"] as? String == "macos" }) else { return nil }
-            let fallback = FileManager.default.fileExists(atPath: root.appendingPathComponent("tanzu-brand-golden-gate-base/config.json").path)
-                ? "tanzu-brand-golden-gate-base" : "macos-base"
+                  let steps = config["steps"] as? [[String: Any]] else {
+                throw PCError("Cannot verify dependencies in \(path.lastPathComponent).")
+            }
+            guard steps.contains(where: { $0["platform"] as? String == "macos" }) else { return nil }
             let base = config["base"] as? String ?? ProcessInfo.processInfo.environment["TART_CI_BASE"] ?? fallback
-            return base == image.name ? record["name"] as? String : nil
+            return base.caseInsensitiveCompare(image.name) == .orderedSame ? record["name"] as? String ?? path.lastPathComponent : nil
         }.sorted()
     }
 }

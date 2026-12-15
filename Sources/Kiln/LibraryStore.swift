@@ -55,6 +55,7 @@ final class LibraryStore: ObservableObject {
     @Published var storageBusy = false
     @Published var storageSelection: VM?
     @Published var creating: String?
+    @Published var quickTask: Task<Void, Never>?
     @Published var completedVM: String?
     @Published var macOccupancy = MacOccupancy()
     @Published var macQueue: [MacRequest] = []
@@ -769,6 +770,17 @@ final class LibraryStore: ObservableObject {
             completion?(false)
             return
         }
+        if arguments[0] == "prune" || (arguments[0] == "delete" && arguments.dropFirst().contains(where: { $0.contains("/") })) {
+            let root = CloneInference.vmRoot
+            guard let dirs = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil),
+                  dirs.filter({ !$0.lastPathComponent.hasPrefix(".") }).allSatisfy({
+                      ToolCatalog.vm($0) != nil && VMDiskLayout.inspect(name: $0.lastPathComponent, root: root) == .standalone
+                  }) else {
+                errorMessage = "Keep cached images while a stacked or unverified VM is present."
+                completion?(false)
+                return
+            }
+        }
         if arguments[0] == "login" {
             errorMessage = "Use Registry login in Tart commands to enter credentials securely."
             return
@@ -1338,8 +1350,25 @@ final class LibraryStore: ObservableObject {
         }
         let localRegistry = reference.hasPrefix("localhost:5001/") || reference.hasPrefix("127.0.0.1:5001/")
         let transferOptions = localRegistry ? ["--concurrency", "1", "--chunk-size", "4", "--populate-cache"] : []
+        let publisher = Self.identity(vm.key)
         run(["push"] + (allowHTTP ? ["--insecure"] : []) + transferOptions + [vm.Name, reference], refreshAfter: false) { success in
-            if success { self.refreshRegistry() }
+            if success {
+                self.refreshRegistry()
+                if localRegistry, let parsed = OCIImageReference(reference), !parsed.isDigest,
+                   let identity = publisher {
+                    Task {
+                        guard let digest = try? await RegistryCatalog.manifestDigest(repository: parsed.repository, reference: parsed.reference),
+                              Self.identity(vm.key) == identity else { return }
+                        var saved = self.preferences.machines[vm.key] ?? VMPreferences()
+                        var publications = saved.explicitPublications ?? [:]
+                        publications[RegistryImage.host + "/" + parsed.repository + ":" + parsed.reference] = digest
+                        saved.explicitPublications = publications
+                        saved.machineIdentity = identity
+                        self.preferences.machines[vm.key] = saved
+                        self.savePreferences()
+                    }
+                }
+            }
             completion?(success)
         }
     }

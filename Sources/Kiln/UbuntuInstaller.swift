@@ -92,9 +92,14 @@ struct UbuntuInstaller: Equatable {
 
     func fetch(to folder: URL, session: URLSession = .shared,
                progress: @escaping @Sendable (Stage) -> Void) async throws -> URL {
+        try await verified(to: folder, session: session, progress: progress).file
+    }
+
+    func verified(to folder: URL, session: URLSession = .shared,
+                  progress: @escaping @Sendable (Stage) -> Void) async throws -> (file: URL, checksum: String) {
         let manifest = try await Self.text(release.directory.appendingPathComponent("SHA256SUMS"), session: session)
         let expected = try release.checksum(edition, manifest: manifest)
-        return try await obtain(in: folder, checksum: expected, progress: progress) {
+        let result = try await obtain(in: folder, checksum: expected, progress: progress) {
             progress(.downloading(-1))
             let (file, response) = try await session.download(from: url, delegate: TransferProgress(progress))
             guard Self.accepts(response, for: url) else {
@@ -103,6 +108,7 @@ struct UbuntuInstaller: Equatable {
             }
             return file
         }
+        return (result, expected)
     }
 
     // URLSession supplies a private temporary file. Only publish a complete verified ISO.

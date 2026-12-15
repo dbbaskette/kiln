@@ -155,7 +155,7 @@ struct UbuntuGalleryActions: View {
                 HStack {
                     UbuntuDownloadButton(downloads: downloads, image: image).controlSize(.small)
                     Spacer()
-                    Button("Configure…", action: configure).buttonStyle(CIActionStyle())
+                    Button(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? "Quick Install…" : "Configure…", action: configure).buttonStyle(CIActionStyle())
                 }
                 if downloads.current == image, downloads.stage != nil || downloads.problem != nil {
                     UbuntuDownloadStatus(downloads: downloads)
@@ -165,7 +165,7 @@ struct UbuntuGalleryActions: View {
                 HStack {
                     Link("Canonical ↗", destination: edition.website)
                     Spacer()
-                    Button("Configure…", action: configure).buttonStyle(CIActionStyle())
+                    Button(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? "Quick Install…" : "Configure…", action: configure).buttonStyle(CIActionStyle())
                 }
             }
         }.task { await downloads.refresh() }

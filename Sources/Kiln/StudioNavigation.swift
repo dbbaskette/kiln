@@ -66,9 +66,12 @@ struct StudioTool: Identifiable {
         .init(
             .machines, "vms", "Local VMs", "desktopcomputer", "Virtual machines and clones",
             "guest boot mac linux emulation qemu softnet"),
+        .init(.machines, "clones", "Clones", "square.on.square", "Copies of local VMs and images", "lineage base"),
+        .init(.machines, "favorites", "Favorites", "star", "Pinned VMs", "starred"),
+        .init(.machines, "running", "Running", "play.circle", "Active VMs", "started"),
         .init(.machines, "discover", "Discover VMs", "safari", "Find base images and build a Mac", "tart macOS ubuntu desktop server linux IPSW ISO ARM64 xcode"),
         .init(.machines, "storage", "Storage", "internaldrive", "Review disk usage and reclaim space", "compact shrink free cache growth cleanup"),
-        .init(.machines, "images", "VM Images", "shippingbox", "Registry and cached bases", "publish pull oci stacked"),
+        .init(.machines, "images", "Image Library", "shippingbox", "Golden, registry and cached bases", "golden publish pull oci stacked"),
         .init(
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",
             "logs terminal ports"),
@@ -174,7 +177,7 @@ struct StudioRail: View {
                     Text("⌘K").font(.caption.weight(.medium))
                 }.frame(width: 58, height: 46).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Search all of Kiln (⌘K)").accessibilityLabel("Search all of Kiln")
-        }.padding(.vertical, 9).frame(width: Self.width)
+        }.padding(.vertical, 9).frame(width: Self.width).frame(maxHeight: .infinity, alignment: .top)
             .background(Color.primary.opacity(0.035))
     }
 }

@@ -47,6 +47,7 @@ struct LibraryImage: Identifiable, Hashable {
     var cachedReferences: [String] = []
     var guestDiskGB: Int? = nil
     var cacheSizeBytes: Int64? = nil
+    var layerBytes: Int64? = nil
 
     var searchIndex: String {
         let aliases = registryTags.map { "\(host)/\(repository):\($0)" }
@@ -79,7 +80,7 @@ enum ImageLibrary {
         for vm in cachedVMs where !vm.isLocal {
             guard let parsed = OCIImageReference(vm.Name) else { continue }
             let digest = parsed.cachedDigest(root: cacheRoot)
-            let key = "\(parsed.host)/\(parsed.repository)@\(digest ?? parsed.reference)"
+            let key = digest.map { "\(parsed.host)/\(parsed.repository)@\($0)" } ?? "cache:" + vm.Name
             var image = images[key] ?? LibraryImage(id: key, host: parsed.host, repository: parsed.repository, digest: digest)
             if !image.cachedReferences.contains(vm.Name) { image.cachedReferences.append(vm.Name) }
             image.guestDiskGB = vm.Disk
@@ -92,8 +93,9 @@ enum ImageLibrary {
         }
         for item in registryImages where !item.isContainer {
             let host = RegistryImage.host
-            let key = "\(host)/\(item.repository)@\(item.digest ?? item.tag)"
+            let key = item.digest.map { "\(host)/\(item.repository)@\($0)" } ?? "registry:" + item.reference
             var image = images[key] ?? LibraryImage(id: key, host: host, repository: item.repository, digest: item.digest)
+            image.layerBytes = item.layerBytes
             if !image.registryTags.contains(item.tag) { image.registryTags.append(item.tag) }
             images[key] = image
         }

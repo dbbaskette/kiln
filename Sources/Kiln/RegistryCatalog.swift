@@ -5,6 +5,7 @@ struct RegistryImage: Identifiable, Hashable {
     let tag: String
     var digest: String? = nil
     var isContainer = false
+    var layerBytes: Int64? = nil
 
     static let host = "localhost:5001"
     static let endpoint = URL(string: "http://127.0.0.1:5001")!
@@ -69,7 +70,7 @@ enum RegistryCatalog {
     }
 
     private struct Manifest: Decodable {
-        struct Layer: Decodable { let mediaType: String }
+        struct Layer: Decodable { let mediaType: String; let size: Int64? }
         let layers: [Layer]?
         let manifests: [Layer]?
     }
@@ -98,7 +99,15 @@ enum RegistryCatalog {
                 }
                 let vm = manifest.layers?.contains { $0.mediaType.hasPrefix("application/vnd.cirruslabs.tart.") } == true
                 guard vm || manifest.layers != nil || manifest.manifests != nil else { continue }
-                images.append(RegistryImage(repository: repository, tag: tag, digest: digest, isContainer: !vm))
+                var total: Int64? = 0
+                for layer in manifest.layers ?? [] {
+                    guard let bytes = layer.size, bytes >= 0, let previous = total, bytes <= Int64.max - previous else {
+                        total = nil
+                        break
+                    }
+                    total = previous + bytes
+                }
+                images.append(RegistryImage(repository: repository, tag: tag, digest: digest, isContainer: !vm, layerBytes: total))
             }
         }
         return images.sorted { $0.reference.localizedStandardCompare($1.reference) == .orderedAscending }

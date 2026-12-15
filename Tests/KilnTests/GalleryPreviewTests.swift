@@ -4,6 +4,71 @@ import SwiftUI
 
 final class GalleryPreviewTests: XCTestCase {
     @MainActor
+    func testQuickAndNavigation() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["KILN_QUICK_RENDER"] else {
+            throw XCTSkip("Provide a temporary preview directory")
+        }
+        _ = NSApplication.shared
+        let temp = URL(fileURLWithPath: destination)
+        let vault = GoldenVault(root: temp.appendingPathComponent("vms"), pcStorage: PCStorage(root: temp))
+        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temp), vault: vault)
+        store.preferences = LibraryPreferences()
+        store.apply(InventorySnapshot(machines: []))
+        await store.ubuntuDownloads.refresh()
+        let quick = CreateVMSheet(preset: BaseChoice(source: .ubuntuDesktop, version: ""))
+            .environmentObject(store).tint(LibraryTheme.berry)
+        try await render(quick, size: CGSize(width:680,height:590), dark:false, output:temp.appendingPathComponent("quick.png"))
+        let size = CGSize(width:960,height:640)
+        let desk = CIDesk()
+        desk.preview = true
+        let library = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)
+            .environmentObject(store).frame(width: size.width,height: size.height)
+        let view = NSHostingView(rootView: library)
+        view.frame = NSRect(origin:.zero, size:size)
+        let window = NSWindow(contentRect:view.frame,styleMask:[.titled,.closable,.resizable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window.toolbar = NSToolbar(identifier:"QuickNavigation")
+        window.toolbarStyle = .unified
+        window.contentView = view
+        defer { window.contentView = nil }
+        // Let SwiftUI subscribe to routing before sending the first action.
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds:350_000_000)
+        var first: NSRect?
+        var railTop: Int?
+        let routes: [(String, StudioArea)] = [
+            ("vms", .machines), ("images", .machines), ("clones", .machines),
+            ("favorites", .machines), ("running", .machines), ("storage", .machines),
+            ("containers", .containers), ("runs", .projects), ("skills", .agents),
+            ("Environments", .develop), ("verify", .quality), ("Resources", .manage),
+            ("stacks", .stacks), ("vms", .machines)
+        ]
+        for (route, area) in routes {
+            NotificationCenter.default.post(name:.studioRoute,object:route)
+            try await Task.sleep(nanoseconds:350_000_000)
+            view.layoutSubtreeIfNeeded()
+            let rect = view.convert(view.bounds,to:nil)
+            if let first { XCTAssertEqual(rect, first) }
+            else { first = rect }
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in:view.bounds))
+            view.cacheDisplay(in:view.bounds,to:bitmap)
+            // Compare the selected rail button with the actual titlebar on
+            // every route, including the List -> empty-state transition.
+            let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+            let x = Int(24 * scale)
+            let highlight = try XCTUnwrap((0..<bitmap.pixelsHigh).first { y in
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                return color.redComponent - color.greenComponent > 0.24 && color.alphaComponent > 0.9
+            }, route)
+            let top = Int(round(CGFloat(highlight) / scale)) - 60 * (try XCTUnwrap(StudioArea.allCases.firstIndex(of: area)))
+            if let railTop { XCTAssertEqual(top, railTop, accuracy: 1, route) }
+            else { railTop = top }
+            let button = try XCTUnwrap(window.standardWindowButton(.closeButton))
+            XCTAssertGreaterThan(CGFloat(top), window.frame.height - button.convert(button.bounds, to: nil).minY, route)
+            try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:temp.appendingPathComponent(route+".png"))
+        }
+    }
+
+    @MainActor
     func testRenderGallery() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TART_GALLERY_RENDER"] else {
             throw XCTSkip("Provide a preview output path to render")

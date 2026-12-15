@@ -98,9 +98,8 @@ private enum LibraryFilter: String, CaseIterable {
     case favorites = "Favorites"
     case running = "Running"
     case clones = "Clones"
-    case golden = "Golden Images"
     case storage = "Storage"
-    case images = "VM Images"
+    case images = "Image Library"
     case containers = "Containers"
     case ci = "Kiln"
 
@@ -110,7 +109,6 @@ private enum LibraryFilter: String, CaseIterable {
         case .favorites: return "star"
         case .running: return "play.circle"
         case .clones: return "square.on.square"
-        case .golden: return "lock.shield"
         case .storage: return "internaldrive"
         case .images: return "shippingbox"
         case .containers: return "cube.transparent"
@@ -155,9 +153,10 @@ struct LibraryView: View {
         self.resources = resources
         self.previewContainers = previewContainers != nil
         _containers = StateObject(wrappedValue: previewContainers ?? ContainerDesk())
-        _filter = State(initialValue: showStorage ? .storage : showGolden ? .golden : previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
+        _filter = State(initialValue: showStorage ? .storage : showGolden ? .images : previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
         _showGallery = State(initialValue: showGallery)
     }
+    @State private var sidebarVisible = true
     @State private var filter: LibraryFilter = .all
     @State private var search = ""
     @State private var tab: DetailTab = .overview
@@ -193,7 +192,6 @@ struct LibraryView: View {
             let metadata = store.preferences.machines[vm.key]
             switch filter {
             case .all, .storage: break
-            case .golden: guard store.golden.image(vm.key) != nil else { return false }
             case .favorites: guard metadata?.favorite == true else { return false }
             case .running: guard vm.Running else { return false }
             case .clones: guard store.relationship(for: vm) != nil else { return false }
@@ -358,297 +356,16 @@ struct LibraryView: View {
 
     var body: some View {
         let filteredMachines = self.filteredMachines
-        NavigationSplitView {
-            HStack(spacing: 0) {
-                StudioRail(selected: area, choose: navigate) { palette = true }
+        // Keep navigation outside the detail view's native split/list layout.
+        // Empty lists and toolbars must not change the window's titlebar inset.
+        HStack(spacing: 0) {
+            if sidebarVisible {
+                librarySidebar
                 Divider()
-                VStack(spacing: 0) {
-                HStack(spacing: 9) {
-                    Button { showGuide = true } label: {
-                        HStack(spacing: 6) {
-                            KilnMark(size: 50, artwork: resources.brandMark)
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text("Kiln")
-                                    .font(.system(size: 23, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(LinearGradient(colors: [Color.orange, LibraryTheme.berry],
-                                                                    startPoint: .topLeading, endPoint: .bottomTrailing))
-                                Text("Powered by Tart")
-                                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
-                            }.fixedSize()
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Kiln guide")
-                        .help("Open the Kiln guide and keyboard shortcuts")
-                    Spacer()
-                    if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
-                        ProgressView().controlSize(.mini)
-                    }
-                }.padding(.horizontal, 15).padding(.vertical, 12)
-                sidebarSearch
-                if area == .machines {
-                VStack(spacing: 1) {
-                    ForEach([LibraryFilter.all, .golden, .favorites, .running, .clones, .images, .storage], id: \.self) { item in
-                        Button {
-                            filter = item
-                            search = ""
-                            showGallery = true
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: item.icon).frame(width: 19)
-                                Text(item.rawValue).lineLimit(1)
-                                Spacer()
-                                Text("\(count(for: item))")
-                                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .foregroundStyle(filter == item ? LibraryTheme.berry : Color.primary)
-                            .contentShape(Rectangle())
-                            .background(filter == item ? LibraryTheme.berry.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 13, weight: filter == item ? .semibold : .regular))
-                        .accessibilityAddTraits(filter == item ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 10)
-                Button { showDiscover = true } label: {
-                    Label("Discover VMs…",systemImage:"safari")
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                        .padding(.horizontal,23).padding(.vertical,7).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(LibraryTheme.berry).padding(.bottom,6)
-                }
-                Divider()
-                HStack {
-                    Text(filter == .ci ? area.rawValue : filter == .containers ? "Containers" : filter == .images ? "Registry" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    if filter == .ci {
-                        if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
-                            Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
-                        }
-                    } else if filter == .containers {
-                        Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
-                            .disabled(!previewContainers && ContainerRuntime.problem != nil)
-                    } else if filter == .images {
-                        Button("Image tools…") { showImageTools = true }.font(.caption)
-                    } else if !collapsedFamilies.isEmpty {
-                        Button("Expand all") { collapsedFamilies.removeAll() }.buttonStyle(.link).font(.caption)
-                    }
-                }.padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 6)
-                if filter == .ci {
-                    StudioSidebar(desk: ci, area: area, open: openPage)
-                } else if filter == .containers {
-                    ContainerSidebar(desk: containers, search: search)
-                } else if filter == .images {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(store.registryRuntime.state == .running ? .green : .secondary)
-                            .frame(width: 7, height: 7)
-                        Text(registryStatusLabel)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if store.registryRuntimeBusy { ProgressView().controlSize(.mini) }
-                        Button(store.registryRuntime.state == .running ? "Stop" : "Start") {
-                            if store.registryRuntime.state == .running { store.stopRegistry() }
-                            else { store.startRegistry() }
-                        }
-                        .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    Toggle("Keep registry available after quitting", isOn: Binding(
-                        get: { store.preferences.keepRegistryRunning == true },
-                        set: { store.setKeepRegistryRunning($0) }
-                    ))
-                    .font(.caption)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-                    .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
-                    if let error = store.registryError, !filteredImages.isEmpty, error != "Registry is stopped." {
-                        Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).textSelection(.enabled)
-                    }
-                    if filteredImages.isEmpty {
-                        // Cached images arrive with Tart's listing, after the VM list.
-                        let loading = store.refreshing && store.libraryImages.isEmpty
-                        emptyState(
-                            loading ? "Loading images…" : "No images yet",
-                            message: loading ? "Reading Tart's image cache."
-                                : store.registryError == nil
-                                ? "Publish a local VM or pull an OCI image to add it here."
-                                : "Cached images still appear here. \(store.registryError ?? "")",
-                            icon: "shippingbox"
-                        )
-                        Button("Show local VMs") { filter = .all; search = "" }
-                            .padding(.bottom, 24)
-                        Spacer(minLength: 0)
-                    } else {
-                        List(selection: $selectedImageID) {
-                            ForEach(filteredImages) { image in
-                                LibraryImageRow(image: image)
-                                    .tag(image.id)
-                                    .contextMenu {
-                                        Button("Clone to local VM…") { cloneImage = image }
-                                    }
-                            }
-                        }
-                        .listStyle(.sidebar)
-                    }
-                } else if !store.hasLoadedInventory {
-                    // The first read takes milliseconds; don't call the library empty before it lands.
-                    Spacer(minLength: 0)
-                } else if filteredMachines.isEmpty {
-                    Text(search.isEmpty ? "No machines in this view" : "No matches")
-                        .font(.callout).foregroundStyle(.secondary).padding(12)
-                    Spacer(minLength: 0)
-                } else {
-                    List(selection: Binding<String?>(
-                        get: { showGallery ? nil : store.selectedID },
-                        set: { id in
-                            guard let id else { return }
-                            if filter == .storage { filter = .all }
-                            store.selectedID = id
-                            showGallery = false
-                        }
-                    )) {
-                        ForEach(familyRows(filteredMachines)) { row in
-                            HStack(spacing: 5) {
-                                if row.hasChildren {
-                                    Button { toggleFamily(row.vm) } label: {
-                                        Image(systemName: search.isEmpty && collapsedFamilies.contains(row.vm.Name) ? "chevron.right" : "chevron.down")
-                                            .font(.system(size: 10, weight: .semibold)).frame(width: 14, height: 28)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Toggle clones of \(row.vm.Name)")
-                                    .disabled(!search.isEmpty)
-                                }
-                                VMRow(vm: row.vm, relationship: store.relationship(for: row.vm),
-                                      preferences: store.preferences.machines[row.vm.key],
-                                      operatingSystem: store.operatingSystems[row.vm.key], isBase: row.hasChildren)
-                            }
-                            .padding(.leading, CGFloat(min(row.depth, 4)) * 16 + (row.hasChildren ? 0 : 19))
-                            .tag(row.id)
-                            .listRowSeparator(.hidden)
-                            .contextMenu { machineMenu(for: row.vm) }
-                            .help(row.vm.Name)
-                        }
-                    }
-                    .listStyle(.inset)
-                    .scrollContentBackground(.hidden)
-                    .onChange(of: store.selectedID) { _ in
-                        tab = .overview
-                        store.loadDetails()
-                    }
-                }
-                Divider()
-                HStack {
-                    Button { showAdvanced = true } label: { Label("Tart commands", systemImage: "terminal") }
-                        .buttonStyle(.plain)
-                    Spacer()
-                    Text(resources.version)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .help("Tart CLI \(store.tartVersion)")
-                }
-                .font(.caption).padding(10)
-                }.frame(maxWidth:.infinity)
             }
-            .overlay {
-                if importTargeted {
-                    RoundedRectangle(cornerRadius: 18).stroke(LibraryTheme.berry, lineWidth: 3)
-                        .padding(5).allowsHitTesting(false)
-                }
-            }
-            .dropDestination(for: URL.self) { urls, _ in
-                guard !store.isBusy, let url = LibraryDrop.importFile(urls) else {
-                    store.errorMessage = "Drop one .tvm file to import a virtual machine."
-                    return false
-                }
-                importURL = url; showImport = true
-                return true
-            } isTargeted: { importTargeted = $0 }
-            .navigationSplitViewColumnWidth(min: 282, ideal: 316, max: 382)
-            .background(.bar)
-        } detail: {
-            if filter == .storage {
-                StorageDashboard(center:store.storage,query:search,open:openPage,cacheTools:{ showImageTools = true })
-            } else if filter == .ci, ci.selection == "live" {
-                LiveWorkloads(store: store, containers: containers, desk: ci, query: search, open: openPage)
-            } else if filter == .ci, ci.selection == "network" {
-                NetworkPanel(store: store, containers: containers, desk: ci, query: search, openVM: { vm in
-                    openPage("vms")
-                    open(vm)
-                    if vm.isTart { tab = .network }
-                }, openContainer: { id in
-                    openPage("containers")
-                    containers.selection = id
-                })
-            } else if filter == .ci {
-                CIWorkspace(desk: ci, query: search)
-            } else if filter == .containers {
-                ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers) { image in
-                    ci.pendingImage = image
-                    openPage("kits")
-                }
-            } else if filter == .images, let image = selectedImage {
-                LibraryImageDetailView(image: image) { cloneImage = image }
-            } else if filter == .images {
-                emptyState("Select an image", message: "Choose a cached or published image to see its references.", icon: "shippingbox")
-            } else if filter == .golden && showGallery {
-                goldenLibrary(nil)
-            } else if showGallery && !filteredMachines.isEmpty {
-                VMGallery(title: search.isEmpty ? filter.rawValue : "Search results",
-                          machines: filteredMachines, select: open, stop: { stopVM = $0 }) { vm in machineMenu(for: vm) }
-            } else if filteredMachines.isEmpty && store.hasLoadedInventory {
-                VStack(spacing: 16) {
-                    if !search.isEmpty {
-                        emptyState("No results", message: "Try another name, note, guest OS, or base VM.", icon: "magnifyingglass")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Clear search") { search = "" }
-                    } else if filter == .all {
-                        emptyState("Create your first VM", message: "Install macOS or Linux, clone an image, or import a Tart archive.")
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            Button("Discover bases…") { showDiscover = true }
-                            Button("Import…", action: importVM)
-                            Button("New VM…") { showCreate = true }.buttonStyle(LibraryPrimaryButtonStyle())
-                        }.disabled(store.isBusy)
-                    } else {
-                        emptyState(filter == .favorites ? "No favorites yet" : filter == .running ? "No VMs running" : "No clones yet",
-                                   message: filter == .favorites ? "Select the star on a VM to keep it here." :
-                                       filter == .running ? "Start a VM from the library to see it here." : "Clone a stopped VM or an image to make a test copy.",
-                                   icon: filter.icon)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Browse local VMs") { filter = .all; showGallery = true }
-                    }
-                }
-            } else if let vm = store.selectedVM, let image = store.golden.image(vm.key),
-                      filteredMachines.contains(where: { $0.id == vm.id }) {
-                goldenLibrary(image).id(image.id)
-            } else if let vm = store.selectedVM, let pc = store.pcs[vm.key],
-                      filteredMachines.contains(where: { $0.id == vm.id }) {
-                PCDetailView(vm: vm, pc: pc, stop: { stopVM = vm }) { machineMenu(for: vm) }
-                    .id(vm.id)
-            } else if let vm = store.selectedVM, vm.isTart, filteredMachines.contains(where: { $0.id == vm.id }) {
-                VMDetailView(vm: vm, tab: $tab, onClone: {
-                    cloneVM = vm
-                }, onPublish: {
-                    publishVM = vm
-                }, onRename: {
-                    renameVM = vm
-                    renameName = vm.Name
-                    showRename = true
-                }, onDelete: { deleteVM = vm; showDelete = true }, onNavigateToBase: { name in
-                    filter = .all
-                    search = ""
-                    if let source = store.machines.first(where: { $0.isLocal && $0.key == name }) { open(source) }
-                })
-                .id(vm.id)
-            } else if store.hasLoadedInventory {
-                emptyState("Select a virtual machine", message: "Choose a VM from the library to see its settings and controls.")
-            } else {
-                Color.clear
-            }
+            libraryDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
         }
-        .navigationSplitViewStyle(.balanced)
         .onOpenURL { url in
             guard let page = StudioPalette.destination(url) else { return }
             openPage(page)
@@ -686,13 +403,18 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
+                Button { sidebarVisible.toggle() } label: {
+                    Label("Toggle sidebar", systemImage: "sidebar.left")
+                }.keyboardShortcut("s", modifiers: [.command, .control]).help("Toggle sidebar")
+            }
+            ToolbarItem(placement: .navigation) {
                 if filter == .storage || filter == .images || filter == .containers || filter == .ci || !showGallery {
                     Button {
                         if filter == .storage || filter == .images || filter == .containers || filter == .ci { openPage("vms") }
                         showGallery = true
                     } label: {
                         Label("Library", systemImage: "chevron.backward")
-                    }.labelStyle(.titleAndIcon).keyboardShortcut("0", modifiers: .command)
+                    }.labelStyle(.iconOnly).keyboardShortcut("0", modifiers: .command)
                         .help("Back to library (⌘0)")
                 } else {
                     Button { showGallery = false } label: {
@@ -731,6 +453,7 @@ struct LibraryView: View {
         .onChange(of: filter) { _ in selectVisibleItem() }
         .onChange(of: containers.showImages) { _ in if filter == .containers { search = "" } }
         .onChange(of: search) { value in
+            if filter == .images { selectedImageID = "overview" }
             if !value.isEmpty && filter != .images && filter != .containers && filter != .ci { showGallery = true }
             selectVisibleItem()
         }
@@ -739,6 +462,9 @@ struct LibraryView: View {
         .onChange(of: store.creating) { if $0 != nil { showDiscover = false } }
         .onChange(of: store.revealName) { _ in revealIfReady() }
         .onChange(of: filteredMachines.map(\.id)) { _ in selectVisibleItem() }
+        .onChange(of: store.golden) { _ in
+            if filter == .images { selectVisibleItem() }
+        }
         .onChange(of: store.libraryImages) { _ in
             if filter == .images { selectVisibleItem() }
         }
@@ -821,6 +547,294 @@ struct LibraryView: View {
         } message: { Text(store.errorMessage ?? "") }
     }
 
+    private var librarySidebar: some View {
+        let filteredMachines = self.filteredMachines
+        return HStack(spacing: 0) {
+            StudioRail(selected: area, choose: navigate) { palette = true }
+            Divider()
+            VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Button { showGuide = true } label: {
+                    HStack(spacing: 6) {
+                        KilnMark(size: 50, artwork: resources.brandMark)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Kiln")
+                                .font(.system(size: 23, weight: .heavy, design: .rounded))
+                                .foregroundStyle(LinearGradient(colors: [Color.orange, LibraryTheme.berry],
+                                                                startPoint: .topLeading, endPoint: .bottomTrailing))
+                            Text("Powered by Tart")
+                                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                        }.fixedSize()
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Kiln guide")
+                    .help("Open the Kiln guide and keyboard shortcuts")
+                Spacer()
+                if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
+                    ProgressView().controlSize(.mini)
+                }
+            }.padding(.horizontal, 15).frame(height: 74)
+            sidebarSearch.frame(height: 44, alignment: .top)
+            if area == .machines {
+            VStack(spacing: 1) {
+                ForEach([LibraryFilter.all, .images, .favorites, .running, .clones, .storage], id: \.self) { item in
+                    Button {
+                        if item == .images { selectedImageID = "overview" }
+                        filter = item
+                        search = ""
+                        showGallery = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon).frame(width: 19)
+                            Text(item.rawValue).lineLimit(1).minimumScaleFactor(0.9)
+                            Spacer()
+                            Text("\(count(for: item))")
+                                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .foregroundStyle(filter == item ? LibraryTheme.berry : Color.primary)
+                        .contentShape(Rectangle())
+                        .background(filter == item ? LibraryTheme.berry.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13, weight: filter == item ? .semibold : .regular))
+                    .accessibilityAddTraits(filter == item ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 10)
+            Button { showDiscover = true } label: {
+                Label("Discover VMs…",systemImage:"safari")
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(.horizontal,23).padding(.vertical,7).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(LibraryTheme.berry).padding(.bottom,6)
+            }
+            Divider()
+            HStack {
+                Text(filter == .ci ? area.rawValue : filter == .containers ? "Containers" : filter == .images ? "Images" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if filter == .ci {
+                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
+                        Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
+                    }
+                } else if filter == .containers {
+                    Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
+                        .disabled(!previewContainers && ContainerRuntime.problem != nil)
+                } else if filter == .images {
+                    Button("Image tools…") { showImageTools = true }.font(.caption)
+                } else if !collapsedFamilies.isEmpty {
+                    Button("Expand all") { collapsedFamilies.removeAll() }.buttonStyle(.link).font(.caption)
+                }
+            }.padding(.horizontal, 14).frame(height: 40)
+            if filter == .ci {
+                StudioSidebar(desk: ci, area: area, open: openPage)
+            } else if filter == .containers {
+                ContainerSidebar(desk: containers, search: search)
+            } else if filter == .images {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(store.registryRuntime.state == .running ? .green : .secondary)
+                        .frame(width: 7, height: 7)
+                    Text(registryStatusLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if store.registryRuntimeBusy { ProgressView().controlSize(.mini) }
+                    Button(store.registryRuntime.state == .running ? "Stop" : "Start") {
+                        if store.registryRuntime.state == .running { store.stopRegistry() }
+                        else { store.startRegistry() }
+                    }
+                    .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                Toggle("Keep registry available after quitting", isOn: Binding(
+                    get: { store.preferences.keepRegistryRunning == true },
+                    set: { store.setKeepRegistryRunning($0) }
+                ))
+                .font(.caption)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+                .disabled(store.registryRuntimeBusy || store.registryRuntime.state == .unavailable)
+                if let error = store.registryError, !filteredImages.isEmpty, error != "Registry is stopped." {
+                    Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18).textSelection(.enabled)
+                }
+                List(selection: $selectedImageID) {
+                    Label("All images", systemImage: "square.grid.2x2").tag("overview")
+                    if !store.golden.images.isEmpty {
+                        Section("Golden · Local") {
+                            ForEach(store.golden.images.filter { store.golden.preferred($0) && (search.isEmpty || $0.name.containsSearchTerms(search)) }) { item in
+                                Label(item.name, systemImage: "lock.fill").lineLimit(1).help(item.name)
+                                    .tag(item.id.uuidString)
+                            }
+                        }
+                    }
+                    if !filteredImages.isEmpty {
+                        Section("Registry & cache") {
+                            ForEach(filteredImages) { image in
+                                LibraryImageRow(image: image).tag(image.id)
+                                    .contextMenu { Button("Clone to local VM…") { cloneImage = image } }
+                            }
+                        }
+                    }
+                }.listStyle(.inset).scrollContentBackground(.hidden)
+            } else if !store.hasLoadedInventory {
+                // The first read takes milliseconds; don't call the library empty before it lands.
+                Spacer(minLength: 0)
+            } else if filteredMachines.isEmpty {
+                Text(search.isEmpty ? "No machines in this view" : "No matches")
+                    .font(.callout).foregroundStyle(.secondary).padding(12)
+                Spacer(minLength: 0)
+            } else {
+                List(selection: Binding<String?>(
+                    get: { showGallery ? nil : store.selectedID },
+                    set: { id in
+                        guard let id else { return }
+                        if filter == .storage { filter = .all }
+                        store.selectedID = id
+                        showGallery = false
+                    }
+                )) {
+                    ForEach(familyRows(filteredMachines)) { row in
+                        HStack(spacing: 5) {
+                            if row.hasChildren {
+                                Button { toggleFamily(row.vm) } label: {
+                                    Image(systemName: search.isEmpty && collapsedFamilies.contains(row.vm.Name) ? "chevron.right" : "chevron.down")
+                                        .font(.system(size: 10, weight: .semibold)).frame(width: 14, height: 28)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Toggle clones of \(row.vm.Name)")
+                                .disabled(!search.isEmpty)
+                            }
+                            VMRow(vm: row.vm, relationship: store.relationship(for: row.vm),
+                                  preferences: store.preferences.machines[row.vm.key],
+                                  operatingSystem: store.operatingSystems[row.vm.key], isBase: row.hasChildren)
+                        }
+                        .padding(.leading, CGFloat(min(row.depth, 4)) * 16 + (row.hasChildren ? 0 : 19))
+                        .tag(row.id)
+                        .listRowSeparator(.hidden)
+                        .contextMenu { machineMenu(for: row.vm) }
+                        .help(row.vm.Name)
+                    }
+                }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
+                .onChange(of: store.selectedID) { _ in
+                    tab = .overview
+                    store.loadDetails()
+                }
+            }
+            Divider()
+            HStack {
+                Button { showAdvanced = true } label: { Label("Tart commands", systemImage: "terminal") }
+                    .buttonStyle(.plain)
+                Spacer()
+                Text(resources.version)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help("Tart CLI \(store.tartVersion)")
+            }
+            .font(.caption).padding(10)
+            }.frame(maxWidth:.infinity)
+        }
+        .overlay {
+            if importTargeted {
+                RoundedRectangle(cornerRadius: 18).stroke(LibraryTheme.berry, lineWidth: 3)
+                    .padding(5).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !store.isBusy, let url = LibraryDrop.importFile(urls) else {
+                store.errorMessage = "Drop one .tvm file to import a virtual machine."
+                return false
+            }
+            importURL = url; showImport = true
+            return true
+        } isTargeted: { importTargeted = $0 }
+        .frame(width: 318)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(.bar)
+    }
+
+    @ViewBuilder private var libraryDetail: some View {
+        let filteredMachines = self.filteredMachines
+        if filter == .storage {
+            StorageDashboard(center:store.storage,query:search,open:openPage,cacheTools:{ showImageTools = true })
+        } else if filter == .ci, ci.selection == "live" {
+            LiveWorkloads(store: store, containers: containers, desk: ci, query: search, open: openPage)
+        } else if filter == .ci, ci.selection == "network" {
+            NetworkPanel(store: store, containers: containers, desk: ci, query: search, openVM: { vm in
+                openPage("vms")
+                open(vm)
+                if vm.isTart { tab = .network }
+            }, openContainer: { id in
+                openPage("containers")
+                containers.selection = id
+            })
+        } else if filter == .ci {
+            CIWorkspace(desk: ci, query: search)
+        } else if filter == .containers {
+            ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers) { image in
+                ci.pendingImage = image
+                openPage("kits")
+            }
+        } else if filter == .images, let image = selectedImage {
+            LibraryImageDetailView(image: image) { cloneImage = image }
+        } else if filter == .images {
+            goldenLibrary(store.golden.images.first { $0.id.uuidString == selectedImageID })
+        } else if showGallery && !filteredMachines.isEmpty {
+            VMGallery(title: search.isEmpty ? filter.rawValue : "Search results",
+                      machines: filteredMachines, select: open, stop: { stopVM = $0 }) { vm in machineMenu(for: vm) }
+        } else if filteredMachines.isEmpty && store.hasLoadedInventory {
+            VStack(spacing: 16) {
+                if !search.isEmpty {
+                    emptyState("No results", message: "Try another name, note, guest OS, or base VM.", icon: "magnifyingglass")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Clear search") { search = "" }
+                } else if filter == .all {
+                    emptyState("Create your first VM", message: "Install macOS or Linux, clone an image, or import a Tart archive.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Discover bases…") { showDiscover = true }
+                        Button("Import…", action: importVM)
+                        Button("New VM…") { showCreate = true }.buttonStyle(LibraryPrimaryButtonStyle())
+                    }.disabled(store.isBusy)
+                } else {
+                    emptyState(filter == .favorites ? "No favorites yet" : filter == .running ? "No VMs running" : "No clones yet",
+                               message: filter == .favorites ? "Select the star on a VM to keep it here." :
+                                   filter == .running ? "Start a VM from the library to see it here." : "Clone a stopped VM or an image to make a test copy.",
+                               icon: filter.icon)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Browse local VMs") { filter = .all; showGallery = true }
+                }
+            }
+        } else if let vm = store.selectedVM, let image = store.golden.image(vm.key),
+                  filteredMachines.contains(where: { $0.id == vm.id }) {
+            goldenLibrary(image).id(image.id)
+        } else if let vm = store.selectedVM, let pc = store.pcs[vm.key],
+                  filteredMachines.contains(where: { $0.id == vm.id }) {
+            PCDetailView(vm: vm, pc: pc, stop: { stopVM = vm }) { machineMenu(for: vm) }
+                .id(vm.id)
+        } else if let vm = store.selectedVM, vm.isTart, filteredMachines.contains(where: { $0.id == vm.id }) {
+            VMDetailView(vm: vm, tab: $tab, onClone: {
+                cloneVM = vm
+            }, onPublish: {
+                publishVM = vm
+            }, onRename: {
+                renameVM = vm
+                renameName = vm.Name
+                showRename = true
+            }, onDelete: { deleteVM = vm; showDelete = true }, onNavigateToBase: { name in
+                filter = .all
+                search = ""
+                if let source = store.machines.first(where: { $0.isLocal && $0.key == name }) { open(source) }
+            })
+            .id(vm.id)
+        } else if store.hasLoadedInventory {
+            emptyState("Select a virtual machine", message: "Choose a VM from the library to see its settings and controls.")
+        } else {
+            Color.clear
+        }
+    }
+
     private func navigate(_ destination: StudioArea) {
         openPage(destination == .projects ? "runs" : destination.first)
     }
@@ -867,8 +881,11 @@ struct LibraryView: View {
         switch page {
         case "discover": showDiscover = true
         case "vms": filter = .all
+        case "clones": filter = .clones
+        case "favorites": filter = .favorites
+        case "running": filter = .running
         case "storage": filter = .storage
-        case "images": filter = .images
+        case "images": selectedImageID = "overview"; filter = .images
         case "containers", "catalog":
             containers.showImages = page == "catalog"
             filter = .containers
@@ -910,9 +927,8 @@ struct LibraryView: View {
         case .all, .storage: return store.machines.filter(\.isLocal).count
         case .favorites: return store.machines.filter { $0.isLocal && store.preferences.machines[$0.key]?.favorite == true }.count
         case .running: return store.machines.filter { $0.isLocal && $0.Running }.count
-        case .golden: return store.golden.current.count
         case .clones: return store.machines.filter { store.relationship(for: $0) != nil }.count
-        case .images: return store.libraryImages.count
+        case .images: return store.libraryImages.count + store.golden.current.count
         case .containers: return containers.items.count
         case .ci: return ci.snapshot.projects.count
         }
@@ -921,8 +937,10 @@ struct LibraryView: View {
     private func selectVisibleItem() {
         guard filter != .containers && filter != .ci else { return }
         if filter == .images {
-            if !filteredImages.contains(where: { $0.id == selectedImageID }) {
-                selectedImageID = filteredImages.first?.id
+            if selectedImageID == "overview" { return }
+            if !filteredImages.contains(where: { $0.id == selectedImageID }),
+               !store.golden.images.contains(where: { $0.id.uuidString == selectedImageID && search.isEmpty }) {
+                selectedImageID = "overview"
             }
         } else {
             let rows = familyRows(filteredMachines)
@@ -946,7 +964,8 @@ struct LibraryView: View {
     }
 
     private func goldenLibrary(_ image: GoldenImage?) -> some View {
-        GoldenLibrary(selected: image, search: search, create: createFromBase, publish: { publishVM = $0 }) { vm in
+        GoldenLibrary(selected: image, search: search, images: filteredImages, inspect: { selectedImageID = $0.id },
+                      clone: { cloneImage = $0 }, create: createFromBase, publish: { publishVM = $0 }) { vm in
             filter = .all
             search = ""
             open(vm)
