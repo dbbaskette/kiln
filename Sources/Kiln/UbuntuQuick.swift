@@ -25,7 +25,7 @@ enum UbuntuProfile: String, CaseIterable, Codable {
         case .clean: return "Ubuntu essentials. Desktop includes clipboard integration."
         case .developer: return "Git, build tools, Node.js, npm, Python, pip, venv and Java."
         case .ai: return "Developer tools plus Codex and Claude Code. Sign in inside the VM and assign MCP tools in Agents."
-        case .ci: return "Headless Developer with Maven and jq. Runner registration stays separate."
+        case .ci: return "Developer tools, Maven, jq and a non-root Tart agent. Allows the guest to mount Kiln shares for CI."
         case .custom: return "Choose apt packages and an optional first-boot script."
         }
     }
@@ -47,7 +47,6 @@ struct UbuntuPlan: Encodable {
 
     mutating func choose(_ edition: UbuntuEdition) {
         desktop = edition == .desktop
-        if desktop && profile == .ci { profile = .clean }
         memory = desktop ? 8 : 4
         disk = desktop ? 100 : 64
         autologin = false
@@ -62,7 +61,6 @@ struct UbuntuPlan: Encodable {
         guard (8...128).contains(password.utf8.count), !password.contains(where: { $0.isNewline || $0 == "\0" }) else {
             return "Enter a password of 8–128 bytes."
         }
-        if desktop && profile == .ci { return "CI Runner requires Server." }
         if profile == .custom {
             guard packages.split(whereSeparator: \.isWhitespace).allSatisfy({
                 $0.range(of: #"^[a-z0-9][a-z0-9.+-]+$"#, options: .regularExpression) != nil

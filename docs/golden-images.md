@@ -12,10 +12,14 @@ Use a Golden Image when you want a repeatable starting point. A favorite moves u
 ## Which copy should I make?
 
 - **Disposable Clone** is for throwaway experiments. Kiln creates a uniquely named copy, launches it and watches the process. When the process exits, Kiln checks the temporary VM’s identity and stopped state before removing it. Closing the session loses its changes. Keep Kiln running. If interrupted, review any leftover `kiln-quick-` VM before deleting it. Kiln won’t delete an unrecognized VM on the next launch.
-- **Snapshot Clone** is for work you want to keep. Kiln uses local APFS copy-on-write by default. For a macOS Tart base on a supported macOS 27 host, choose stacked to publish or reuse an immutable OCI image. The overlay needs its backing image. The recovery copy alone cannot replace that dependency.
+- **Clone** is for work you want to keep. Kiln uses local APFS copy-on-write by default. For a macOS Tart base on a supported macOS 27 host, choose **Linked Clone** to publish or reuse an immutable OCI image. The overlay needs its backing image. The recovery copy alone cannot replace that dependency.
 - **… → Create Maintenance Clone** creates a separate VM for updates. Test it and shut it down. Choose **Promote as New Version** from that VM’s menu to add it to the original family. The original keeps its lock.
-- **Publish to Registry** is optional for standalone Tart images. Snapshot and Disposable Clones work without a registry. A stacked clone can prepare its own backing image. For a manual publication, Kiln starts the registry on demand, proposes a versioned tag and verifies the manifest after upload. Choose a different tag if the name is taken. Open **Local Registry** in the sidebar to manage its lifecycle. Published and cached copies appear together under the Golden version when Kiln has verified the source and manifest. Older images without that link remain separate. Check what’s on disk before publishing. Registry readers can obtain the contents of the guest.
+- **Publish to Registry** is optional for standalone Tart images. Clones and Disposable Clones work without a registry. A linked clone can prepare its own backing image. For a manual publication, Kiln starts the registry on demand, proposes a versioned tag and verifies the manifest after upload. Choose a different tag if the name is taken. Open **Local Registry** in the sidebar to manage its lifecycle. Published and cached copies appear together under the Golden version when Kiln has verified the source and manifest. Older images without that link remain separate. Check what’s on disk before publishing. Registry readers can obtain the contents of the guest.
 - **Emulated PCs** use their saved QCOW2 disk, machine configuration and UEFI variables where applicable. Copies get a fresh UUID and no inherited installer or forwarded ports. Tart-specific CI, registry and stacked disk options apply to Tart VMs only.
+
+## Test a base for CI
+
+Choose **Check CI readiness → Test clone**. A successful result belongs to that exact protected version. Retest after updating guest tools. See [CI readiness and guest setup](ci-images.md).
 
 ## Versions and dependencies
 
@@ -27,7 +31,7 @@ The Image Library overview shows the current version of each family. Expand the 
 
 ## Checkpoints and reset
 
-Open **VMs → Clones** or **Checkpoints & Reset** on a Snapshot Clone. Kiln records a unique history for the clone and the exact Golden version that created it. Renaming a VM in Kiln keeps its history. A new clone starts with its own history. Inferred relationships and older name-only records do not enable destructive restores. Stacked clones use separate OCI overlays.
+Open **VMs → Clones** or **Checkpoints & Reset** on a Clone. Kiln records a unique history for the clone and the exact Golden version that created it. Renaming a VM in Kiln keeps its history. A new clone starts with its own history. Inferred relationships and older name-only records do not enable destructive restores. Linked clones use separate OCI overlays.
 
 Shut the VM down fully before saving a named checkpoint, deleting one, rolling back or resetting. Kiln checks the VM identity, disk layout, power state and file metadata. For a reset it verifies the original version’s recovery copy against the saved SHA-256 digest. Before changing a disk it saves **Before reset** or **Before rollback**. Select that checkpoint to undo the restore. A checkpoint covers the guest disk and associated firmware variables, including the guest’s files, accounts and installed applications. It does not capture RAM, the Mac’s shared files or attached data disks. Restoring an older disk can bring back older guest passwords and shrink the guest’s capacity. Host configuration, VM identity, network rules and share grants stay in place.
 

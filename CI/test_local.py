@@ -285,3 +285,46 @@ class LocalTests(unittest.TestCase):
             self.assertEqual(denied["scan"]["policy"], "block")
             self.assertEqual(len(denied["steps"]), 1)
             self.assertEqual(ci.load(ci.project_file(self.id)), project)
+
+class VMPlanTests(unittest.TestCase):
+    def test_base_spacing_and_boundaries(self):
+        steps = [dict(name="VM", platform="linux-vm", run="uname")]
+        config = dict(base="Golden Gate CI", linuxBase="Ubuntu Server", steps=steps)
+        ci.validate(config)
+        self.assertEqual(ci.vm_base(config, "linux-vm"), "Ubuntu Server")
+        self.assertEqual(ci.vm_base(config, "macos"), "Golden Gate CI")
+        for name in ["--flag", "../x", ".hidden", "x/", "x ", " x", "x\n", "x.", "a;b", "a:1", "x$(echo)"]:
+            for key in ["linuxBase", "base"]:
+                with self.subTest(key=key, name=name), self.assertRaises(ci.Issue):
+                    ci.validate(dict(config, **{key:name}))
+        for extra in [dict(memory=2048), dict(image="alpine"), dict(cpus=2), dict(secrets={"KEY":"team/key"})]:
+            with self.assertRaises(ci.Issue):
+                ci.validate(dict(config, steps=[dict(steps[0], **extra)]))
+
+    def test_mixed_guests_and_artifacts(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", TART_HOME=root):
+            for name, memory in [("Linux Build", 6144), ("Mac Build", 8192)]:
+                ci.write(Path(root)/"vms"/name/"config.json", {"memorySize":memory<<20})
+            config = ci.validate(dict(base="Mac Build", linuxBase="Linux Build", artifacts=["out/report"],
+                steps=[dict(name="container", image="alpine", run="true"),
+                       dict(name="Ubuntu", platform="linux-vm", run="true"),
+                       dict(name="Mac", platform="macos", run="true", when="full")]))
+            self.assertEqual(ci.reservation(ci.plan(config, "quick"), {}, config), 6144)
+            self.assertEqual(ci.reservation(ci.plan(config, "full"), {}, config), 8192)
+            for step, path in zip(config["steps"][1:], ["/mnt/kiln", "/Volumes/My Shared Files"]):
+                script = ci.script(config, step, mac=True)
+                self.assertIn("cp -RXP " if step["platform"] == "macos" else "cp -RP ", script)
+                self.assertIn(path + "/source", script)
+                self.assertIn(path + "/results", script)
+                self.assertIn("artifacts/out/report", script)
+                subprocess.run(["bash", "-n"], input=script.encode(), check=True)
+
+    def test_readiness_rejects_unprotected_and_stale_images(self):
+        import os
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, TART_HOME=root):
+            with self.assertRaisesRegex(ci.Issue, "protected"):
+                ci.check_readiness("Ubuntu Server")
+            ci.write(Path(root)/"kiln-golden/catalog.json", {"images":[
+                dict(name="Ubuntu Server", os="linux", files=[], stamp=[])]})
+            with self.assertRaisesRegex(ci.Issue, "layout"):
+                ci.check_readiness("Ubuntu Server")

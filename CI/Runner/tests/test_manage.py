@@ -26,3 +26,24 @@ class InstallTests(unittest.TestCase):
                 run.assert_not_called()
                 launch.assert_not_called()
                 self.assertFalse((root/'app').exists())
+
+class BaseNameTests(unittest.TestCase):
+    def test_allow_spaces_in_bases_only(self):
+        import json
+        import configuration
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)/"config.json"
+            config = json.loads(Path(__file__).with_name("config.json").read_text())
+            lane = next(iter(config["projects"][0]["platforms"].values()))
+            for name in ("Ubuntu Server", "Golden Gate"):
+                lane["base"] = name
+                target.write_text(json.dumps(config))
+                configuration.load(target)
+            for field, value in (("base", "../outside"), ("base", "-bad"), ("label", "unsafe label")):
+                target.write_text(json.dumps(config))
+                original = lane[field]
+                lane[field] = value
+                target.write_text(json.dumps(config))
+                with self.assertRaises(ValueError):
+                    configuration.load(target)
+                lane[field] = original

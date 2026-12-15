@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 from public_policy import public_workflows_approved
-from golden import check_image
+from golden import check_image, record_clone
 from demand import authorized_run
 import re
 import shutil
@@ -308,6 +308,7 @@ class Service:
             record['clone_created'] = True
             self.write_record(run, record)
             self.call(['tart', 'clone', base, vm], timeout=120)
+            record_clone(Path.home()/'.tart/vms'/vm, base)
             arguments = ['tart', 'run', '--no-graphics', '--no-clipboard', '--no-audio',
                          '--dir=bootstrap:'+str(bootstrap)+':ro']
             if lane.get('rosetta'):
@@ -327,7 +328,7 @@ class Service:
                 guest = ['/bin/bash', '/Volumes/My Shared Files/bootstrap/runner-bootstrap.sh']
                 python = lane['python']
             else:
-                guest = ['/bin/bash', '-c', 'set -e; sudo -n mkdir -p /mnt/shared; mountpoint -q /mnt/shared || sudo -n mount -t virtiofs com.apple.virtio-fs.automount /mnt/shared; exec /bin/bash /mnt/shared/bootstrap/runner-bootstrap.sh']
+                guest = ['/bin/bash', '-c', 'set -e; if test -d /mnt/kiln; then mountpoint -q /mnt/kiln || sudo -n /usr/bin/mount -t virtiofs com.apple.virtio-fs.automount /mnt/kiln; exec /bin/bash /mnt/kiln/bootstrap/runner-bootstrap.sh; fi; sudo -n mkdir -p /mnt/shared; mountpoint -q /mnt/shared || sudo -n mount -t virtiofs com.apple.virtio-fs.automount /mnt/shared; exec /bin/bash /mnt/shared/bootstrap/runner-bootstrap.sh']
                 python = lane['python']
             self.wait_command(['tart', 'exec', vm, *guest], run/'bootstrap.log', timeout=1800)
             if prepare_only:

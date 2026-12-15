@@ -553,7 +553,7 @@ struct LibraryView: View {
             Button("Delete VM", role: .destructive) { store.delete(vm) }
             Button("Cancel", role: .cancel) {}
         } message: { vm in
-            Text(vm.isEmulated ? "Move \(vm.Name) and its virtual disk to the Trash? The original installer is kept." : "Delete \(vm.Name) and its disk files? This cannot be undone. Other VMs are kept. Stacked clones may still need the immutable OCI image.")
+            Text(vm.isEmulated ? "Move \(vm.Name) and its virtual disk to the Trash? The original installer is kept." : "Delete \(vm.Name) and its disk files? This cannot be undone. Other VMs are kept. Linked clones may still need the immutable OCI image.")
         }
         .alert("Unable to complete action", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK") { store.errorMessage = nil }
@@ -971,7 +971,7 @@ struct LibraryView: View {
     private func machineMenu(for vm: VM) -> some View {
         if let image = store.golden.image(vm.key) {
             Group {
-                Button("Snapshot Clone…") { createFromBase(vm) }
+                Button("Clone…") { createFromBase(vm) }
                 Button("Disposable Clone…") { store.goldenSheet = GoldenRequest(action: .quick, image: image) }
                 Button("Create Maintenance Clone…") { store.goldenSheet = GoldenRequest(action: .maintenance, image: image) }
                 if vm.isTart {
@@ -1070,7 +1070,7 @@ private struct VMRow: View {
                     if let image = store.golden.image(vm.key) {
                         Text("Golden " + image.label + (store.golden.preferred(image) ? " · Current" : ""))
                     } else {
-                    Text(vm.isEmulated ? "x86-64 · Emulated" : relationship.map { "\($0.isInferred ? "Likely clone of" : "Clone of") \($0.sourceName)" }
+                    Text(vm.isEmulated ? "x86-64 · Emulated" : relationship?.label
                          ?? (isBase ? "Base VM" : preferences?.purpose ?? (vm.Running ? "" : vm.State.capitalized)))
                         .lineLimit(1).truncationMode(.middle)
                 }

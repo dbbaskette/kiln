@@ -143,6 +143,7 @@ final class CIDesk: ObservableObject {
     var pendingImage: String?
     @Published var studioID: String?
     @Published var reportID: String?
+    @Published var artifactRunID: String?
     @Published var selection: String?
     @Published var selectedRun: String?
     @Published var log = ""
@@ -212,6 +213,7 @@ final class CIDesk: ObservableObject {
     }
 
     func select(_ id: String?) {
+        artifactRunID = nil
         if let id, snapshot.projects.contains(where: { $0.id == id }) { studioID = id }
         if let item = StudioTool.find(id), item.subpage {
             labTab = item.id

@@ -1,11 +1,14 @@
 import Foundation
+import Darwin
 
 struct CloneRelationship: Equatable {
     let sourceName: String
     let isInferred: Bool
+    var copyOnWrite = false
 
     var label: String {
-        "\(isInferred ? "Likely clone of" : "Clone of") \(sourceName)"
+        if copyOnWrite { return "Clone of \(sourceName) · Copy-on-write" }
+        return "\(isInferred ? "Likely clone of" : "Clone of") \(sourceName)"
     }
 }
 
@@ -46,6 +49,22 @@ enum CloneInference {
             .map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".tart")
         return home.appendingPathComponent("vms")
+    }
+
+    // Private runner metadata belongs to this directory, never to a reused VM name.
+    // Display only. It cannot grant access, restore a checkpoint or authorize deletion.
+    static func recordedParent(at directory: URL) -> String? {
+        var info = stat()
+        guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 512)
+        let n = getxattr(directory.path, "dev.kiln.clone-source", &bytes, 512, 0, XATTR_NOFOLLOW)
+        guard n > 0, let value = String(bytes: bytes.prefix(n), encoding: .utf8) else { return nil }
+        let prefix = "\(info.st_ino):"
+        guard value.hasPrefix(prefix) else { return nil }
+        let name = String(value.dropFirst(prefix.count))
+        guard !name.isEmpty, !name.contains("/"), name != directory.lastPathComponent,
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+        return name
     }
 
     static func fingerprint(for data: Data) -> Data? {

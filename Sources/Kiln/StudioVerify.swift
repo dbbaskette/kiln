@@ -46,8 +46,9 @@ extension CIDesk {
     }
     func visit(_ page: String, project: String?, run: String? = nil) {
         studioID = project
-        reportID = run
         select(page)
+        if page == "Artifacts" { artifactRunID = run }
+        else { reportID = run }
     }
     func studio(_ action: String, _ fields: [String: Any], done: @escaping (String) -> Void = { _ in }) {
         guard !preview, let data = try? JSONSerialization.data(withJSONObject: fields) else { return }

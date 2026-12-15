@@ -7,7 +7,7 @@ struct GoldenRequest: Identifiable {
         case maintenance = "Create Maintenance Clone"
         case restore = "Restore as New VM"
         case quick = "Disposable Clone"
-        case copy = "Snapshot Clone"
+        case copy = "Clone"
     }
     let id = UUID()
     let action: Action
@@ -298,7 +298,7 @@ extension GoldenVault {
         do { files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
         catch CocoaError.fileReadNoSuchFile { return [] }
         let fallback = FileManager.default.fileExists(atPath: root.appendingPathComponent("tanzu-brand-golden-gate-base/config.json").path)
-            ? "tanzu-brand-golden-gate-base" : "macos-base"
+            ? "tanzu-brand-golden-gate-base" : (FileManager.default.fileExists(atPath: root.appendingPathComponent("Golden Gate/config.json").path) ? "Golden Gate" : "macos-base")
         return try files.compactMap { path -> String? in
             guard path.pathExtension == "json" else { return nil }
             let data = try Data(contentsOf: path)
@@ -307,9 +307,17 @@ extension GoldenVault {
                   let steps = config["steps"] as? [[String: Any]] else {
                 throw PCError("Cannot verify dependencies in \(path.lastPathComponent).")
             }
-            guard steps.contains(where: { $0["platform"] as? String == "macos" }) else { return nil }
-            let base = config["base"] as? String ?? ProcessInfo.processInfo.environment["TART_CI_BASE"] ?? fallback
-            return base.caseInsensitiveCompare(image.name) == .orderedSame ? record["name"] as? String ?? path.lastPathComponent : nil
+            let mac = config["base"] as? String ?? ProcessInfo.processInfo.environment["TART_CI_BASE"] ?? fallback
+            let linux = config["linuxBase"] as? String ?? "Ubuntu Server"
+            let dependent = steps.contains { step in
+                switch step["platform"] as? String {
+                case "macos": return mac.caseInsensitiveCompare(image.name) == .orderedSame
+                case "linux-vm": return linux.caseInsensitiveCompare(image.name) == .orderedSame
+                case "stack": return (step["bases"] as? [String])?.contains(image.name) == true
+                default: return false
+                }
+            }
+            return dependent ? record["name"] as? String ?? path.lastPathComponent : nil
         }.sorted()
     }
 }

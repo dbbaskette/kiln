@@ -37,7 +37,7 @@ struct GoldenLibrary: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(selected == nil ? "Image Library" : "Golden Image")
                             .font(.system(size: 26, weight: .bold, design: .rounded))
-                        Text(selected == nil ? "Choose Snapshot Clone to start locally. No registry required." : "Create a Snapshot Clone directly from this version. No publishing required.").foregroundStyle(.secondary)
+                        Text(selected == nil ? "Choose Clone to start locally. No registry required." : "Create a Clone directly from this version. No publishing required.").foregroundStyle(.secondary)
                     }
                     Spacer()
                     if selected == nil {
@@ -95,7 +95,7 @@ private struct GoldenIntro: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("Ready to promote").font(.headline)
             if candidates.isEmpty {
-                Text("Shut down a local VM and disconnect data disks. You can eject installer ISOs when you promote. Temporary guests and stacked overlays can’t be promoted.")
+                Text("Shut down a local VM and disconnect data disks. You can eject installer ISOs when you promote. Temporary guests and linked clones can’t be promoted.")
                     .foregroundStyle(.secondary)
             }
             ForEach(candidates) { vm in
@@ -155,6 +155,9 @@ private struct GoldenPanel: View {
                     Text(hardware).font(.callout).foregroundStyle(.secondary)
                     Text("Local · Protected base · " + VMStorageUsage.format(store.allocatedStorage[image.key]) + " on disk")
                         .font(.caption).foregroundStyle(.secondary)
+                    if image.pcID == nil && intact {
+                        ReadinessControl(image: image, available: available).id(image.id)
+                    }
                     if !image.note.isEmpty { Text(image.note).lineLimit(2).help(image.note) }
                     if checked {
                         if usage == nil {
@@ -203,7 +206,7 @@ private struct GoldenPanel: View {
                 Button {
                     if let live { create(live) }
                 } label: {
-                    Label("Snapshot Clone", systemImage: "square.3.layers.3d")
+                    Label("Clone", systemImage: "square.3.layers.3d")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 13).padding(.vertical, 7)
                         .background(LibraryTheme.action, in: Capsule())
@@ -312,7 +315,7 @@ private struct GoldenPanel: View {
             Divider()
             Text("Uses \(image.label)").font(.headline)
             if children.isEmpty && projects.isEmpty {
-                Text("No linked clones or registered macOS CI projects.").foregroundStyle(.secondary)
+                Text("No linked clones or registered CI projects.").foregroundStyle(.secondary)
             }
             ForEach(children) { child in
                 Button { open(child) } label: {

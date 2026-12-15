@@ -37,7 +37,7 @@ class QuickInstall(unittest.TestCase):
 
     def test_invalid_options(self):
         for key, value in [("name", "../existing"), ("name", "-x"), ("packages", "curl;id"),
-                           ("user", "root"), ("user", "x$(id)"), ("profile", "ci"), ("password", "a\nb12345")]:
+                           ("user", "root"), ("user", "x$(id)"), ("profile", "bad"), ("password", "a\nb12345")]:
             with self.assertRaises(quick.Problem):
                 quick.validate(dict(settings(True), **{key: value}))
 

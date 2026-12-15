@@ -378,8 +378,8 @@ enum CloneInputError: LocalizedError {
         switch self {
         case .emptySource: return "Enter a source VM or image."
         case .emptyName: return "Enter a name for the clone."
-        case .stackedRequiresRemote: return "Stacked clones require a macOS registry image such as localhost:5000/base:tag or ghcr.io/org/image:tag. A local VM name cannot be the stacked base."
-        case .unsupportedHost: return "Stacked clones require macOS 27 or later."
+        case .stackedRequiresRemote: return "Linked clones require a macOS registry image such as localhost:5000/base:tag or ghcr.io/org/image:tag. A local VM name cannot be the stacked base."
+        case .unsupportedHost: return "Linked clones require macOS 27 or later."
         }
     }
 }

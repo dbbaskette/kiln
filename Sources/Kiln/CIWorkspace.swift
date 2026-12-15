@@ -289,6 +289,11 @@ struct CIWorkspace: View {
                     Label("Results", systemImage: "folder")
                 }.help("Open logs and artifacts in Finder")
             }.lineLimit(1)
+            if run.local && !run.active && desk.snapshot.projects.contains(where: { $0.id == run.project }) {
+                Button { desk.visit("Artifacts", project: run.project, run: run.id) } label: {
+                    Label("Browse artifacts", systemImage: "archivebox")
+                }
+            }
             if run.mode == "verify" || run.verifyID != nil {
                 Button("Verification report") { desk.visit("verify",project:run.project,run:run.verifyID ?? run.id) }
             }
@@ -329,7 +334,7 @@ struct CIWorkspace: View {
                             if let findings = step.findings { Text("\(findings) findings").foregroundStyle(findings > 0 ? Color.orange : LibraryTheme.mint) }
                             Spacer()
                             if let cache = step.cache { Text(cache.contains("shared hits") ? cache : cache + " cache").font(.caption).foregroundStyle(.secondary) }
-                            Label(step.platform, systemImage: step.platform == "host" ? "laptopcomputer" : step.platform == "macos" ? "desktopcomputer" : "shippingbox")
+                            Label(step.platform, systemImage: step.platform == "host" ? "laptopcomputer" : ["macos","linux-vm"].contains(step.platform) ? "desktopcomputer" : "shippingbox")
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         }.lineLimit(1).help(step.image ?? step.base ?? step.status)
                     }

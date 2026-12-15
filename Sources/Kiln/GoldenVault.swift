@@ -143,13 +143,13 @@ struct GoldenVault {
         let names = try fm.fileExists(atPath: root.path) ? fm.contentsOfDirectory(atPath: root.path) : []
         for name in names where name != image.key {
             let prefs = preferences.machines[name]
-            let source = prefs?.cloneSource ?? (prefs?.suppressCloneInference == true ? nil : inferred[name])
+            let source = inventory.recordedParents[name] ?? prefs?.cloneSource ?? (prefs?.suppressCloneInference == true ? nil : inferred[name])
             if prefs?.snapshot?.baseID == image.id || prefs?.stackedGoldenID == image.id || source?.caseInsensitiveCompare(image.key) == .orderedSame {
                 blockers.append("Clone · " + name)
             } else if image.pcID == nil && inventory.layouts[name] == .stacked {
                 let pin = prefs?.cloneImageReference.flatMap(OCIImageReference.init)
                 if pin?.isDigest != true || pin?.reference == preferences.machines[image.key]?.publishedImageDigest {
-                    blockers.append("Stacked disk · " + name)
+                    blockers.append("Linked disk · " + name)
                 }
             }
         }
@@ -297,7 +297,7 @@ struct GoldenVault {
                 } else {
                     guard try VMInventory.state(at: dir) == "stopped",
                           VMDiskLayout.inspect(name: vm.Name, root: root) == .standalone else {
-                        throw PCError("Shut down a standalone VM first. A stacked disk depends on a separate registry image.")
+                        throw PCError("Shut down a standalone VM first. A linked disk depends on a separate registry image.")
                     }
                 }
             }

@@ -453,6 +453,7 @@ class Workspace(ci.Pipeline):
             spec = {k: v for k, v in step.items() if k in ("platform", "image", "cpus", "memory")}
             spec.update(name="Guest workspace", run="channel=" + self.channel + "\n" + GUEST)
             config = dict(steps=[spec], cache=False, base=config.get("base", ci.BASE),
+                          linuxBase=ci.vm_base(config, "linux-vm"),
                           timeout=config.get("timeout", 1800))
         else:
             config = dict(steps=[dict(name="Host CLI", image="unused", run=":")],
@@ -686,7 +687,7 @@ class Workspace(ci.Pipeline):
         if self.mode != "isolated":
             return
         if self.proc is None:
-            folders = output.glob("*/ready") if self.record["steps"][0]["platform"] == "macos" else [output / "ready"]
+            folders = output.glob("*/ready") if self.record["steps"][0]["platform"] in ci.VM_PLATFORMS else [output / "ready"]
             for marker in folders:
                 if marker.is_file() and not marker.parent.is_symlink():
                     self.start_client(marker.parent)

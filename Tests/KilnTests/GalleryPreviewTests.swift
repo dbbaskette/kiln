@@ -182,7 +182,7 @@ final class GalleryPreviewTests: XCTestCase {
                          output: file.appendingPathExtension("studio.png"))
         let ci = CIDesk()
         ci.preview = true
-        let ciConfig = #"{"security":"report","steps":[{"name":"Unit tests","image":"node:22","run":"npm ci && npm test"},{"name":"Mac installer","when":"full","platform":"macos","run":"bash scripts/test.sh"},{"name":"Package","when":"release","platform":"macos","run":"bash scripts/package.sh"}]}"#
+        let ciConfig = #"{"base":"Golden Gate","linuxBase":"Ubuntu Server","security":"report","steps":[{"name":"Unit tests","image":"node:22","run":"npm ci && npm test"},{"name":"System service","when":"full","platform":"linux-vm","run":"bash scripts/test.sh"},{"name":"Package","when":"release","platform":"macos","run":"bash scripts/package.sh"}]}"#
         let projects = ["Kiln", "Atlas API", "Notes", "Beacon"].map {
             CIProject(id: $0, name: $0, path: "/Users/demo/Projects/" + $0, text: ciConfig)
         }
@@ -314,6 +314,11 @@ final class GalleryPreviewTests: XCTestCase {
                 .frame(width: size.width, height: size.height)
             try await render(root, size: size, dark: narrow, output: file.appendingPathExtension(narrow ? "agents-small.png" : "agents.png"))
         }
+        ci.visit("Artifacts", project: "Kiln")
+        let outputs = LibraryView(resources: resources, previewCI: ci)
+            .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry)
+            .frame(width: 1160, height: 740)
+        try await render(outputs, size: CGSize(width: 1160, height: 740), dark: false, output: file.appendingPathExtension("artifacts.png"))
         let ciEditor = PipelineEditor(desk: ci, project: projects[0]).environmentObject(store).tint(LibraryTheme.berry).background(LibraryBackdrop())
         try await render(ciEditor, size: CGSize(width: 630, height: 628), dark: false, output: file.appendingPathExtension("pipeline.png"))
 

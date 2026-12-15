@@ -24,7 +24,12 @@ struct LibraryDependency: Decodable, Identifiable {
 struct BuildArtifact: Decodable, Identifiable {
     let name, path, run, project, commit, status: String
     let size: Int64
+    var started: Double?
+    var relative: String?
     var id: String { path }
+    func matches(_ query: String) -> Bool {
+        [name, relative ?? "", run, commit, status].joined(separator: " ").containsSearchTerms(query)
+    }
 }
 struct Items<T: Decodable>: Decodable { let items: [T] }
 
@@ -33,6 +38,8 @@ struct ProjectHub: View {
     let query: String
     @State private var data = ProjectOverview()
     @State private var dependencies = [LibraryDependency]()
+    @State private var artifactSort = "Newest"
+    @State private var artifactRun: String?
     @State private var artifacts = [BuildArtifact]()
     @State private var notice = ""
     @State private var revision = 0
@@ -115,9 +122,21 @@ struct ProjectHub: View {
                 }.padding(2).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onChange(of: pid) { _ in access = .mac }
+        .onChange(of: pid) { _ in
+            access = .mac
+            desk.artifactRunID = nil
+            artifactRun = nil
+        }
         .task(id: page + pid + String(revision)) {
+            artifactRun = page == "Artifacts" ? desk.artifactRunID : nil
             guard !desk.preview else {
+                if page == "Artifacts" {
+                    artifacts = ["Kiln.zip", "test-report.json", "gallery.png", "findings.json"].enumerated().map { n, name in
+                        BuildArtifact(name: name, path: "/demo/" + name, run: "0", project: "Kiln",
+                                      commit: "f1ab307c", status: "Passed", size: [83000000, 9102, 510000, 31240][n],
+                                      started: 1797000000, relative: "0" + String(n+1) + "/artifacts/" + name)
+                    }
+                }
                 data.total = 32768
                 data.free = 128_000_000_000
                 return
@@ -598,25 +617,52 @@ struct ProjectHub: View {
     }
 
     @ViewBuilder private var artifactList: some View {
-        Text("Local build products, traces, screenshots and scan reports. Select a run to inspect its provenance.")
-            .foregroundStyle(.secondary)
-        if artifacts.isEmpty { Text("No artifacts yet. Add artifact paths to your pipeline.").font(.headline) }
-        ForEach(artifacts.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { item in
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(item.name).fontWeight(.medium)
-                    Text(String(item.commit.prefix(9)) + " · " + item.status + " · " + bytes(item.size)).font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Export run") { perform("evidence", ["run": item.run]) }
-                Button("Run") {
-                    desk.select(pid)
-                    desk.selectedRun = item.run
-                }
-                Button("Reveal") { reveal(item.path) }
+        let hits = artifacts.filter { (artifactRun == nil || $0.run == artifactRun) && $0.matches(query) }
+            .sorted { a, b in
+                if artifactSort == "Largest", a.size != b.size { return a.size > b.size }
+                if artifactSort == "Newest", a.started != b.started { return (a.started ?? 0) > (b.started ?? 0) }
+                return (a.name, a.path) < (b.name, b.path)
             }
-            Divider()
+        HStack {
+            Label(String(hits.count) + " files · " + bytes(hits.reduce(0) { $0 + $1.size }), systemImage: "archivebox.fill")
+                .font(.headline)
+            Spacer()
+            if let artifactRun {
+                Button("Run " + artifactRun.prefix(8) + " ×") { self.artifactRun = nil; desk.artifactRunID = nil }
+                    .help("Show all runs")
+            }
+            Picker("Sort", selection: $artifactSort) {
+                ForEach(["Newest", "Largest", "Name"], id: \.self) { Text($0) }
+            }.fixedSize()
+        }
+        Text("Search by file, path, commit or run. Export run saves an evidence bundle on this Mac.").foregroundStyle(.secondary)
+        if hits.isEmpty {
+            Text(artifacts.isEmpty ? "No outputs yet. Add paths to artifacts in the pipeline editor." : "No files match this search or run.")
+        }
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(hits) { item in
+                HStack(spacing: 12) {
+                    Image(systemName: "doc.fill").foregroundStyle(LibraryTheme.berry).font(.title2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+                        Text(item.relative ?? item.name).lineLimit(1).truncationMode(.middle).help(item.path)
+                        Text(String(item.commit.prefix(9)) + " · " + item.status + " · " + bytes(item.size))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Run") { desk.select(pid); desk.selectedRun = item.run }
+                    Button("Reveal") { reveal(item.path) }
+                    Menu {
+                        Button("Only this run") { artifactRun = item.run }
+                        Button("Export run") { perform("evidence", ["run": item.run]) }
+                        Button("Copy path") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(item.path, forType: .string)
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                }
+                Divider()
+            }
         }
     }
 

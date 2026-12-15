@@ -7,7 +7,7 @@ extension LibraryImage {
             return entry.value.publishedImageDigest == digest && ref.host == host && ref.repository == repository
         }) {
             if source.value.publishedImageReference == LocalStackedClonePlan(sourceName: source.key).imageReference {
-                return "Stacked backing image for " + source.key
+                return "Linked clone backing image for " + source.key
             }
             return "Published from " + source.key
         }
@@ -49,7 +49,7 @@ extension LibraryImage {
         for folder in directories where !folder.lastPathComponent.hasPrefix(".") {
             let name = folder.lastPathComponent
             guard ToolCatalog.vm(folder) != nil, VMDiskLayout.inspect(name: name, root: root) == .standalone else {
-                return "Keep the cache while \(name) has a stacked or unverified disk."
+                return "Keep the cache while \(name) has a linked or unverified disk."
             }
         }
         return nil

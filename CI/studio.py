@@ -47,7 +47,7 @@ def admit(job):
     if job.record["mode"] == "stack":
         estimate = max(job.stack["memory"], ci.scan_step()["memory"] + 128 if job.scan else 0)
     else:
-        estimate = ci.reservation(job.planned_steps(), job.config.get("services", {}))
+        estimate = ci.reservation(job.planned_steps(), job.config.get("services", {}), job.config)
     if job.record.get("execution") == "hybrid":
         estimate = max(estimate, 1152)  # isolated npm resolution runs before checks
     used = 0
@@ -475,7 +475,7 @@ def artifacts(record):
             path.resolve() == path
             and path.is_file()
             and (
-                "artifacts" in path.parts
+                "artifacts" in path.relative_to(folder).parts
                 or path.suffix in (".png", ".zip", ".dmg", ".pkg")
                 or path.name == "findings.json"
             )
@@ -575,7 +575,8 @@ def dispatch(action, args):
     if action == "artifacts":
         return dict(
             items=[
-                dict(file, run=r["id"], project=r["name"], commit=r.get("commit", ""), status=r["status"])
+                dict(file, run=r["id"], project=r["name"], commit=r.get("commit", ""), status=r["status"],
+                     started=r.get("started", 0), relative=str(Path(file["path"]).relative_to(ci.ROOT/"runs"/r["id"]/"results")))
                 for r in ci.history()
                 if r.get("project") == pid
                 for file in artifacts(r)
