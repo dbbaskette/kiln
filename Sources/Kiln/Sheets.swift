@@ -20,7 +20,7 @@ private enum CreationKind: String, CaseIterable {
     var description: String {
         switch self {
         case .macOS: return "Use the latest compatible macOS or choose an IPSW."
-        case .linux: return "Choose an ARM Linux installer ISO and a disk."
+        case .linux: return "Get Ubuntu Desktop or Server, or choose an ARM64 ISO."
         case .localClone: return "Make a standalone copy or a stacked test VM."
         case .image: return "Create a VM from a published OCI image."
         }
@@ -39,7 +39,8 @@ struct CreateVMSheet: View {
     init(emulate: Bool = false, preset: BaseChoice? = nil) {
         _emulate = State(initialValue: emulate)
         if let preset {
-            _kind = State(initialValue:preset.source == .apple ? .macOS : preset.source == .linux ? .linux : .image)
+            _kind = State(initialValue:preset.source == .apple ? .macOS : preset.source.installerEdition != nil ? .linux : .image)
+            _ubuntuEdition = State(initialValue: preset.source.installerEdition ?? .desktop)
             _step = State(initialValue:1)
             _source = State(initialValue:preset.source.image(preset.version))
             _cloneMode = State(initialValue:.standalone)
@@ -54,6 +55,9 @@ struct CreateVMSheet: View {
     @State private var includeShares = false
     @State private var ipsw = "latest"
     @State private var installerISO = ""
+    @State private var ubuntuEdition: UbuntuEdition = .desktop
+    @State private var choosingUbuntu = false
+    @State private var ubuntuLTS = false
     @State private var diskSize = "50"
     @State private var asif = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
     @State private var cpu = "4"
@@ -81,16 +85,29 @@ struct CreateVMSheet: View {
         store.machines.first { $0.isTart && $0.Name == source.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
+    private var subtitle: String {
+        if step == 0 { return "Choose how to start." }
+        if step == 2 { return "Review before creating." }
+        if emulate { return "Configure your x86-64 PC." }
+        switch kind {
+        case .linux: return "Choose an ARM64 installer and VM settings."
+        case .macOS: return "Choose a macOS restore image and VM settings."
+        case .localClone: return "Choose a source VM and clone settings."
+        case .image: return "Choose an OCI image and clone settings."
+        case nil: return "Configure your VM."
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("New virtual machine").font(.title2.weight(.semibold))
-                    Text(step == 0 ? "Choose how to start." : step == 1 ? (emulate ? "Configure your x86-64 PC." : "Configure \(kind?.rawValue.lowercased() ?? "the VM").") : "Review before creating.")
+                    Text(subtitle)
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(store.isBusy ? "Hide" : "Cancel") { dismiss() }
+                Button(store.isBusy || choosingUbuntu ? "Hide" : "Cancel") { dismiss() }
             }
             HStack(spacing: 8) {
                 ForEach(["Source", "Configure", "Review"].indices, id: \.self) { index in
@@ -121,7 +138,7 @@ struct CreateVMSheet: View {
             HStack {
                 if store.isBusy { ProgressView().controlSize(.small) }
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
-                if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy) }
+                if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy || choosingUbuntu) }
                 Spacer()
                 Button(step == 2 ? (willWait ? "Queue installation" : "Create VM") : "Continue") {
                     if step == 2 { create() } else { step += 1 }
@@ -230,12 +247,14 @@ struct CreateVMSheet: View {
                 Divider()
             case .linux:
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("ARM Linux installer ISO").fontWeight(.medium)
+                    UbuntuInstallerPicker(downloads: store.ubuntuDownloads, edition: $ubuntuEdition,
+                                          installer: $installerISO, startAfterCreation: $startAfterCreation,
+                                          choosing: $choosingUbuntu, preferLTS: $ubuntuLTS)
+                    Text("ARM Linux installer ISO").fontWeight(.medium).padding(.top, 6)
                     HStack {
                         TextField("Choose an .iso file", text: $installerISO).textFieldStyle(.roundedBorder)
                         Button("Choose ISO…") { chooseFile(extension: "iso") { installerISO = $0; startAfterCreation = true } }
-                    }
-                    Link("Get Ubuntu Server for ARM ↗",destination:BaseSource.linux.link)
+                    }.disabled(choosingUbuntu)
                     Text("Choose ARM64 even for Intel app support. Eject the ISO after installation.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -372,7 +391,7 @@ struct CreateVMSheet: View {
         }.font(.subheadline)
     }
 
-    private var validConfiguration: Bool { validationMessage == nil }
+    private var validConfiguration: Bool { validationMessage == nil && (emulate || kind != .linux || !choosingUbuntu) }
 
     private var validationMessage: String? {
         if emulate {
@@ -415,6 +434,7 @@ struct CreateVMSheet: View {
 
     private func chooseFile(extension fileExtension: String, set: (String) -> Void) {
         let panel = NSOpenPanel()
+        if fileExtension == "iso" { panel.directoryURL = store.ubuntuDownloads.folder }
         if let type = UTType(filenameExtension: fileExtension) { panel.allowedContentTypes = [type] }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         set(url.path)
