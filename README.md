@@ -132,9 +132,9 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Download Kiln 2.4.3 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.3)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.3/Kiln-2.4.3-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.3/Kiln-2.4.3-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.3/SHA256SUMS)
+**[Download Kiln 2.4.4 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.4)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/SHA256SUMS)
 
-Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. The 2.4.3 installer is unsigned and its app is ad hoc signed. Neither is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
+Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. Kiln 2.4.4 and its three helpers are signed with an Apple Development certificate. The PKG installer is unsigned. Neither the app nor the installer is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 
 The app requires macOS 13 or later. Containers and the managed registry require macOS 26 or later. Install Tart separately for Tart VMs. Local CI and agent tools use Python 3.9 or later at `/usr/bin/python3`, available with Xcode Command Line Tools.
 
