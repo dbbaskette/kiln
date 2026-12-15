@@ -51,6 +51,7 @@ final class LibraryStore: ObservableObject {
     @Published var operatingSystems: [String: String] = [:]
     var settingsDrafts: [String: VMSettingsDraft] = [:]
     let storage = StorageCenter()
+    let ubuntuDownloads = UbuntuDownloads()
     @Published var storageBusy = false
     @Published var storageSelection: VM?
     @Published var creating: String?

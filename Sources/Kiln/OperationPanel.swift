@@ -20,6 +20,7 @@ struct OperationPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     MacSlotPanel()
+                    UbuntuDownloadStatus(downloads: store.ubuntuDownloads)
                     if let operation = store.operation {
                         HStack(spacing: 10) {
                             if operation.finishedAt == nil { ProgressView().controlSize(.small) }

@@ -54,6 +54,7 @@ enum BaseSource: String, CaseIterable, Identifiable {
   case vanilla = "macOS vanilla"
   case ubuntu = "Ubuntu"
   case debian = "Debian"
+  case ubuntuDesktop = "Ubuntu Desktop ISO"
   case linux = "Ubuntu Server ISO"
   case oci = "Custom Tart image"
   var id: Self { self }
@@ -65,14 +66,23 @@ enum BaseSource: String, CaseIterable, Identifiable {
     case .vanilla: return .coast
     case .ubuntu: return .desert
     case .debian: return .balloons
+    case .ubuntuDesktop: return .islands
     case .linux: return .meadow
     case .oci: return .orbit
+    }
+  }
+  var installerEdition: UbuntuEdition? {
+    switch self {
+    case .ubuntuDesktop: return .desktop
+    case .linux: return .server
+    default: return nil
     }
   }
   var provider: String {
     switch self {
     case .apple: return "Apple · Latest compatible IPSW or local file"
-    case .linux: return "Canonical · ARM64 installer"
+    case .ubuntuDesktop: return "Canonical · ARM64 Linux · Graphical desktop"
+    case .linux: return "Canonical · ARM64 Linux · Command line"
     case .oci: return "Registry · Tag or pinned digest"
     default: return "Cirrus Labs · Prepared Tart image"
     }
@@ -80,7 +90,8 @@ enum BaseSource: String, CaseIterable, Identifiable {
   var link: URL {
     switch self {
     case .apple: return URL(string: "https://developer.apple.com/download/")!
-    case .linux: return URL(string: "https://ubuntu.com/download/server/arm")!
+    case .ubuntuDesktop: return UbuntuEdition.desktop.website
+    case .linux: return UbuntuEdition.server.website
     default: return URL(string: "https://tart.run/quick-start/")!
     }
   }
@@ -166,20 +177,20 @@ struct BaseGallery: View {
                     RoundedRectangle(cornerRadius: 12))
                   Text(item.rawValue).font(.title3.bold())
                   Text(item.provider).font(.callout).foregroundStyle(.secondary)
-                  let image = item.image(version)
-                  Text(
-                    image.isEmpty
-                      ? (item == .linux
-                        ? "Download the ISO, then select it in setup."
-                        : item == .apple
-                          ? "Use latest or select an IPSW." : "Use your own OCI registry.") : image
-                  )
-                  .lineLimit(1).truncationMode(.middle).textSelection(.enabled).font(.caption)
-                  HStack {
-                    Link(item == .linux ? "Download ISO ↗" : "Source ↗", destination: item.link)
-                    Spacer()
-                    Button("Configure…") { choice = BaseChoice(source: item, version: version) }
-                      .buttonStyle(CIActionStyle()).disabled(store.isBusy)
+                  if let edition = item.installerEdition {
+                    UbuntuGalleryActions(downloads: store.ubuntuDownloads, edition: edition) {
+                      choice = BaseChoice(source: item, version: version)
+                    }.disabled(store.isBusy)
+                  } else {
+                    let image = item.image(version)
+                    Text(image.isEmpty ? (item == .apple ? "Use latest or select an IPSW." : "Use your own OCI registry.") : image)
+                      .lineLimit(1).truncationMode(.middle).textSelection(.enabled).font(.caption)
+                    HStack {
+                      Link("Source ↗", destination: item.link)
+                      Spacer()
+                      Button("Configure…") { choice = BaseChoice(source: item, version: version) }
+                        .buttonStyle(CIActionStyle()).disabled(store.isBusy)
+                    }
                   }
                 }.padding(13).modifier(LibraryGlassSurface())
               }
