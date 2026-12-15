@@ -46,7 +46,7 @@ Pulling an updated tag affects new containers. Existing disks retain their own i
 
 ## One registry for two kinds of image
 
-Select **VM Images → Start** to run Distribution 3.1.4 with a private socket and the app's loopback relay on port 5001. The first start pulls the Distribution image. Tart VM manifests appear in **VM Images**. Container manifests and indexes from the registry appear in **Containers → Images**. Refresh after publishing from an external tool. The container catalog can pull from `localhost:5001` over HTTP. Other registries use HTTPS.
+Select **Image Library → Start** to run Distribution 3.1.4 with a private socket and the app's loopback relay on port 5001. The first start pulls the Distribution image. Tart VM manifests appear in **Image Library**. Container manifests and indexes from the registry appear in **Containers → Images**. Refresh after publishing from an external tool. The container catalog can pull from `localhost:5001` over HTTP. Other registries use HTTPS.
 
 The registry reuses `~/TartRegistry/data`. Stop any older registry using that folder or port before the first start. Never run two writers on it. The app does not remove existing Docker or Apple container installations. When a different process owns the registry socket, the app leaves it alone.
 

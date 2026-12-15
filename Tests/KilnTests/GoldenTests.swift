@@ -130,3 +130,51 @@ final class GoldenTests: XCTestCase {
         XCTAssertEqual(VMInventory.loadLocal(root: vault.root).machines.count, 4)
     }
 }
+
+extension GoldenTests {
+    func testGuardedVersionDeletionAndRollback() throws {
+        var isolated = vault
+        isolated.projectDirectory = home.appendingPathComponent("projects")
+        let first = try XCTUnwrap(promote(fixture("first")).images.first)
+        let second = try XCTUnwrap(promote(fixture("next"), parent: first.family).image("next"))
+        let unrelated = try XCTUnwrap(promote(fixture("other")).image("other"))
+        let catalog = try isolated.load()
+        let prefs = LibraryPreferences()
+        let trash = home.appendingPathComponent("trash")
+        func remove(_ name: String, _ options: LibraryPreferences = LibraryPreferences()) throws -> GoldenCatalog {
+            try isolated.deleteVersion(second, typed: name, preferences: { options }, trash: {
+                try FileManager.default.moveItem(at: $0, to: trash)
+            })
+        }
+        XCTAssertThrowsError(try remove("NEXT"))
+        XCTAssertThrowsError(try remove("next", LibraryPreferences(machines: ["other":VMPreferences(cloneSource: "next")])))
+        var count = 0
+        XCTAssertThrowsError(try isolated.deleteVersion(second, typed: "next", preferences: {
+            count += 1
+            if count == 2 { return LibraryPreferences(machines: ["other":VMPreferences(cloneSource: "next")]) }
+            return prefs
+        }, trash: { _ in XCTFail("Late dependency should block Trash") }))
+        let suspended = isolated.folder(second).appendingPathComponent("state.vzvmsave")
+        try Data().write(to: suspended)
+        XCTAssertThrowsError(try remove("next"))
+        try FileManager.default.removeItem(at: suspended)
+        XCTAssertThrowsError(try isolated.deleteVersion(second, typed: "next", preferences: { prefs }, trash: { _ in throw PCError("Trash failed") }))
+        XCTAssertEqual(try isolated.load(), catalog)
+        XCTAssertTrue(isolated.isIntact(second))
+        let projects = isolated.projectDirectory
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let record = projects.appendingPathComponent("project.json")
+        try Data(#"{"name":"Demo","config":{"base":"Next","steps":[{"platform":"macos"}]}}"#.utf8).write(to: record)
+        XCTAssertThrowsError(try remove("next"))
+        try FileManager.default.removeItem(at: record)
+        let after = try remove("next")
+        XCTAssertTrue(after.preferred(first))
+        XCTAssertTrue(after.preferred(unrelated))
+        XCTAssertTrue(isolated.isIntact(first))
+        XCTAssertEqual(after, try isolated.load())
+        XCTAssertNil(after.image("next"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent("Recovery/disk.img").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent("Source/disk.img").path))
+        XCTAssertThrowsError(try remove("next"))
+    }
+}

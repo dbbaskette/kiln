@@ -49,7 +49,7 @@ enum NativeRegistry {
                 }
                 Thread.sleep(forTimeInterval: 0.1)
             }
-            throw ContainerIssue("Registry is still starting. Refresh VM Images to check progress.")
+            throw ContainerIssue("Registry is still starting. Refresh Image Library to check progress.")
         } catch { return .init(state: .stopped, address: nil, message: error.localizedDescription) }
     }
 

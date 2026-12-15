@@ -170,11 +170,39 @@ Choose **Gallery** for a visual library or **List** for a larger collection. Sta
 
 Linux guests and containers use separate capacity. Kiln checks Tart’s running guests and estimates other macOS guests from system processes. Apps outside Kiln can still take a slot during startup. Kiln rechecks before boot and retries a confirmed capacity race up to three times, leaving partial installations alone.
 
+### Ubuntu Quick Install
+
+**New in the 2.5 source build.** Open **New VM → Virtualize → Linux → Quick Install**, or pick Ubuntu Desktop or Server in **Discover VMs**. Choose LTS or the latest release, name your VM, and set a local password. Review the plan, click **Install Ubuntu**, and follow progress in **Activity**. The installer runs in the background while you use the library.
+
+<p align="center">
+  <img src="docs/images/ubuntu-quick-install.png" alt="Ubuntu Quick Install in Kiln with five profiles, account options and Golden Image protection" width="680">
+</p>
+
+| Profile | Ready on first use |
+| --- | --- |
+| **Clean** | Ubuntu Desktop with clipboard integration, or a lean Server install |
+| **Developer** | Git, build tools, Java, Python, pip, venv, Node.js and npm |
+| **AI Workspace** | Developer tools plus Codex and Claude Code. Sign in inside the VM. Assign tools separately in **Agents → MCP tools**. |
+| **CI Runner** | Headless Server with the Developer tools, Maven and jq. You control runner registration and package sharing. |
+| **Custom** | Extra apt packages and an optional one-time Bash script. Save a reusable preset for packages, hardware, updates and SSH. |
+
+Desktop starts with 4 CPUs, 8 GB RAM and a 100 GB disk. Server uses 4 CPUs, 4 GB RAM and 64 GB. Adjust these under **Resources & sharing**. SSH, automatic desktop login, Keychain storage, shared caches and Golden protection are opt-in. Custom scripts run as root in the guest and can remain in cloud-init logs. Keep secrets out of them. Kiln leaves passwords and scripts out of saved presets.
+
+Kiln verifies Canonical’s ARM64 ISO in Downloads, prepares a private boot copy and installs onto a fresh disk. It detaches the installer before applying optional package and snap updates. This avoids running Software Updater against the small temporary filesystem in a live Desktop session. Kiln checks the root disk, account, packages and requested services before adding the stopped VM to Local VMs. Keep Kiln open until it finishes. Cancelling in Activity discards the temporary VM and keeps the verified download.
+
+Quick Install requires Apple silicon, macOS 26+, Tart with ASIF support, internet access, Xcode Command Line Tools and Homebrew OpenSSL (\`brew install openssl\`). Choose **Manual** for other ARM64 ISOs, interactive partitioning or a different locale. Quick Install uses US English and the Mac’s time zone.
+
+### Image Library
+
+**VMs → Local VMs** shows every local machine. **Clones** filters that list. **Image Library** brings protected bases, registry publications and downloads together. A **Golden** base is a locked **Local** VM. **Registry** means the image is published. **Cached** means Tart has a local copy. Select a card to inspect versions, storage and known dependencies. Registry layer sizes can include shared data.
+
+Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
+
 ### Golden Images
 
 **Get one Mac exactly right. Try the next Xcode beta in a copy.**
 
-Shut down a standalone VM and choose **VMs → Golden Images → Promote VM**. Kiln takes an APFS copy of the disk, configuration and firmware and checks it against the original with SHA-256. Once verification succeeds, Kiln locks the original against starting, changing or deleting it. The gold lock follows it back to the library.
+Shut down a standalone VM and choose **VMs → Image Library → Promote VM**. Kiln takes an APFS copy of the disk, configuration and firmware and checks it against the original with SHA-256. Once verification succeeds, Kiln locks the original against starting, changing or deleting it. The gold lock follows it back to the library.
 
 **Still have the installer attached?** Finish installing the OS and shut down. Review the filenames and choose **Eject ISO & Promote**. Kiln detaches read-only installer ISOs and keeps the files on your Mac. If you also attached a data disk, remove it first under **Settings → Boot & devices** and save. Kiln never ejects data disks for you.
 
@@ -191,6 +219,8 @@ Shut down a standalone VM and choose **VMs → Golden Images → Promote VM**. K
 | Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
 
 The version list shows notes, linked clones, registered macOS CI projects and how much recovery storage is shared or exclusive. New copies from the family use its current version. Existing clones, stacks and CI jobs keep their original sources. Pick a clean Tart base with the Guest Agent for macOS checks in CI and agent workspaces.
+
+**Retire a version** from its actions menu or version history. Review the source VM, recovery copy and dependencies, type the exact image name, then confirm **Move both to Trash**. Kiln verifies the recovery copy and checks the source again before moving the pair. Other versions stay in place. If you remove the current version, the newest remaining version becomes current.
 
 **Before promoting**, remove personal accounts and secrets from the guest, disconnect extra disks and eject installers. Protection applies inside Kiln. External Tart commands and direct filesystem changes can still affect the source. Keep a separate backup for disk failure. [See storage, recovery and supported VM types](docs/golden-images.md).
 
@@ -273,7 +303,7 @@ The same controls work with **Tart VMs, emulated PCs and development environment
 
 ### Local OCI registry
 
-Keep your own VM bases and container images on this Mac. Choose **VM Images → Start** to launch Distribution 3.1.4 at `127.0.0.1:5001`. Published Tart bases appear in **VM Images** and Linux images in **Containers → Images**.
+Keep your own VM bases and container images on this Mac. Choose **Image Library → Start** to launch Distribution 3.1.4 at `127.0.0.1:5001`. Published Tart bases appear in **Image Library** and Linux images in **Containers → Images**.
 
 The registry stops when you quit Kiln by default. Your images stay in `~/TartRegistry/data` for the next launch. Stop any older registry using that folder or port first. **Keep registry available after quitting** installs a user LaunchAgent for the relay.
 

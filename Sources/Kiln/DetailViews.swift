@@ -424,6 +424,9 @@ struct LibraryImageDetailView: View {
     let image: LibraryImage
     let onClone: () -> Void
 
+    @State private var removing: LibraryImage?
+    @State private var removalIssue: String?
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -444,6 +447,21 @@ struct LibraryImageDetailView: View {
                         NSPasteboard.general.setString(image.pinnedReference ?? image.preferredReference, forType: .string)
                     }
                 }.controlSize(.large)
+                if let pin = image.pinnedReference {
+                    if !image.isCached {
+                        Button("Download to this Mac") {
+                            store.run(["pull", pin] + (image.host == RegistryImage.host ? ["--insecure"] : []))
+                        }.disabled(store.isBusy)
+                    } else {
+                        Button("Remove cached copy…", role: .destructive) {
+                            if let issue = image.removalIssue() { removalIssue = issue }
+                            else { removing = image }
+                        }.disabled(store.isBusy)
+                        if let removalIssue { Text(removalIssue).font(.callout).foregroundStyle(.secondary) }
+                    }
+                }
+                Text(image.origin(in: store.preferences.machines)).font(.headline)
+                Text(image.storageLabel).font(.callout).foregroundStyle(.secondary)
                 Divider()
                 VStack(spacing: 12) {
                     detailRow("Reference", image.preferredReference)
@@ -469,10 +487,7 @@ struct LibraryImageDetailView: View {
                             detailRow("Cache location", location.path)
                         }
                     }
-                    if let source = store.preferences.machines.first(where: { $0.value.publishedImageDigest == image.digest && image.digest != nil })?.key {
-                        detailRow("Published from", source)
-                    }
-                    let clones = store.preferences.machines.filter { $0.value.cloneImageReference == image.pinnedReference && image.pinnedReference != nil }.keys.sorted()
+                    let clones = image.linkedVMs(store.preferences.machines, local: Set(store.machines.filter(\.isLocal).map(\.key)))
                     if !clones.isEmpty { detailRow("Local clones", clones.joined(separator: ", ")) }
                 }
                 Text("Tags and digests can name the same OCI image. A stacked clone keeps the image as its immutable base and writes to a private overlay.")
@@ -481,6 +496,17 @@ struct LibraryImageDetailView: View {
             .frame(maxWidth: 920, alignment: .leading)
             .padding(30)
             .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .onChange(of: image.id) { _ in removalIssue = nil }
+        .alert("Remove this cached image?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { target in
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Remove cache", role: .destructive) {
+                if let issue = target.removalIssue() { removalIssue = issue }
+                else if !store.isBusy, let pin = target.pinnedReference, target.id == image.id { store.run(["delete", pin]) }
+            }
+        } message: { target in
+            Text("Tart will remove \(target.pinnedReference ?? target.name) and may collect unused local content. Registry copies stay published.")
         }
     }
 

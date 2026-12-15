@@ -16,12 +16,15 @@ struct GoldenLibrary: View {
     @EnvironmentObject var store: LibraryStore
     let selected: GoldenImage?
     let search: String
+    var images: [LibraryImage] = []
+    var inspect: (LibraryImage) -> Void = { _ in }
+    var clone: (LibraryImage) -> Void = { _ in }
     let create: (VM) -> Void
     let publish: (VM) -> Void
     let open: (VM) -> Void
     @State private var expanded = Set<UUID>()
 
-    private var images: [GoldenImage] {
+    private var bases: [GoldenImage] {
         if let selected { return [selected] }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.golden.images.filter { image in
@@ -39,9 +42,9 @@ struct GoldenLibrary: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(selected == nil ? "Golden Images" : "Golden Image")
+                        Text(selected == nil ? "Image Library" : "Golden Image")
                             .font(.system(size: 26, weight: .bold, design: .rounded))
-                        Text("Keep the base locked. Run your work in a copy.").foregroundStyle(.secondary)
+                        Text(selected == nil ? "Choose a base to create a VM. Copies live in Local VMs." : "Keep the base locked. Run your work in a copy.").foregroundStyle(.secondary)
                     }
                     Spacer()
                     if selected == nil {
@@ -56,18 +59,25 @@ struct GoldenLibrary: View {
                 }
                 if let issue = store.goldenProblem {
                     Label(issue, systemImage: "exclamationmark.triangle")
-                } else if images.isEmpty {
+                } else if bases.isEmpty && images.isEmpty {
                     if search.isEmpty {
                         GoldenIntro(candidates: candidates)
                     } else {
                         Text("No Golden Images match your search.").foregroundStyle(.secondary)
                     }
                 }
-                ForEach(images) { image in
+                if selected == nil && !bases.isEmpty { Text("Protected on this Mac").font(.headline) }
+                ForEach(bases) { image in
                     GoldenPanel(image: image, expanded: Binding(
                         get: { expanded.contains(image.id) || selected != nil },
                         set: { if $0 { expanded.insert(image.id) } else { expanded.remove(image.id) } }
                     ), detail: selected != nil, create: create, publish: publish, open: open)
+                }
+                if selected == nil && !images.isEmpty {
+                    Text("Registry & cache").font(.headline)
+                    ForEach(images) { item in
+                        ImageCard(image: item, inspect: { inspect(item) }, clone: { clone(item) })
+                    }
                 }
             }.padding(24)
         }.background(LibraryBackdrop())
@@ -120,6 +130,7 @@ private struct GoldenPanel: View {
     @State private var projects: [String] = []
     @State private var intact = false
     @State private var checked = false
+    @State private var deleting: GoldenImage?
     @State private var newDefault: GoldenImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -145,6 +156,8 @@ private struct GoldenPanel: View {
                     Text(image.name).font(.system(size: 19, weight: .bold, design: .rounded))
                         .lineLimit(1).truncationMode(.middle).help(image.name)
                     Text(hardware).font(.callout).foregroundStyle(.secondary)
+                    Text("Local · Protected base · " + VMStorageUsage.format(store.allocatedStorage[image.key]) + " on disk")
+                        .font(.caption).foregroundStyle(.secondary)
                     if !image.note.isEmpty { Text(image.note).lineLimit(2).help(image.note) }
                     if checked {
                         if usage == nil {
@@ -168,6 +181,8 @@ private struct GoldenPanel: View {
                     Button("Show Recovery Copy in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([store.goldenVault.snapshot(image)])
                     }.disabled(usage == nil)
+                    Divider()
+                    Button("Delete this version…", role: .destructive) { deleting = image }.disabled(!available)
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Image actions")
             }.padding(16)
@@ -219,6 +234,7 @@ private struct GoldenPanel: View {
             projects = result.2
             checked = true
         }
+        .sheet(item: $deleting) { GoldenDeleteSheet(image: $0) }
         .alert("Change the current version?", isPresented: Binding(get: { newDefault != nil }, set: { if !$0 { newDefault = nil } }),
                presenting: newDefault) { item in
             Button("Make Current") { store.makeCurrent(item) }
@@ -265,6 +281,8 @@ private struct GoldenPanel: View {
                         Button("Make Current") { newDefault = version }.disabled(store.isBusy)
                     }
                     Button("Restore…") { store.goldenSheet = GoldenRequest(action: .restore, image: version) }.disabled(store.isBusy)
+                    Button(role: .destructive) { deleting = version } label: { Image(systemName: "trash") }
+                        .disabled(store.isBusy).help("Delete this version…")
                 }.font(.callout)
             }
             Divider()

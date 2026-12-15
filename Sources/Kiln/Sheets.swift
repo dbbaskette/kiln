@@ -41,6 +41,9 @@ struct CreateVMSheet: View {
         if let preset {
             _kind = State(initialValue:preset.source == .apple ? .macOS : preset.source.installerEdition != nil ? .linux : .image)
             _ubuntuEdition = State(initialValue: preset.source.installerEdition ?? .desktop)
+            var initial = UbuntuPlan()
+            initial.choose(preset.source.installerEdition ?? .desktop)
+            _plan = State(initialValue: initial)
             _step = State(initialValue:1)
             _source = State(initialValue:preset.source.image(preset.version))
             _cloneMode = State(initialValue:.standalone)
@@ -56,6 +59,13 @@ struct CreateVMSheet: View {
     @State private var ipsw = "latest"
     @State private var installerISO = ""
     @State private var ubuntuEdition: UbuntuEdition = .desktop
+    @State private var quick = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+    @State private var plan = UbuntuPlan()
+    @State private var release: UbuntuRelease?
+    @State private var saveLogin = false
+    @State private var sharePackages = false
+    @State private var protectUbuntu = false
+    private var isQuick: Bool { !emulate && kind == .linux && quick }
     @State private var choosingUbuntu = false
     @State private var ubuntuLTS = false
     @State private var diskSize = "50"
@@ -90,7 +100,7 @@ struct CreateVMSheet: View {
         if step == 2 { return "Review before creating." }
         if emulate { return "Configure your x86-64 PC." }
         switch kind {
-        case .linux: return "Choose an ARM64 installer and VM settings."
+        case .linux: return isQuick ? "Choose your Ubuntu environment. Kiln handles setup in the background." : "Choose an ARM64 installer and VM settings."
         case .macOS: return "Choose a macOS restore image and VM settings."
         case .localClone: return "Choose a source VM and clone settings."
         case .image: return "Choose an OCI image and clone settings."
@@ -129,18 +139,33 @@ struct CreateVMSheet: View {
                         else { sourceChoices }
                     } else if emulate {
                         pcConfiguration
-                    } else if step == 1 { configuration }
+                    } else if step == 1 {
+                        if kind == .linux && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
+                            Picker("Installation", selection: $quick) {
+                                Text("Quick Install  ·  Ubuntu").tag(true)
+                                Text("Manual  ·  Any ARM64 ISO").tag(false)
+                            }.pickerStyle(.segmented).labelsHidden().disabled(choosingUbuntu)
+                        }
+                        if isQuick {
+                            UbuntuQuickForm(downloads: store.ubuntuDownloads, plan: $plan, release: $release,
+                                            saveLogin: $saveLogin, share: $sharePackages, golden: $protectUbuntu)
+                        } else { configuration }
+                    } else if isQuick { quickReview }
                     else { review }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .id(step)
             .disabled(store.isBusy)
             HStack {
+                if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy || choosingUbuntu) }
+                if step > 0 && isQuick, let validationMessage {
+                    Text(validationMessage).font(.caption).foregroundStyle(.secondary)
+                }
                 if store.isBusy { ProgressView().controlSize(.small) }
                 if let stage = store.cloneWorkflowStage { Text(stage).font(.caption).foregroundStyle(.secondary) }
-                if step > 0 { Button("Back") { step -= 1 }.disabled(store.isBusy || choosingUbuntu) }
                 Spacer()
-                Button(step == 2 ? (willWait ? "Queue installation" : "Create VM") : "Continue") {
+                Button(step == 2 ? (isQuick ? "Install Ubuntu" : willWait ? "Queue installation" : "Create VM") : "Continue") {
                     if step == 2 { create() } else { step += 1 }
                 }
                     .buttonStyle(.borderedProminent)
@@ -346,6 +371,27 @@ struct CreateVMSheet: View {
         }
     }
 
+    private var quickReview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Ubuntu \(plan.edition.rawValue) \(release?.version ?? "")", systemImage: plan.profile.icon)
+                .font(.title2.bold()).foregroundStyle(LibraryTheme.berry)
+            reviewRow("Name", plan.name)
+            reviewRow("Profile", plan.profile.title)
+            reviewRow("Resources", "\(plan.cpu) CPUs · \(plan.memory) GB RAM · \(plan.disk) GB disk")
+            reviewRow("Account", plan.user + (saveLogin ? " · Save in Keychain" : "") + (plan.autologin ? " · Automatic login" : ""))
+            reviewRow("Access", (plan.ssh ? "SSH enabled" : "SSH off") + (sharePackages ? " · Share packages" : ""))
+            reviewRow("Updates", plan.updates ? "Packages and snaps" : "Installer defaults only")
+            if plan.profile == .custom {
+                reviewRow("Packages", plan.packages)
+                if !plan.script.isEmpty { Text(plan.script).font(.caption.monospaced()).textSelection(.enabled) }
+            }
+            reviewRow("When ready", protectUbuntu ? "Lock base and create recovery copy" : "Leave stopped in Local VMs")
+            Divider()
+            Label("Kiln verifies the ISO in Downloads, installs to a new disk and checks the first boot. Track or cancel in Activity. Keep Kiln open.",
+                  systemImage: "clock.badge.checkmark").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var willWait: Bool {
         !emulate && kind == .macOS && (store.macSlots.full || !store.macQueue.isEmpty)
     }
@@ -397,6 +443,10 @@ struct CreateVMSheet: View {
         if emulate {
             if startPC && pc.iso == nil { return "Choose an installer or leave the PC stopped." }
             return pc.problem ?? store.nameProblem(pc.name) ?? store.pcStorage.setupMessage
+        }
+        if isQuick {
+            if release == nil { return "Waiting for Ubuntu release information." }
+            return plan.problem ?? store.nameProblem(plan.name)
         }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleanName.isEmpty { return "Name your new VM to continue." }
@@ -453,6 +503,12 @@ struct CreateVMSheet: View {
         // Copy all inputs before disposing of the view. Never read @State from
         // the completion of a dismissed sheet or dismiss another sheet later.
         let library = store
+        if isQuick {
+            guard let release else { return }
+            library.quickInstall(plan, release: release, saveLogin: saveLogin, share: sharePackages, protect: protectUbuntu)
+            dismiss()
+            return
+        }
         let target = (emulate ? pc.name : name).trimmingCharacters(in:.whitespacesAndNewlines)
         if emulate {
             library.beginCreation(target)

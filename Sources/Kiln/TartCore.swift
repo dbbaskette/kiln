@@ -52,6 +52,7 @@ struct VMPreferences: Codable {
     var cloneSource: String? = nil
     var maintenanceFamily: UUID?
     var cloneImageReference: String? = nil
+    var explicitPublications: [String: String]? = nil
     var publishedImageFingerprint: String? = nil
     var publishedImageDigest: String? = nil
     var publishedImageReference: String? = nil
