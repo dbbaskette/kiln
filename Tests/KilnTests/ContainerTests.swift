@@ -346,3 +346,47 @@ final class ContainerTests: XCTestCase {
         XCTAssertEqual(NativeRegistry.stop().state, .stopped)
     }
 }
+
+extension ContainerTests {
+    @MainActor
+    func testLiveGoldenPublication() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KILN_LIVE_PUBLICATION"] == "1", let path = env["TART_HOME"],
+              path.range(of: #"^/private/tmp/kiln-snapshots-[A-Za-z0-9]+/pubvm$"#, options: .regularExpression) != nil,
+              let resolved = realpath(path, nil) else { throw XCTSkip("Requires a disposable publication lab") }
+        defer { free(resolved) }
+        guard String(cString: resolved) == path else { throw XCTSkip("Expected a private test directory") }
+        try requireIntegration()
+        let name = "Golden Lab " + UUID().uuidString.prefix(6)
+        let result = TartProcess.run(["create", name, "--linux", "--disk-size", "1"])
+        guard result.succeeded else { XCTFail(result.output); return }
+        defer {
+            _ = NativeRegistry.stop()
+            XCTAssertTrue(TartProcess.run(["delete", name]).succeeded)
+        }
+        let vm = try XCTUnwrap(VMInventory.loadLocal().machines.first { $0.Name == name })
+        let store = LibraryStore(writePreferences: { _ in })
+        store.preferences = LibraryPreferences()
+        store.machines = [vm]
+        let vault = store.goldenVault
+        store.golden = try vault.promote(vm, identity: XCTUnwrap(LibraryStore.identity(name)),
+                                          details: VMInventory.details(name: name), parent: nil, note: "")
+        let version = try XCTUnwrap(store.golden.image(name))
+        let plan = try LocalPublication(LocalPublication.suggested(name, version: version.version))
+        let pin = try await store.publish(vm, plan: plan)
+        print("Published " + pin)
+        XCTAssertTrue(vault.isIntact(version))
+        for _ in 0..<100 {
+            if !store.refreshingRegistry && store.libraryImages.contains(where: { $0.id == pin }) { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let shelf = VMImageShelf(catalog: store.golden, preferences: store.preferences, images: store.libraryImages)
+        XCTAssertEqual(shelf.copies[version.id]?.first?.id, pin)
+        XCTAssertTrue(shelf.separate.isEmpty)
+        XCTAssertFalse(store.libraryImages.contains(where: \.isCached))
+        do {
+            _ = try await store.publish(vm, plan: plan)
+            XCTFail("An existing tag must be preserved.")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("already exists"), error.localizedDescription) }
+    }
+}

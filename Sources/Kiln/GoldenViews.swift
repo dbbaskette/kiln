@@ -24,27 +24,20 @@ struct GoldenLibrary: View {
     let open: (VM) -> Void
     @State private var expanded = Set<UUID>()
 
-    private var bases: [GoldenImage] {
-        if let selected { return [selected] }
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.golden.images.filter { image in
-            if query.isEmpty { return store.golden.preferred(image) }
-            return [image.name, image.os, image.label, image.note].joined(separator: " ").containsSearchTerms(query)
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
     private var candidates: [VM] {
         store.machines.filter { store.promotionIssue($0, allowInstallerEjection: true) == nil }
     }
 
     var body: some View {
+        let shelf = VMImageShelf(catalog: store.golden, preferences: store.preferences, images: images, search: search)
+        let bases = selected.map { [$0] } ?? shelf.bases
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(selected == nil ? "Image Library" : "Golden Image")
                             .font(.system(size: 26, weight: .bold, design: .rounded))
-                        Text(selected == nil ? "Choose a base to create a VM. Copies live in Local VMs." : "Keep the base locked. Run your work in a copy.").foregroundStyle(.secondary)
+                        Text(selected == nil ? "Choose Snapshot Clone to start locally. No registry required." : "Create a Snapshot Clone directly from this version. No publishing required.").foregroundStyle(.secondary)
                     }
                     Spacer()
                     if selected == nil {
@@ -59,23 +52,24 @@ struct GoldenLibrary: View {
                 }
                 if let issue = store.goldenProblem {
                     Label(issue, systemImage: "exclamationmark.triangle")
-                } else if bases.isEmpty && images.isEmpty {
+                } else if bases.isEmpty && shelf.separate.isEmpty {
                     if search.isEmpty {
                         GoldenIntro(candidates: candidates)
                     } else {
-                        Text("No Golden Images match your search.").foregroundStyle(.secondary)
+                        Text("No images match your search.").foregroundStyle(.secondary)
                     }
                 }
-                if selected == nil && !bases.isEmpty { Text("Protected on this Mac").font(.headline) }
                 ForEach(bases) { image in
                     GoldenPanel(image: image, expanded: Binding(
                         get: { expanded.contains(image.id) || selected != nil },
                         set: { if $0 { expanded.insert(image.id) } else { expanded.remove(image.id) } }
-                    ), detail: selected != nil, create: create, publish: publish, open: open)
+                    ), detail: selected != nil, create: create, publish: publish, open: open,
+                       copies: selected == nil && search.isEmpty
+                         ? store.golden.versions(image.family).flatMap { shelf.copies[$0.id] ?? [] }
+                         : shelf.copies[image.id] ?? [], sourceLabels: shelf.sourceLabels, inspect: inspect)
                 }
-                if selected == nil && !images.isEmpty {
-                    Text("Registry & cache").font(.headline)
-                    ForEach(images) { item in
+                if selected == nil {
+                    ForEach(shelf.separate) { item in
                         ImageCard(image: item, inspect: { inspect(item) }, clone: { clone(item) })
                     }
                 }
@@ -126,6 +120,9 @@ private struct GoldenPanel: View {
     let create: (VM) -> Void
     let publish: (VM) -> Void
     let open: (VM) -> Void
+    let copies: [LibraryImage]
+    let sourceLabels: [String: String]
+    let inspect: (LibraryImage) -> Void
     @State private var usage: GoldenVault.Usage?
     @State private var projects: [String] = []
     @State private var intact = false
@@ -196,14 +193,10 @@ private struct GoldenPanel: View {
                               systemImage: expanded ? "chevron.down" : "chevron.right")
                     }.buttonStyle(.plain).fixedSize().help("Show versions, storage and dependencies")
                 }
-                Text(children.count == 1 ? "1 clone" : "\(children.count) clones").foregroundStyle(.secondary).fixedSize()
-                Spacer()
-                if !detail {
-                    ViewThatFits(in: .horizontal) {
-                        maintenanceButton.labelStyle(.titleAndIcon).fixedSize()
-                        maintenanceButton.labelStyle(.iconOnly).fixedSize()
-                    }
+                if detail || !children.isEmpty {
+                    Text(children.count == 1 ? "1 clone" : "\(children.count) clones").foregroundStyle(.secondary).fixedSize()
                 }
+                Spacer()
                 Button { store.goldenSheet = GoldenRequest(action: .quick, image: image) } label: {
                     Label("Disposable Clone", systemImage: "bolt.fill")
                 }.disabled(!available).fixedSize().help("Start a temporary clone and delete it after shutdown")
@@ -216,6 +209,25 @@ private struct GoldenPanel: View {
                         .background(LibraryTheme.action, in: Capsule())
                 }.buttonStyle(.plain).disabled(!available).opacity(available ? 1 : 0.55).fixedSize()
             }.lineLimit(1).padding(.horizontal, 16).padding(.vertical, 12)
+            if !copies.isEmpty {
+                Divider()
+                ForEach(copies) { item in
+                    Button { inspect(item) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.preferredReference).lineLimit(1).truncationMode(.middle)
+                                Text([sourceLabels[item.id], item.storageLabel].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if item.isPublished { Text("Registry").foregroundStyle(.blue) }
+                            if item.isCached { Text("Cached").foregroundStyle(LibraryTheme.mint) }
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.font(.callout).contentShape(Rectangle())
+                    }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 9)
+                }
+            }
             if expanded || (!intact && checked) {
                 Divider()
                 history.padding(16)
@@ -242,12 +254,6 @@ private struct GoldenPanel: View {
         } message: { item in
             Text("New copies from this family will use \(item.name) · \(item.label). Existing clones and saved CI settings stay pinned.")
         }
-    }
-
-    private var maintenanceButton: some View {
-        Button { store.goldenSheet = GoldenRequest(action: .maintenance, image: image) } label: {
-            Label("Maintenance", systemImage: "wrench.and.screwdriver")
-        }.disabled(!available).help("Create a maintenance clone to prepare the next version")
     }
 
     private var history: some View {

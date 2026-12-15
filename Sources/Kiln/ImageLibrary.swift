@@ -125,3 +125,69 @@ enum VMStorageUsage {
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
     }
 }
+
+/// Only attach an OCI representation to a Golden version when both the
+/// manifest and the source version are known. A tag may be reassigned.
+struct VMImageShelf {
+    var bases = [GoldenImage]()
+    var copies = [UUID: [LibraryImage]]()
+    var separate = [LibraryImage]()
+    var sourceLabels = [String: String]()
+
+    init(catalog: GoldenCatalog, preferences: LibraryPreferences, images: [LibraryImage], search: String = "") {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ text: String) -> Bool { query.isEmpty || text.containsSearchTerms(query) }
+        for item in images {
+            let owners = catalog.images.filter { version in
+                guard let pin = item.pinnedReference, let saved = preferences.machines[version.key],
+                      saved.machineIdentity == version.identity else { return false }
+                if saved.goldenPublications?[pin] == version.id { return true }
+                guard let reference = saved.publishedImageReference.flatMap(OCIImageReference.init) else { return false }
+                return reference.host == item.host && reference.repository == item.repository &&
+                    saved.publishedImageDigest == item.digest && saved.publishedImageFingerprint == version.digest
+            }
+            if owners.count == 1, let owner = owners.first {
+                copies[owner.id, default: []].append(item)
+                sourceLabels[item.id] = owner.label
+            } else if matches(item.searchIndex) { separate.append(item) }
+        }
+        bases = catalog.images.filter { version in
+            if query.isEmpty { return catalog.preferred(version) }
+            return matches([version.name, version.os, version.label, version.note].joined(separator: " ")) ||
+                copies[version.id]?.contains(where: { matches($0.searchIndex) }) == true
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+struct LocalPublication {
+    let image: RegistryImage
+
+    static func suggested(_ name: String, version: Int? = nil) -> String {
+        let slug = name.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let repository = slug.isEmpty ? "vm" : slug
+        return repository + ":" + (version.map { "v\($0)" } ?? "base")
+    }
+
+    init(_ text: String) throws {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].count <= 240,
+              parts[0].range(of: #"^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$"#, options: .regularExpression) != nil,
+              parts[1].range(of: #"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"#, options: .regularExpression) != nil else {
+            throw PCError("Use a lowercase repository and a tag, such as golden-gate:v1.")
+        }
+        image = RegistryImage(repository: String(parts[0]), tag: String(parts[1]))
+    }
+
+    func arguments(for name: String) -> [String] {
+        ["push", "--insecure", "--concurrency", "1", "--chunk-size", "4", name, image.reference]
+    }
+
+    func checkAvailable(session: URLSession) async throws {
+        do {
+            _ = try await RegistryCatalog.manifestDigest(for: image, session: session)
+            throw PCError("This tag already exists. Choose a new tag to keep the existing image.")
+        } catch RegistryCatalog.Error.badResponse(404) { return }
+    }
+}

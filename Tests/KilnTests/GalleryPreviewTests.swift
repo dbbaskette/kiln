@@ -469,8 +469,17 @@ extension GalleryPreviewTests {
         let sheet = SnapshotSheet(vm: clones[0], origin: origin).environmentObject(store).tint(LibraryTheme.berry)
         let tree = CloneTree(machines: clones, select: { _ in }, create: { _ in }) { _ in Text("Open") }.environmentObject(store)
         let create = CloneVMSheet(sourceVM: base).environmentObject(store).tint(LibraryTheme.berry).frame(width: 590, height: 420).background(LibraryBackdrop())
+        store.allocatedStorage[base.key] = 13_100_000_000
+        let copy = LibraryImage(id: "example", host: RegistryImage.host, repository: "ubuntu-desktop",
+                                digest: "sha256:" + String(repeating: "b", count: 64),
+                                registryTags: ["v1"], cachedReferences: ["localhost:5001/ubuntu-desktop:v1"],
+                                cacheSizeBytes: 13_100_000_000, layerBytes: 9_200_000_000)
+        store.preferences.machines[base.key] = VMPreferences(machineIdentity: image.identity, goldenPublications: [try XCTUnwrap(copy.pinnedReference): image.id])
+        let library = GoldenLibrary(selected: nil, search: "", images: [copy], create: { _ in }, publish: { _ in }, open: { _ in })
+            .environmentObject(store).tint(LibraryTheme.berry)
         for dark in [false, true] {
             let suffix = dark ? "-dark.png" : ".png"
+            try await render(library, size: CGSize(width: 630,height: 405), dark: dark, output: out.appendingPathComponent("library" + suffix))
             try await render(sheet, size: CGSize(width: 620,height: 620), dark: dark, output: out.appendingPathComponent("snapshots" + suffix))
             try await render(tree, size: CGSize(width: 625,height: 360), dark: dark, output: out.appendingPathComponent("tree" + suffix))
             try await render(create, size: CGSize(width: 590,height: 420), dark: dark, output: out.appendingPathComponent("create" + suffix))

@@ -198,7 +198,9 @@ Quick Install requires Apple silicon, macOS 26+, Tart with ASIF support, interne
 
 **VMs → Local VMs** shows every local machine. **Clones** filters that list. **Image Library** brings protected bases, registry publications and downloads together. A **Golden** base is a locked **Local** VM. **Registry** means the image is published. **Cached** means Tart has a local copy. Select a card to inspect versions, storage and known dependencies. Registry layer sizes can include shared data.
 
-Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
+**Start with Snapshot Clone.** Publishing is optional. Open the image’s **… → Publish to Registry** only when you want a separate OCI copy. Kiln starts the local registry, suggests a valid versioned tag, checks for conflicts and verifies the uploaded digest. Publishing alone leaves the download cache empty.
+
+A Golden Image and its verified OCI copies share one card. Unrelated downloads and publications remain visible on their own. Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
 
 ### Golden Images
 
@@ -209,15 +211,15 @@ Shut down a standalone VM and choose **VMs → Image Library → Promote VM**. K
 **Still have the installer attached?** Finish installing the OS and shut down. Review the filenames and choose **Eject ISO & Promote**. Kiln detaches read-only installer ISOs and keeps the files on your Mac. If you also attached a data disk, remove it first under **Settings → Boot & devices** and save. Kiln never ejects data disks for you.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/golden-dark.png">
-  <img src="docs/images/golden.png" width="100%" alt="Kiln Golden Images showing protected macOS and Linux bases, recovery status and actions for disposable or permanent copies">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/image-library-dark.png">
+  <img src="docs/images/image-library.png" width="630" alt="A Golden Image with Snapshot Clone and Disposable Clone actions, plus verified registry and cache copies">
 </picture>
 
 | I want to… | Choose |
 | --- | --- |
 | Try something once | **Disposable Clone** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
 | Keep a new workspace | **Snapshot Clone** starts with a space-efficient local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [stacked clone](#clone-a-test-machine). |
-| Update the base | **Maintenance** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
+| Update the base | **… → Create Maintenance Clone** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
 | Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
 
 The version list shows notes, linked clones, registered macOS CI projects and how much recovery storage is shared or exclusive. New copies from the family use its current version. Existing clones, stacks and CI jobs keep their original sources. Pick a clean Tart base with the Guest Agent for macOS checks in CI and agent workspaces.

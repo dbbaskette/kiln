@@ -726,50 +726,73 @@ struct PublishImageSheet: View {
     let vm: VM
     let onPublished: (String) -> Void
     @State private var repositoryAndTag: String
+    @State private var publishing = false
+    @State private var problem: String?
+    @State private var verified: String?
 
-    init(vm: VM, onPublished: @escaping (String) -> Void) {
+    init(vm: VM, version: Int? = nil, onPublished: @escaping (String) -> Void) {
         self.vm = vm
         self.onPublished = onPublished
-        _repositoryAndTag = State(initialValue: "\(vm.Name):base")
+        _repositoryAndTag = State(initialValue: LocalPublication.suggested(vm.Name, version: version))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
+        let plan = try? LocalPublication(repositoryAndTag)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Publish to Local Registry", systemImage: "shippingbox.fill")
+                .font(.title2.weight(.semibold))
             HStack {
-                Text("Publish VM image").font(.title2.weight(.semibold))
-                Spacer()
-                Button("Cancel") { dismiss() }
+                Text(vm.Name).font(.headline).lineLimit(1).truncationMode(.middle)
+                if let image = store.golden.image(vm.key) { GoldenBadge(image: image) }
             }
-            Text("Publish \(vm.Name) to an OCI registry so it can be used as a stacked clone base.")
-                .font(.subheadline).foregroundStyle(.secondary)
+            Text(store.golden.image(vm.key) != nil
+                 ? "Snapshot Clones work directly from your Golden Image. Publish only if you want a separate OCI copy for tools or registry workflows."
+                 : "Publish a separate OCI copy for other tools. You can clone this VM locally without publishing.")
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("localhost:5001/")
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                TextField("repository:tag", text: $repositoryAndTag)
-                    .textFieldStyle(.roundedBorder)
+                Text("localhost:5001/").font(.body.monospaced()).foregroundStyle(.secondary)
+                TextField("repository:tag", text: $repositoryAndTag).textFieldStyle(.roundedBorder)
+                    .disabled(publishing || verified != nil).onChange(of: repositoryAndTag) { _ in problem = nil }
             }
-            Text("The local registry stores images in ~/TartRegistry/data and is reachable only on this Mac at localhost:5001.")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            HStack {
-                if store.isBusy { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Publish image") {
-                    let target = "localhost:5001/" + repositoryAndTag.trimmingCharacters(in: .whitespacesAndNewlines)
-                    store.publish(vm, as: target, allowHTTP: true) { success in
-                        if success {
-                            onPublished(target)
-                            dismiss()
-                        }
-                    }
+            if let verified {
+                Label("Published and verified", systemImage: "checkmark.circle.fill").foregroundStyle(LibraryTheme.mint)
+                Text(verified).font(.caption.monospaced()).textSelection(.enabled)
+            } else if publishing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(store.operation?.stage ?? "Starting…").lineLimit(2)
+                    Spacer()
+                    if let summary = store.operation?.progressSummary { Text(summary).monospacedDigit() }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.isBusy || repositoryAndTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } else if let problem {
+                ScrollView { Text(problem).foregroundStyle(.red).textSelection(.enabled) }.frame(maxHeight: 92)
+            } else if plan == nil {
+                Text("Use a lowercase repository and a tag, such as golden-gate:v1.").foregroundStyle(.red)
+            } else {
+                Text("Kiln starts the registry if needed. This uses extra disk space and includes accounts and files on the guest disk.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }
-        .padding(24)
-        .frame(width: 560, height: 280)
+            HStack {
+                Spacer()
+                Button(verified == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(publishing)
+                if let verified {
+                    Button("Show in Library") { onPublished(verified); dismiss() }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Publish Image") {
+                        guard let plan else { return }
+                        problem = nil
+                        publishing = true
+                        Task {
+                            defer { publishing = false }
+                            do { verified = try await store.publish(vm, plan: plan) }
+                            catch { problem = error.localizedDescription }
+                        }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(store.isBusy || publishing || plan == nil || store.registryRuntimeBusy)
+                }
+            }
+        }.padding(24).frame(width: 550).fixedSize(horizontal: false, vertical: true)
+            .interactiveDismissDisabled(publishing)
     }
 }
 

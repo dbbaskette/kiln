@@ -54,7 +54,9 @@ final class SnapshotLiveTests: XCTestCase {
                 if store.errorMessage != nil { break }
                 if fm.fileExists(atPath: proof.appendingPathComponent("result").path),
                    (try? VMInventory.state(at: root.appendingPathComponent(name))) != "running",
-                   store.startingVMs[name] == nil, !store.refreshing { break }
+                   store.startingVMs[name] == nil, !store.refreshing,
+                   store.activity.contains(where: { $0.arguments == args && $0.output != "Tart started. Waiting for the VM." }),
+                   store.machines.first(where: { $0.Name == name })?.Running != true { break }
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
             XCTAssertNil(store.errorMessage)
