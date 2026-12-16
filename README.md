@@ -134,11 +134,13 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**New in the 2.7 source build** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
+**New in 2.7** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
-**[Download Kiln 2.4.4 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.4.4)** · [Installer (.pkg)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.pkg) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/Kiln-2.4.4-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.4.4/SHA256SUMS)
+**[Download Kiln 2.7.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.7.0)** · [Installer (.dmg)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.dmg) · [User guide (.pdf)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-User-Guide.pdf) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/SHA256SUMS)
 
-Finish any active jobs and quit Kiln before upgrading. Run the installer or unzip the app and move it to Applications. Kiln 2.4.4 and its three helpers are signed with an Apple Development certificate. The PKG installer is unsigned. Neither the app nor the installer is notarized. macOS may block opening them. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
+Finish active jobs and quit Kiln before upgrading. Open the disk image and drag Kiln to Applications, replacing the existing app. The disk image also includes the 55-page guide.
+
+The disk image, app and three helpers are signed with an Apple Development certificate for testing. This release lacks Developer ID distribution signing and Apple notarization. macOS may block it. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 
 The app requires macOS 13 or later. Containers and the managed registry require macOS 26 or later. Install Tart separately for Tart VMs. Local CI and agent tools use Python 3.9 or later at `/usr/bin/python3`, available with Xcode Command Line Tools.
 
@@ -176,7 +178,7 @@ Linux guests and containers use separate capacity. Kiln checks Tart’s running 
 
 ### Ubuntu Quick Install
 
-**New in the 2.5 source build.** Open **New VM → Virtualize → Linux → Quick Install**, or pick Ubuntu Desktop or Server in **Discover VMs**. Choose LTS or the latest release, name your VM, and set a local password. Review the plan, click **Install Ubuntu**, and follow progress in **Activity**. The installer runs in the background while you use the library.
+Open **New VM → Virtualize → Linux → Quick Install**, or pick Ubuntu Desktop or Server in **Discover VMs**. Choose LTS or the latest release, name your VM, and set a local password. Review the plan, click **Install Ubuntu**, and follow progress in **Activity**. The installer runs in the background while you use the library.
 
 <p align="center">
   <img src="docs/images/ubuntu-quick-install.png" alt="Ubuntu Quick Install in Kiln with five profiles, account options and Golden Image protection" width="680">
