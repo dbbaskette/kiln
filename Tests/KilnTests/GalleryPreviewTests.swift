@@ -165,11 +165,15 @@ final class GalleryPreviewTests: XCTestCase {
         store.allocatedStorage[names[0]] = 40_420_000_000
         store.allocatedStorage[names[4]] = 8_688_000_000
         let preparedImage = try XCTUnwrap(store.golden.image(names[0]))
-        let seed = try vault.prepareFixture(preparedImage)
-        store.preferences.machines[preparedImage.key]?.machineIdentity = preparedImage.identity
-        store.preferences.machines[preparedImage.key]?.linkedBase = seed.base
+        let linked = vault.cloneFolder(vms[2])
+        try FileManager.default.createDirectory(at: linked, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 2 * 1024 * 1024).write(to: linked.appendingPathComponent("overlay.asif"))
+        let review = DiskReview(center: store.storage, vm: vms[2]).environmentObject(store)
+            .tint(LibraryTheme.berry).frame(width: 560, height: 460).background(LibraryBackdrop())
+        try await render(review, size: CGSize(width: 560, height: 460), dark: false,
+                         output: file.appendingPathExtension("convert.png"))
         store.diskLayouts[preparedImage.key] = .standalone
-        let cloneView = CloneVMSheet(sourceVM:vms[0], preferStacked:true).environmentObject(store)
+        let cloneView = CloneVMSheet(sourceVM:vms[0]).environmentObject(store)
             .tint(LibraryTheme.berry).frame(width:590,height:480).background(LibraryBackdrop())
         try await render(cloneView,size:CGSize(width:590,height:480),dark:false,output:file.appendingPathExtension("clone.png"))
         for dark in [false, true] {
@@ -418,7 +422,7 @@ final class GalleryPreviewTests: XCTestCase {
             .environmentObject(store).tint(LibraryTheme.berry)
         try await render(detail, size: CGSize(width: 720, height: 590), dark: false,
                          output: file.appendingPathExtension("pc.png"))
-        let clone = CloneVMSheet(sourceVM: vms[0], preferStacked: true)
+        let clone = CloneVMSheet(sourceVM: vms[0])
             .environmentObject(store).tint(LibraryTheme.berry)
             .frame(width: 590, height: 500).background(LibraryBackdrop())
         try await render(clone, size: CGSize(width: 590, height: 500), dark: false,

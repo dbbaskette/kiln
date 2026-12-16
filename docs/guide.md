@@ -53,9 +53,11 @@ Use **Guest login** to save or choose credentials from Keychain. On a clone, cho
 
 ### Golden Images, clones and recovery
 
-Prepare the guest, remove private data, shut it down and choose **Image Library → Promote VM**. Review installer ejection. Remove external data disks yourself. Kiln verifies a recovery copy and protects the original. Choose **Verify CI readiness** now or **Check CI readiness** later to test a temporary copy. On supported macOS versions, leave **Prepare fast Linked Clones** on for background preparation or turn it off to avoid the registry upload.
+Prepare the guest, remove private data, shut it down and choose **Image Library → Promote VM**. Review installer ejection. Remove external data disks yourself. Kiln verifies a recovery copy and protects the original. Choose **Verify CI readiness** now or **Check CI readiness** later to test a temporary copy. Use **Clone** for an independent APFS disk. Linked Clone preparation is off by default.
 
-To prepare an existing version, click **Prepare Linked Clones**. Wait for the green bolt, then choose **Clone → Linked Clone**. The template stays in the protected vault. Select **Storage** for private bytes, registry layers, overlay growth and guarded cleanup. [Preparation and recovery](golden-images.md#prepare-once-clone-offline)
+For a separate overlay, choose **Clone → Advanced → Use Linked Clone**. To prepare ahead of time, use **Advanced → Prepare Linked Clones** on a supported Golden version. First use can publish all guest data to the local registry. [Preparation and recovery](golden-images.md#prepare-once-clone-offline)
+
+To keep an existing VM and remove its backing dependency, shut it down and choose **Review storage → Convert to Independent Clone**. Kiln checks data and private space before switching. [Conversion and registry cleanup](storage.md#convert-a-linked-clone)
 
 ![Protected images and their clone actions](images/image-library.png)
 

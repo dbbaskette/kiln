@@ -1005,7 +1005,11 @@ struct LibraryView: View {
             GoldenPromotionMenu(vm: vm)
             Button("Rename…") { renameVM = vm; renameName = vm.Name; showRename = true }.disabled(store.isBusy || vm.Running || store.temporaryGuests[vm.key] != nil)
             if vm.isTart {
-                Button("Clone…") { cloneVM = vm }.disabled(store.isBusy || vm.Running)
+                if store.diskLayouts[vm.key] == .stacked {
+                    Button("Convert to Independent Clone…") { store.storageSelection = vm }.disabled(store.isBusy)
+                } else {
+                    Button("Clone…") { cloneVM = vm }.disabled(store.isBusy || vm.Running)
+                }
                 Button("Guest login…") { store.loginVM = vm }
                 Button("Publish to registry…") { publishVM = vm }.disabled(store.isBusy || vm.Running)
                 Button("Export…") { exportVM(vm) }.disabled(store.isBusy || vm.Running)

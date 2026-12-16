@@ -142,9 +142,11 @@ struct GoldenPreparationView: View {
                 Label("Linked Clones ready", systemImage: "bolt.circle.fill").foregroundStyle(LibraryTheme.mint).bold()
                     .help("Prepared locally. No registry connection needed to clone.")
             } else {
-                Button { showPrepare = true } label: {
-                    Label(store.linkedIssues[image.id] == nil ? "Prepare Linked Clones" : "Retry preparation", systemImage: "bolt.circle")
-                }.disabled(busy).buttonStyle(.plain).foregroundStyle(LibraryTheme.berry)
+                Menu("Advanced") {
+                    Button { showPrepare = true } label: {
+                        Label(store.linkedIssues[image.id] == nil ? "Prepare Linked Clones…" : "Retry Linked Clone preparation…", systemImage: "link")
+                    }
+                }.menuStyle(.borderlessButton).fixedSize().disabled(busy)
             }
         }
         if image.pcID == nil { ReadinessControl(image: image, available: available).id(image.id) }

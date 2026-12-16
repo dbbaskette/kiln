@@ -332,15 +332,6 @@ enum CloneDiskMode: String, CaseIterable, Identifiable {
     case stacked = "Stacked"
 
     var id: Self { self }
-
-    var explanation: String {
-        switch self {
-        case .standalone:
-            return "Copies the source into this VM's own disk.img. APFS can share unchanged storage blocks."
-        case .stacked:
-            return "Uses a macOS registry image as an immutable base and keeps this VM's writes in an overlay. Requires macOS 27 or later."
-        }
-    }
 }
 
 struct CloneRequest {

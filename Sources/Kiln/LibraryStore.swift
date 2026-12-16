@@ -1150,6 +1150,11 @@ final class LibraryStore: ObservableObject {
     func clone(source: String, as name: String, mode: CloneDiskMode, allowHTTP: Bool = false, includeShares: Bool = false, completion: ((Bool) -> Void)? = nil) {
         if let problem = nameProblem(name) { errorMessage = problem; completion?(false); return }
         let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if diskLayouts[trimmedSource] == .stacked {
+            errorMessage = "Convert this Linked Clone to an independent disk in Review Storage first."
+            completion?(false)
+            return
+        }
         let origin = golden.image(trimmedSource)
         if let image = origin, !goldenVault.isIntact(image) {
             errorMessage = "The Golden Image has changed. Restore a copy from version history."

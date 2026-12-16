@@ -73,7 +73,7 @@ extension LibraryStore {
         if temporaryGuests[vm.key] != nil || vm.Name.range(of: #"^(kiln-[a-f0-9]{32}-[a-f0-9]{8}$|lci-.*-[a-f0-9]{16}$|.*-test-\d{14}-\d+-[a-f0-9]{8}$|kiln-quick-)"#, options: .regularExpression) != nil {
             return "This is a disposable VM. Make a permanent copy first."
         }
-        if vm.isTart && diskLayouts[vm.key] != .standalone { return "Choose a standalone disk. A stacked overlay needs its registry base." }
+        if vm.isTart && diskLayouts[vm.key] != .standalone { return "Convert the Linked Clone to an independent disk in Review Storage first." }
         let media = promotionMedia(vm)
         let blocked = !media.isEmpty && (!allowInstallerEjection || !media.allSatisfy(\.canEjectForPromotion))
         if vm.isEmulated {

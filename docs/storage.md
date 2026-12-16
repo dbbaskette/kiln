@@ -2,6 +2,18 @@
 
 Open **VMs → Storage** and choose **Scan storage**. Start with the largest disks, then check **Dependencies** before removing anything. A clone can depend on a registry image or share blocks with another local disk. The graph shows known relationships. APFS does not identify every owner of a block.
 
+## Convert a Linked Clone
+
+1. Back up important files and shut down the guest fully. In **VMs → Local VMs**, open its menu and choose **Convert to Independent Clone** or **Review storage**.
+2. Review the overlay’s exclusive space. On macOS 27+, Kiln supports a single writable macOS ASIF overlay over one immutable ASIF disk on the same APFS volume. Suspended guests, multiple backing layers, missing or altered backing data and unknown private sizes block conversion. Allow three times the guest capacity plus 1 GiB of free space for temporary verification files.
+3. Confirm and leave Kiln open. Kiln locks the VM, verifies the backing digest and disk parent, then builds a candidate using private copies. It compares both guest-visible disks byte for byte. It keeps the original if the candidate exceeds the overlay’s private bytes or a check fails. Temporary verification images are removed after the job.
+4. Check Activity for the result. The independent VM keeps its folder, firmware, network identity, artwork and shares. For a recorded Golden version, **Checkpoints & Reset** becomes available. The converted disk can still share APFS blocks. It no longer needs the registry or backing cache to boot.
+5. Registry cleanup is a separate decision. If other clients need the tag, keep it. Otherwise open the Golden version’s **Storage** panel and review the eligible upload after all dependent overlays are gone. Keep the protected version for reset.
+
+![Disk review for a stopped Linked Clone](images/convert.png)
+
+If an interrupted switch reports a recovery directory, keep it and the VM folder together. Do not start the VM, prune storage or delete either directory until you verify the disk layout.
+
 ## Golden Image storage
 
 In **VMs → Image Library** choose **Storage** on a version. The protected disk shows its allocation. Recovery, cache and immutable backing files show only their private blocks. Registry layers and known Linked Clone overlays appear separately. Kiln never adds those rows into an exact total. Private size cannot identify every file sharing a block, and several tags can use the same registry layers.
