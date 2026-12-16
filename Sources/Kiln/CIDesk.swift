@@ -105,6 +105,15 @@ struct CISnapshot: Decodable {
 }
 
 enum CITool {
+    static func cli(_ command: String, project: String? = nil) -> String {
+        func quote(_ value: String) -> String {
+            "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let path = Bundle.main.url(forResource: "kiln", withExtension: nil, subdirectory: "CI")?.path
+            ?? "/Applications/Kiln.app/Contents/Resources/CI/kiln"
+        return quote(path) + " --json " + command + (project.map { " --path " + quote($0) } ?? "")
+    }
+
     static func invoke(_ args: [String], input: String? = nil) async throws -> Data {
         try await Task.detached(priority: .utility) {
             guard let script = Bundle.main.url(forResource: "tart_ci", withExtension: "py", subdirectory: "CI")

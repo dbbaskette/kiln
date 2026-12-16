@@ -76,7 +76,7 @@ A normal clone needs no registry. If either disk disappears, APFS keeps every bl
 
 ### Checkpoints, versions and disk space
 
-In **VMs → Clones**, stop a clone with a recorded version and open **Snapshots**. Save a named checkpoint. **Roll Back** restores one of those states. **Reset to Golden** returns to the original version. Neither operation reverses writes to external shares. Kiln saves the previous disk state before a restore.
+In **VMs → Clones**, stop a clone with a recorded version and open **Checkpoints & Reset**. Save a named checkpoint. **Roll Back** restores one of those states. **Reset to Golden** returns to the original version. Neither operation reverses writes to external shares. Kiln saves the previous disk state before a restore.
 
 ![A clone’s checkpoints and reset controls](images/snapshots.png)
 

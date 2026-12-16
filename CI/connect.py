@@ -28,6 +28,7 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
 
 # Exact previously shipped files. Never replace a customized skill.
 PREVIOUS = {
+    "kiln": {"4bc1b40a3e574560de06e7281aa300bff34e201ff8d7665356c619112cbab5ee"},
     "tart-studio": {
         "632fc0e8596d1c075c3fab946213c6f4695b5609016dd576e9dcf5f622b41c0d",
         "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
