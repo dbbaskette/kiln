@@ -118,6 +118,8 @@ Use **Local CI → Edit pipeline** to choose the environment per step. Quick run
 
 ![Edit a pipeline with separate Linux and macOS bases](images/pipeline.png)
 
+To drive checks from Terminal or a coding agent, use **Local CI → … → Copy CLI Command**. Preview the plan, run it and use the returned ID to wait for cleanup or collect artifacts. [Automate Kiln](cli.md).
+
 Select a run to follow step status, logs, timing and cleanup. **Cancel** requests cleanup. A failed check and a failed cleanup are different problems. Handle a leftover worker before retrying. Use **Reproduce failure** when a saved source snapshot is available. **Checkpoints** stores project state, separately from VM checkpoints.
 
 ![Local CI history and logs](images/local-ci.png)

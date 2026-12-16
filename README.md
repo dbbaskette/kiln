@@ -351,6 +351,22 @@ The registry stops when you quit Kiln by default. Your images stay in `~/TartReg
 
 [Registry setup and migration](docs/containers.md#one-registry-for-two-kinds-of-image) · [Design history](docs/builtin-registry.md) · [Optional Compose fallback](registry.compose.yaml)
 
+## Kiln CLI
+
+**Give your harness a test lab.** Run the same checks you use in Local CI or send a one-off script to a disposable container or Golden Image clone. Kiln keeps the logs and artifacts and reports whether it removed the guest.
+
+```sh
+# In a trusted checkout, using the CLI from this source build
+export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
+kiln --json ci plan
+kiln --json ci run --detach
+kiln --json run wait RUN_ID
+```
+
+For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Golden Gate"`. The script runs in a temporary clone. In **Projects → Local CI → … → Copy CLI Command**, copy the command for your project. Use `kiln --json schema` for machine-readable discovery.
+
+[CLI reference and harness example](docs/cli.md) · [CI configuration](docs/local-ci.md)
+
 ## Local CI
 
 **One pipeline, three ways to run.** Use a container for unit tests, a clone of Ubuntu Server for a service test and a clone of Golden Gate for the Mac build. Each VM gets its own disk changes. Kiln keeps the logs and declared outputs when the guest disappears.

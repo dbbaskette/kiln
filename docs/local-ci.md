@@ -157,17 +157,19 @@ The scanner uses the [Trivy 0.77.0 release](https://github.com/aquasecurity/triv
 
 Open [**Agents → Agent workspaces**](agent-workspaces.md) to connect Codex or Claude Code. Start tasks in chat with `$kiln-hybrid` or `/kiln-hybrid`. Use the [general skill](../skills/kiln/SKILL.md) to inspect pipelines, run checks and summarize failures in your existing chat. Existing custom skills are preserved.
 
+Use **Local CI → … → Copy CLI Command** for the selected project. The [CLI reference](cli.md) includes one-off guest checks, retry IDs, workspace tasks, exit codes and a Python harness.
+
 ```sh
-ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
-"$ci" detect "$PWD"
-"$ci" add "$PWD"
-"$ci" plan "$PWD" full
-"$ci" run "$PWD" quick
-"$ci" latest "$PWD"
-"$ci" status
+export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
+kiln --json ci plan --mode full
+kiln --json ci run --mode full
+kiln --json ci latest
+kiln --json run list
 ```
 
-Commands emit JSON. Use the ID returned by a run for `logs`, `artifacts`, `cancel` and `recover`. Use a project directory or ID for `plan`, `run`, `latest`, `clear-cache` and `forget`. Exit codes are 0 for success, 1 for a non-passing run and 2 for command errors. Local plans, logs and results live in `~/Library/Application Support/Tart Library/CI`. A report-only scan can succeed with findings. These local actions do not require GitHub credentials.
+A preview saves nothing. A normal run saves newly detected checks without overwriting existing settings. Local plans, logs and results live in `~/Library/Application Support/Tart Library/CI`. These actions do not require GitHub credentials.
+
+Existing scripts can still set `ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"` to use the lower-level commands referenced above.
 
 ## Optional GitHub runner service
 
