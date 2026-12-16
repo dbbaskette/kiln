@@ -66,7 +66,7 @@ final class LibraryStore: ObservableObject {
     @Published var activity: [ActivityEntry] = []
     @Published var errorMessage: String?
     @Published var busyCount = 0
-    @Published var preferences = PreferenceFile.load()
+    @Published var preferences: LibraryPreferences
     let writePreferences: (LibraryPreferences) throws -> Void
     @Published var recordedParents: [String:String] = [:]
     @Published var inferredCloneSources: [String: String] = [:]
@@ -108,15 +108,19 @@ final class LibraryStore: ObservableObject {
     @Published var pcProcesses: [UUID: Process] = [:]
 
     init(artworkLibrary: ArtworkLibrary = .shared, pcStorage: PCStorage = .standard, vault: GoldenVault? = nil,
-         writePreferences: @escaping (LibraryPreferences) throws -> Void = PreferenceFile.save) {
-        self.writePreferences = writePreferences
+         writePreferences: ((LibraryPreferences) throws -> Void)? = nil) {
+        // A supplied vault is an isolated library, even when a demo VM has the same
+        // name as a real VM. Never default it to the user's preference store.
+        let persistent = vault == nil && !PreferenceFile.isTestHost
+        preferences = persistent ? PreferenceFile.load() : LibraryPreferences()
+        self.writePreferences = writePreferences ?? (persistent ? PreferenceFile.save : { _ in })
         self.pcStorage = pcStorage
         self.artworkLibrary = artworkLibrary
         goldenVault = vault ?? GoldenVault(root: CloneInference.vmRoot, pcStorage: pcStorage)
         do { golden = try goldenVault.load() }
         catch { goldenProblem = "Golden Images couldn’t be read. Changes are paused. " + error.localizedDescription }
         if let goldenProblem { errorMessage = goldenProblem }
-        if PreferenceFile.needsRepair {
+        if persistent && PreferenceFile.needsRepair {
             errorMessage = "Some settings are unreadable. Library edits are paused to protect library.json. Restore a known good backup in ~/Library/Application Support/Tart Library."
         }
     }
@@ -132,7 +136,7 @@ final class LibraryStore: ObservableObject {
         var settings = preferences.machines[vm.key] ?? VMPreferences()
         settings.signInOnConnect = enabled
         preferences.machines[vm.key] = settings
-        do { try PreferenceFile.save(preferences) }
+        do { try writePreferences(preferences) }
         catch { errorMessage = error.localizedDescription }
     }
 
@@ -192,7 +196,7 @@ final class LibraryStore: ObservableObject {
         settings.credentialID = id
         settings.machineIdentity = Self.identity(name)
         preferences.machines[name] = settings
-        try PreferenceFile.save(preferences)
+        try writePreferences(preferences)
     }
 
     func useGuestLogin(from source: String, for vm: VM) throws {
@@ -201,14 +205,14 @@ final class LibraryStore: ObservableObject {
         settings.credentialID = id
         settings.machineIdentity = Self.identity(vm.Name)
         preferences.machines[vm.key] = settings
-        try PreferenceFile.save(preferences)
+        try writePreferences(preferences)
     }
 
     func forgetGuestLogin(for vm: VM) throws {
         guard canModify(vm.key) else { return }
         guard let id = preferences.machines[vm.key]?.credentialID else { return }
         preferences.machines[vm.key]?.credentialID = nil
-        try PreferenceFile.save(preferences)
+        try writePreferences(preferences)
         if !preferences.machines.values.contains(where: { $0.credentialID == id }),
            preferences.pendingAccess?.values.contains(where: { $0.credentialID == id }) != true {
             try GuestCredentialStore.delete(id: id)
@@ -372,8 +376,10 @@ final class LibraryStore: ObservableObject {
     func apply(_ snapshot: InventorySnapshot) {
         if snapshot != appliedSnapshot {
             appliedSnapshot = snapshot
-            for vm in snapshot.machines where vm.isTart && preferences.machines[vm.key] != nil && preferences.machines[vm.key]?.machineIdentity != Self.identity(vm.Name) {
-                _ = checkIdentity(vm.Name)
+            if goldenVault.root == CloneInference.vmRoot {
+                for vm in snapshot.machines where vm.isTart && preferences.machines[vm.key] != nil && preferences.machines[vm.key]?.machineIdentity != Self.identity(vm.Name) {
+                    _ = checkIdentity(vm.Name)
+                }
             }
             if pcs != snapshot.pcs { pcs = snapshot.pcs }
             if machines != snapshot.machines { machines = snapshot.machines }
@@ -1123,7 +1129,7 @@ final class LibraryStore: ObservableObject {
             throw ArtworkLibrary.ArtworkError.unavailableVM
         }
         preferences = try artworkLibrary.replacing(name: vm.key, in: preferences, choice: choice,
-                                                   image: image, fit: fit, save: PreferenceFile.save)
+                                                   image: image, fit: fit, save: writePreferences)
     }
 
     func toggleFavorite(_ vm: VM) {

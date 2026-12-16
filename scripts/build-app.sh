@@ -58,7 +58,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>2.7.1</string>
-  <key>CFBundleVersion</key><string>44</string>
+  <key>CFBundleVersion</key><string>45</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>
