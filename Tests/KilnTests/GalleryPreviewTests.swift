@@ -162,6 +162,16 @@ final class GalleryPreviewTests: XCTestCase {
             store.golden = try vault.promote(vm, identity: XCTUnwrap(ToolCatalog.vm(dir)), details: XCTUnwrap(snapshot.details[vm.key]),
                 parent: nil, note: i == 0 ? "macOS 27 with Xcode and Swift" : "Ubuntu 24.04 with Node and Go")
         }
+        store.allocatedStorage[names[0]] = 40_420_000_000
+        store.allocatedStorage[names[4]] = 8_688_000_000
+        let preparedImage = try XCTUnwrap(store.golden.image(names[0]))
+        let seed = try vault.prepareFixture(preparedImage)
+        store.preferences.machines[preparedImage.key]?.machineIdentity = preparedImage.identity
+        store.preferences.machines[preparedImage.key]?.linkedBase = seed.base
+        store.diskLayouts[preparedImage.key] = .standalone
+        let cloneView = CloneVMSheet(sourceVM:vms[0], preferStacked:true).environmentObject(store)
+            .tint(LibraryTheme.berry).frame(width:590,height:480).background(LibraryBackdrop())
+        try await render(cloneView,size:CGSize(width:590,height:480),dark:false,output:file.appendingPathExtension("clone.png"))
         for dark in [false, true] {
             let size = dark ? CGSize(width: 960, height: 640) : CGSize(width: 1190, height: 720)
             let root = LibraryView(showGolden: true, resources: resources).environmentObject(store)

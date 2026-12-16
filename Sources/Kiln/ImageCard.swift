@@ -2,6 +2,9 @@ import SwiftUI
 
 extension LibraryImage {
     func origin(in settings: [String: VMPreferences]) -> String {
+        if let pin = pinnedReference, let owner = settings.first(where: { $0.value.linkedBase?.pin == pin }) {
+            return "Linked clone backing image for " + owner.key
+        }
         if let digest, let source = settings.first(where: { entry in
             guard let value = entry.value.publishedImageReference, let ref = OCIImageReference(value) else { return false }
             return entry.value.publishedImageDigest == digest && ref.host == host && ref.repository == repository

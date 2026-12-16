@@ -15,7 +15,7 @@ struct GoldenDeleteSheet: View {
             Label(confirming ? "Confirm the image name" : "Review this version", systemImage: "trash")
                 .font(.title2.bold())
             HStack { Text(image.name).font(.headline); GoldenBadge(image: image) }
-            Text("The source VM and its recovery copy will move to Trash together. Emptying Trash removes them permanently.")
+            Text("The source VM, recovery copy and any prepared template will move to Trash together. Emptying Trash removes them permanently.")
             Group {
                 Text(store.goldenVault.folder(image).path)
                 Text(store.goldenVault.snapshot(image).path)
@@ -65,7 +65,7 @@ struct GoldenDeleteSheet: View {
 
 extension LibraryStore {
     func deleteGolden(_ image: GoldenImage, typed: String) {
-        guard !isBusy, !storageBusy, goldenProblem == nil, !disposableOrigins.values.contains(image),
+        guard preparingLinks[image.id] == nil, !checkingCI.contains(image.id), !isBusy, !storageBusy, goldenProblem == nil, !disposableOrigins.values.contains(image),
               golden.images.contains(image), machines.contains(where: { $0.key == image.key && $0.isLocal && !$0.Running }) else {
             errorMessage = "Refresh and choose a stopped, protected VM."
             return

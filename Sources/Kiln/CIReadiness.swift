@@ -19,8 +19,9 @@ struct ReadinessControl: View {
     let available: Bool
     @State private var result: CIReadiness?
     @State private var showing = false
-    @State private var checking = false
-    @State private var error: String?
+    @EnvironmentObject private var store: LibraryStore
+    private var checking: Bool { store.checkingCI.contains(image.id) }
+    private var error: String? { store.ciIssues[image.id] }
 
     var body: some View {
         Button { showing = true } label: {
@@ -32,7 +33,7 @@ struct ReadinessControl: View {
                     .foregroundStyle(result?.ready == true ? LibraryTheme.mint : LibraryTheme.berry)
             }
         }.buttonStyle(.plain).help("Inspect CI tools and test a disposable clone")
-        .task(id: image.id) { result = CIReadiness.read(image) }
+        .task(id: checking) { result = CIReadiness.read(image) }
         .sheet(isPresented: $showing) {
             VStack(alignment: .leading, spacing: 16) {
                 Label(image.name, systemImage: "checkmark.seal").font(.title2.bold())
@@ -55,15 +56,7 @@ struct ReadinessControl: View {
                     Spacer()
                     if checking { ProgressView().controlSize(.small); Text("See Local CI for progress") }
                     Button(result == nil ? "Test clone" : "Check again") {
-                        checking = true
-                        error = nil
-                        Task {
-                            defer { checking = false }
-                            do {
-                                let data = try await CITool.invoke(["ci-ready", image.name])
-                                result = try JSONDecoder().decode(CIReadiness.self, from: data)
-                            } catch { self.error = error.localizedDescription }
-                        }
+                        store.verifyCI(image)
                     }.buttonStyle(CIActionStyle()).disabled(!available || checking)
                 }
             }.padding(24).frame(width: 530).fixedSize(horizontal: false, vertical: true)
