@@ -66,7 +66,7 @@ Kiln stores a resized PNG with a longest edge of up to 1,440 pixels in `~/Librar
 
 In **New VM**, choose a macOS restore image, an ARM Linux installer, a local source or an OCI image. Light, Developer and Build presets set CPU, RAM and disk together for a fresh install. Review the three numbers before creation. A preset sets disk capacity as well as memory.
 
-The Clone sheet suggests the next available name. You can change it before creating the VM. Local clones retain the guest’s contents, including any signed-in sessions on its disk. They can reference the base’s saved login in the host Keychain. Kiln clears the display name, notes, favorite, additional disk attachments and forwarded host ports. Copy shared folders only when the new guest should have the same access, including write access. A standalone disk and an OCI-backed stacked disk have different dependencies. Editing the displayed parent leaves the backing image unchanged.
+The Clone sheet suggests the next available name. You can change it before creating the VM. Local clones retain the guest’s contents, including any signed-in sessions on its disk. They can reference the base’s saved login in the host Keychain. Kiln clears the display name, notes, favorite, additional disk attachments and forwarded host ports. Copy shared folders only when the new guest should have the same access, including write access. For local standalone sources, Clone creates an independent disk by default. Advanced offers a Linked Clone for supported macOS bases. Editing the displayed parent leaves the backing image unchanged. To remove that dependency, shut down the VM and [convert the disk](storage.md#convert-a-linked-clone).
 
 ## Sending a file
 

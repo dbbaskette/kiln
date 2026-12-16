@@ -335,7 +335,7 @@ struct GoldenSheet: View {
     let request: GoldenRequest
     @State private var name = ""
     @State private var note = ""
-    @State private var linked = true
+    @State private var linked = false
     @State private var verify = false
     private var supportsLinked: Bool {
         guard let vm = request.vm else { return false }
@@ -377,8 +377,13 @@ struct GoldenSheet: View {
                     Text("Use clones to work. Earlier versions stay protected.").foregroundStyle(.secondary)
                     if supportsLinked {
                         Divider()
-                        Toggle("Prepare fast Linked Clones", isOn: $linked)
-                        Text("Runs in the background. May publish the entire guest, including accounts and files, to the local registry and use another disk’s worth of space.").foregroundStyle(.secondary)
+                        DisclosureGroup(linked ? "Advanced · Linked Clones enabled" : "Advanced") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Toggle("Prepare Linked Clones", isOn: $linked)
+                                Text("May publish all guest files and accounts to the local registry and use another disk’s worth of space. Regular clones need no preparation.")
+                                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }.padding(.top, 6)
+                        }
                     }
                     if request.vm?.isTart == true {
                         Toggle("Verify CI readiness", isOn: $verify)

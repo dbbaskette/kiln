@@ -33,6 +33,86 @@ class StorageTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def make_linked(self):
+        self.img.unlink()
+        self.config.write_text('{"os":"darwin","diskFormat":"asif"}')
+        (self.vm/"nvram.bin").write_bytes(b"firmware")
+        key = hashlib.sha256(b"base").hexdigest()
+        self.backing = self.root/"cache/content/sha256"/key
+        self.backing.parent.mkdir(parents=True)
+        self.backing.write_bytes(b"base")
+        media = "application/vnd.cirruslabs.tart."
+        self.manifest = self.vm/"manifest.json"
+        self.manifest.write_text(json.dumps({"layers":[
+            {"mediaType":media+"config.v1"},
+            {"mediaType":media+"disk.v2","annotations":{"org.cirruslabs.tart.disk-file-content-digest":"sha256:"+key}},
+            {"mediaType":media+"nvram.v1"}]}))
+        self.overlay = self.vm/"overlay.asif"
+        self.overlay.write_bytes(b"changes")
+        self.request.update(action="independent", inode=self.overlay.stat().st_ino, limit=7)
+
+    @staticmethod
+    def fake_merge(work, *args):
+        target = work/"merged.asif"
+        target.write_bytes(b"merged")
+        return target
+
+    def test_independent_rejects_more_private_blocks_or_mutation(self):
+        self.make_linked()
+        def changed(work, *args):
+            self.overlay.write_bytes(b"new changes")
+            return self.fake_merge(work)
+        with patch.object(disk, "private_bytes", side_effect=lambda f: 8 if f.name=="merged.asif" else 7):
+            with patch.object(disk, "merge_disk", self.fake_merge), self.assertRaisesRegex(ValueError,"increased"):
+                disk.independent(self.request)
+            with patch.object(disk, "merge_disk", changed), self.assertRaisesRegex(ValueError,"changed"):
+                disk.independent(self.request)
+        self.assertFalse(self.img.exists())
+        self.assertTrue(self.manifest.exists())
+        self.assertEqual(self.overlay.read_bytes(), b"new changes")
+
+    def test_independent_rollback_and_identity(self):
+        self.make_linked()
+        identity = self.vm.stat().st_ino
+        def fail_last(src, dst):
+            if src == self.manifest:
+                raise OSError("busy")
+            src.rename(dst)
+        with patch.object(disk, "private_bytes",return_value=7), patch.object(disk, "merge_disk", self.fake_merge):
+            with patch.object(disk, "move_new",fail_last), self.assertRaisesRegex(OSError,"busy"):
+                disk.independent(self.request)
+            self.assertFalse(self.img.exists())
+            self.assertEqual(self.overlay.read_bytes(), b"changes")
+            self.assertTrue(self.manifest.exists())
+            with patch.object(disk, "move_new",lambda a,b:a.rename(b)):
+                result = disk.independent(self.request)
+        self.assertEqual(self.vm.stat().st_ino,identity)
+        self.assertEqual(result["inode"],self.img.stat().st_ino)
+        self.assertEqual(self.img.read_bytes(), b"merged")
+        self.assertFalse(self.overlay.exists())
+        self.assertFalse(self.manifest.exists())
+        self.assertEqual(self.backing.read_bytes(),b"base")
+
+    def test_independent_rejects_bad_backing_suspension_and_stale_review(self):
+        self.make_linked()
+        with self.assertRaisesRegex(ValueError,"changed"):
+            disk.independent(dict(self.request,folder=-1))
+        state = self.vm/"state.vzvmsave"
+        state.touch()
+        with self.assertRaisesRegex(ValueError,"suspended"):
+            disk.independent(self.request)
+        state.unlink()
+        self.backing.write_bytes(b"wrong disk")
+        with patch.object(disk,"private_bytes",return_value=7):
+            with self.assertRaisesRegex(ValueError,"digest mismatch"):
+                disk.independent(self.request)
+        doc = json.loads(self.manifest.read_bytes())
+        doc["layers"].insert(1,doc["layers"][1])
+        self.manifest.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError,"single backing"):
+            disk.independent(self.request)
+        self.assertEqual(self.overlay.read_bytes(),b"changes")
+
     def test_reserve(self):
         with patch.object(ci,"ROOT",self.root):
             ci.write(self.root/"storage-policy.json",{"reserve":10000})

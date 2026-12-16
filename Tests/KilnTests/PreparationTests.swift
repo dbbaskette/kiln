@@ -30,6 +30,30 @@ final class PreparationTests: XCTestCase {
         } catch { XCTAssertEqual(count,1) }
     }
 
+    func testIndependentClonePreservesGrantsAndRequiresExactVersionForReset() throws {
+        let image = GoldenImage(id:UUID(),family:UUID(),version:2,name:"Demo Base",pcID:nil,identity:"abc",created:Date(),
+                                os:"darwin",cpu:2,memory:4096,capacity:80,note:"",digest:String(repeating:"b",count:64),files:[],stamp:[])
+        let golden = GoldenCatalog(images:[image])
+        let shares = [SharedDirectory(name:"Code",path:"/test",readOnly:true)]
+        var child = VMPreferences(machineIdentity:"child", shares:shares, artworkID:UUID(), cloneSource:image.key,
+                                  stackedGoldenID:image.id, cloneImageReference:"host/demo:base", credentialID:"guest")
+        let art = child.artworkID
+        XCTAssertThrowsError(try child.detachBacking(identity:"replacement",golden:golden))
+        XCTAssertEqual(child.stackedGoldenID,image.id)
+        var unknown = child
+        unknown.stackedGoldenID = nil
+        try unknown.detachBacking(identity:"child",golden:golden)
+        XCTAssertNil(unknown.snapshot)
+        try child.detachBacking(identity:"child",golden:golden)
+        XCTAssertNil(child.stackedGoldenID)
+        XCTAssertNil(child.cloneImageReference)
+        XCTAssertEqual(child.shares,shares)
+        XCTAssertEqual(child.artworkID,art)
+        XCTAssertEqual(child.credentialID,"guest")
+        XCTAssertEqual(child.snapshot?.baseID,image.id)
+        XCTAssertEqual(child.cloneSource,image.key)
+    }
+
     func testVersionAndPublicationOwnership() throws {
         let image = GoldenImage(id:UUID(),family:UUID(),version:1,name:"Demo Base",pcID:nil,identity:"abc",created:Date(),
                                 os:"darwin",cpu:2,memory:4096,capacity:80,note:"",digest:String(repeating:"b",count:64),files:[],stamp:[])

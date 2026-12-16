@@ -46,14 +46,13 @@ struct CreateVMSheet: View {
             _plan = State(initialValue: initial)
             _step = State(initialValue:1)
             _source = State(initialValue:preset.source.image(preset.version))
-            _cloneMode = State(initialValue:.standalone)
         }
     }
 
     @State private var step = 0
     @State private var name = ""
     @State private var source = ""
-    @State private var cloneMode: CloneDiskMode = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone
+    @State private var cloneMode: CloneDiskMode = .standalone
     @State private var allowHTTPRegistry = false
     @State private var includeShares = false
     @State private var ipsw = "latest"
@@ -289,20 +288,18 @@ struct CreateVMSheet: View {
                 }
                 .onChange(of: source) { _ in
                     includeShares = false
-                    if !store.supportsStacking(source) { cloneMode = .standalone }
+                    cloneMode = .standalone
                 }
-                cloneModePicker(selection: $cloneMode, supportsStacking: store.supportsStacking(source), golden: store.golden.image(source) != nil)
+                CloneOptions(selection: $cloneMode, supportsStacking: store.supportsStacking(source), golden: store.golden.image(source) != nil)
                 CloneSharing(source: source, includeShares: $includeShares)
-                Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
             case .image:
                 Link("Browse Tart images ↗",destination:BaseSource.mac.link)
                 TextField("OCI image, such as ghcr.io/org/image:tag", text: $source)
                     .textFieldStyle(.roundedBorder)
-                cloneModePicker(selection: $cloneMode)
+                CloneOptions(selection: $cloneMode)
                 if !source.hasPrefix("localhost:5001/") {
                     Toggle("Registry uses plain HTTP", isOn: $allowHTTPRegistry)
                 }
-                Text(cloneMode.explanation).font(.caption).foregroundStyle(.secondary)
             case nil: EmptyView()
             }
             if kind == .linux || kind == .macOS {
@@ -457,6 +454,9 @@ struct CreateVMSheet: View {
             }
             if source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-") { return "Choose a valid source." }
             if kind == .localClone && selectedLocalSource == nil { return "Choose an available VM." }
+            if kind == .localClone && store.diskLayouts[source] == .stacked {
+                return "Convert this Linked Clone to an independent disk in Review Storage first."
+            }
             if kind == .localClone && selectedLocalSource?.Running == true {
                 return "Stop the source VM before making a clone."
             }
@@ -601,16 +601,15 @@ struct CloneVMSheet: View {
     let sourceIsLocal: Bool
     @State private var source: String
     @State private var name: String
-    @State private var mode: CloneDiskMode
+    @State private var mode: CloneDiskMode = .standalone
     @State private var allowHTTPRegistry = false
     @State private var includeShares = false
 
-    init(sourceVM: VM, preferStacked: Bool = false) {
+    init(sourceVM: VM) {
         sourceIsLocal = sourceVM.isTart
         _source = State(initialValue: sourceVM.Name)
         let baseName = sourceVM.isTart ? sourceVM.Name : String(sourceVM.Name.split(separator: "/").last?.split(separator: ":").first ?? "new-vm")
         _name = State(initialValue: "\(baseName)-clone")
-        _mode = State(initialValue: (preferStacked || !sourceVM.isTart) && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone)
         _allowHTTPRegistry = State(initialValue: sourceVM.Name.hasPrefix("localhost:5001/"))
     }
 
@@ -618,7 +617,6 @@ struct CloneVMSheet: View {
         sourceIsLocal = false
         _source = State(initialValue: image.pinnedReference ?? image.preferredReference)
         _name = State(initialValue: "\(image.name)-clone")
-        _mode = State(initialValue: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 ? .stacked : .standalone)
         _allowHTTPRegistry = State(initialValue: image.host == RegistryImage.host)
     }
 
@@ -634,6 +632,7 @@ struct CloneVMSheet: View {
                 return "The source VM is no longer available."
             }
             if base.Running { return "Stop the source VM before cloning." }
+            if store.diskLayouts[source] == .stacked { return "Convert this Linked Clone in Review Storage first." }
             if mode == .stacked && !store.supportsStacking(source) { return "Choose a Clone for this VM." }
         }
         return nil
@@ -672,7 +671,7 @@ struct CloneVMSheet: View {
                     Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(LibraryTheme.berry).font(.callout)
                 }
             }
-            cloneModePicker(selection: $mode, supportsStacking: !sourceIsLocal || store.supportsStacking(source),
+            CloneOptions(selection: $mode, supportsStacking: !sourceIsLocal || store.supportsStacking(source),
                             golden: sourceIsLocal && store.golden.image(source) != nil)
             if sourceIsLocal { CloneSharing(source: source, includeShares: $includeShares) }
             if !sourceIsLocal {
@@ -825,34 +824,38 @@ private struct LinkedCloneHint: View {
     }
 }
 
-private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking: Bool = true, golden: Bool = false) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-        Text("Disk layout").font(.subheadline.weight(.medium))
-        HStack(spacing: 10) {
-            ForEach(golden && (!supportsStacking || ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27) ? [.standalone] : CloneDiskMode.allCases) { mode in
-                Button {
-                    selection.wrappedValue = mode
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Image(systemName: selection.wrappedValue == mode ? "largecircle.fill.circle" : "circle")
-                                .foregroundStyle(LibraryTheme.berry)
-                            Text(mode == .standalone ? "Clone" : "Linked Clone").fontWeight(.semibold)
-                        }
-                        Text(mode == .standalone
-                             ? (golden ? "Shares unchanged blocks on APFS. Boots independently. Keep the Golden version for checkpoints and reset." : "Boots independently. On APFS, a local clone shares unchanged disk blocks.")
-                             : "Keeps changes in a separate overlay. Needs its local backing disk to boot.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(11)
-                    .background(selection.wrappedValue == mode ? LibraryTheme.berry.opacity(0.10) : Color(nsColor: .controlBackgroundColor),
-                                in: RoundedRectangle(cornerRadius: 9))
+private struct CloneOptions: View {
+    @Binding var selection: CloneDiskMode
+    var supportsStacking = true
+    var golden = false
+    @State private var expanded = false
+
+    var body: some View {
+        let linked = selection == .stacked
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: linked ? "link" : "square.on.square")
+                    .font(.title3).foregroundStyle(linked ? LibraryTheme.berry : LibraryTheme.mint)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(linked ? "Linked Clone" : "Independent Clone").font(.headline)
+                    Text(linked ? "Changes live in an overlay. Keep the exact backing disk to start this VM."
+                         : "Shares unchanged blocks on APFS and boots on its own." +
+                           (golden ? " Includes checkpoints and reset." : ""))
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .disabled(mode == .stacked && (!supportsStacking || ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27))
+                Spacer(minLength: 0)
             }
-        }
+            if supportsStacking && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
+                Divider()
+                DisclosureGroup("Advanced", isExpanded: $expanded) {
+                    Toggle("Use Linked Clone (macOS only)", isOn: Binding(
+                        get: { selection == .stacked }, set: { selection = $0 ? .stacked : .standalone }))
+                        .toggleStyle(.switch).controlSize(.small).padding(.top, 5)
+                }
+            }
+        }.padding(14)
+        .background((linked ? LibraryTheme.berry : LibraryTheme.mint).opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 14))
     }
 }
 

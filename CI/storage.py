@@ -251,6 +251,146 @@ def optimize(request):
                 shutil.rmtree(work)
 
 
+def stacked_base(manifest):
+    require(regular(manifest).st_size < 16 * 1024**2, "Unexpected manifest size.")
+    layers = json.loads(manifest.read_bytes())["layers"]
+    media = "application/vnd.cirruslabs.tart."
+    require(len(layers) >= 3 and layers[0]["mediaType"] == media+"config.v1"
+            and layers[-1]["mediaType"] == media+"nvram.v1"
+            and all(x["mediaType"] == media+"disk.v2" for x in layers[1:-1]),
+            "Conversion supports one immutable macOS base with one overlay.")
+    field = "org.cirruslabs.tart.disk-file-content-digest"
+    hashes = [x["annotations"][field] for x in layers[1:-1] if field in x.get("annotations", {})]
+    require(len(hashes) == 1, "Cannot identify a single backing disk.")
+    return digest(hashes[0])
+
+
+def asif_info(path):
+    import plistlib
+    info = plistlib.loads(run("/usr/sbin/diskutil", "image", "info", "--plist", path))
+    require(info["Image Format"] == "ASIF" and not info["ASIF Info"]["Is Cache"]
+            and not info["Encryption Info"]["Is Encrypted"], "Expected an unencrypted ASIF disk.")
+    identity = info["Identity Info"]
+    return identity["UUID"], identity.get("Parent UUID"), info["Size Info"]["Total Bytes"]
+
+
+def merge_disk(work, base, overlay, key, budget):
+    # diskutil may update a shadow. Give it only private copy-on-write inputs.
+    stage("Checking the immutable backing disk")
+    checksum = hashlib.sha256()
+    with base.open("rb") as source:
+        for chunk in iter(lambda: source.read(8 * 1024**2), b""):
+            checksum.update(chunk)
+    require(checksum.hexdigest() == key, "Backing disk digest mismatch.")
+    for path, name in ((base, "base.asif"), (overlay, "overlay.asif")):
+        if ctypes.CDLL(None).clonefile(os.fsencode(path), os.fsencode(work/name), 1):
+            raise ValueError("Conversion needs APFS copies on the same volume.")
+    source, changes, candidate = work/"base.asif", work/"overlay.asif", work/"merged.asif"
+    base_id, parent, _ = asif_info(source)
+    _, expected, capacity = asif_info(changes)
+    require(not parent and base_id and expected == base_id and capacity > 0,
+            "The overlay does not match this backing disk.")
+    require(shutil.disk_usage(work).free > 3 * capacity + GIB, "Insufficient temporary space to verify the disk.")
+    create = ("/usr/sbin/diskutil", "image", "create", "from", "--format")
+    stage("Merging changes into an independent APFS disk")
+    run(*create, "ASIF", "--shadow", changes, source, candidate)
+    regular(candidate)
+    os.chmod(candidate, 0o600)
+    _, parent, size = asif_info(candidate)
+    require(not parent and size == capacity, "Guest disk size or parent changed unexpectedly.")
+    require(private_bytes(candidate) <= budget, "Independent disk would use more private space. Original kept.")
+    stage("Comparing every guest-visible byte")
+    before, after = work/"before.raw", work/"after.raw"
+    # Use fresh inputs for the reference read, independent of the merge.
+    changes.unlink()
+    if ctypes.CDLL(None).clonefile(os.fsencode(overlay), os.fsencode(changes), 1):
+        raise ValueError("Cannot copy the overlay for verification.")
+    run(*create, "RAW", "--shadow", changes, source, before)
+    run(*create, "RAW", candidate, after)
+    require(regular(before).st_size == regular(after).st_size == capacity, "Incomplete verification images.")
+    compare(before, after)
+    for temp in (before, after, changes, source):
+        temp.unlink()
+    with candidate.open("rb") as result:
+        os.fsync(result.fileno())
+    return candidate
+
+
+def move_new(source, target):
+    # RENAME_EXCL must never overwrite a disk created by another process.
+    if ctypes.CDLL(None).renamex_np(os.fsencode(source), os.fsencode(target), 4):
+        raise OSError("Cannot move disk files safely.")
+
+
+def independent(request):
+    name = request["key"]
+    require(name and name not in (".", "..") and "/" not in name, "Invalid machine.")
+    folder = TART/"vms"/name
+    vault = TART/"kiln-golden"
+    require(folder.resolve() == folder and folder.is_dir() and vault.resolve() == vault,
+            "Missing or linked VM folder.")
+    config, manifest, overlay, nvram = [folder/x for x in ("config.json", "manifest.json", "overlay.asif", "nvram.bin")]
+    key = stacked_base(manifest)
+    base = TART/"cache/content/sha256"/key
+    require(base.resolve() == base, "Unexpected backing path.")
+    fileset = [config, manifest, overlay, nvram, base]
+    original = [stamp(x) for x in fileset]
+
+    def unchanged():
+        require(folder.resolve() == folder and folder.stat().st_ino == request["folder"]
+                and regular(overlay).st_ino == request["inode"]
+                and [stamp(x) for x in fileset] == original
+                and not any(os.path.lexists(folder/x) for x in ("state.vzvmsave", "disk.img", "qemu.pid")),
+                "VM changed, suspended or already independent. Refresh and retry.")
+        protected(name, folder)
+
+    unchanged()
+    vault.mkdir(mode=0o700, exist_ok=True)
+    with exclusive(folder), exclusive(vault), os.fdopen(os.open(config, os.O_RDWR | os.O_NOFOLLOW), "r+b") as handle:
+        fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        meta = json.load(handle)
+        require(os.fstat(handle.fileno()).st_ino == original[0][1] and meta["os"] == "darwin"
+                and meta.get("diskFormat") == "asif", "Expected a stopped macOS ASIF Linked Clone.")
+        # Do not open config.json again while the process owns its POSIX lock.
+        unchanged()
+        budget = private_bytes(overlay)
+        require(0 < budget <= request["limit"], "Private allocation changed. Review the disk again.")
+        work = Path(tempfile.mkdtemp(prefix=".kiln-convert-", dir=TART))
+        clean = True
+        try:
+            candidate = merge_disk(work, base, overlay, key, budget)
+            target = folder/"disk.img"
+            converted = stamp(candidate)
+            stage("Installing the verified independent disk")
+            with exclusive(TART):
+                unchanged()
+                size = private_bytes(candidate)
+                require(size <= min(budget, private_bytes(overlay)), "Private storage increased. Original kept.")
+                clean = False
+                moved = []
+                try:
+                    for src, dst in [(candidate,target), (overlay,work/overlay.name), (manifest,work/manifest.name)]:
+                        move_new(src, dst)
+                        moved.append((src,dst))
+                    require(stamp(target) == converted and stamp(work/overlay.name) == original[2]
+                            and stamp(work/manifest.name) == original[1] and stamp(config) == original[0]
+                            and stamp(nvram) == original[3], "Unexpected file change during conversion.")
+                except Exception:
+                    try:
+                        for src, dst in reversed(moved):
+                            move_new(dst, src)
+                        unchanged()
+                    except Exception as exc:
+                        raise ValueError(f"Recovery required. Keep {work} and the VM folder together.") from exc
+                    clean = True
+                    raise
+                clean = True
+            return dict(before=budget, after=size, inode=converted[1])
+        finally:
+            if clean:
+                shutil.rmtree(work)
+
+
 def files(root, strict=False):
     if not root.exists():
         return
@@ -518,7 +658,7 @@ if __name__ == "__main__":
         os.umask(0o077)
         request = json.load(sys.stdin)
         action = request["action"]
-        handler = {"survey":survey, "analyze":optimize, "compact":optimize, "registry":registry,
+        handler = {"independent":independent, "survey":survey, "analyze":optimize, "compact":optimize, "registry":registry,
                    "review-linked":registry,"release-linked":registry,"collect":registry, "installers":clear_installers}[action]
         print(json.dumps(handler(request)),flush=True)
     except Exception as exc:

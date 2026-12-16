@@ -298,6 +298,7 @@ struct DiskReview: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var center: StorageCenter
     let vm: VM
+    @State private var conversion: DiskFootprint?
     @State private var compress = false
     @State private var rule = CareRule()
     @State private var confirm = false
@@ -337,6 +338,25 @@ struct DiskReview: View {
                     dismiss()
                     DispatchQueue.main.async { store.goldenSheet = GoldenRequest(action:.maintenance,image:image) }
                 }.disabled(store.isBusy)
+            } else if vm.isTart && store.diskLayouts[vm.key] == .stacked {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Make this VM independent", systemImage: "square.on.square")
+                        .font(.headline).foregroundStyle(LibraryTheme.mint)
+                    Text("Merge this VM’s changes with its local backing disk. Your apps, files, shares and network identity stay with this VM. The new disk boots independently.")
+                    Text("Kiln checks every guest byte and switches only if the new disk uses no more private space than this overlay. Registry cleanup is separate.")
+                        .foregroundStyle(.secondary)
+                    if vm.Running || vm.State.lowercased() != "stopped" {
+                        Label("Shut down this VM fully before converting.", systemImage: "power")
+                    } else if (disk?.exclusive ?? 0) <= 0 {
+                        Text("Conversion needs a measurable private storage budget. Check the overlay on APFS.")
+                    } else {
+                        Text("Allow up to three times the guest capacity plus 1 GiB for temporary verification files.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Convert to Independent Clone…") { conversion = disk }
+                            .buttonStyle(LibraryPrimaryButtonStyle())
+                            .disabled(store.isBusy || center.scanning || store.temporaryGuests[vm.key] != nil)
+                    }
+                }.fixedSize(horizontal: false, vertical: true).padding(16).modifier(LibraryGlassSurface())
             } else if vm.Running && vm.isTart && store.diskLayouts[vm.key] == .standalone {
                 guestTools
             } else {
@@ -386,6 +406,17 @@ struct DiskReview: View {
         }.padding(24).frame(width:560)
         .onAppear {
             if let id = center.identity(vm,store) { rule = center.policy.rules[id] ?? CareRule() }
+        }
+        .alert("Convert “\(vm.Name)” to an independent clone?",
+               isPresented: Binding(get: { conversion != nil }, set: { if !$0 { conversion = nil } }),
+               presenting: conversion) { reviewed in
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Convert") {
+                store.convertToIndependent(vm, reviewed: reviewed)
+                dismiss()
+            }
+        } message: { reviewed in
+            Text("Kiln will replace the overlay only after verifying the standalone disk uses at most \(GoldenSpace.size(reviewed.exclusive)) of private space. Keep Kiln open until conversion finishes. Keep an independent backup.")
         }
         .alert("Optimize this disk?",isPresented:$confirm) {
             Button("Cancel",role:.cancel) {}

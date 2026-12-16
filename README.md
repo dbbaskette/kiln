@@ -134,7 +134,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**In the 2.7.1 source build** · [Prepare fast, offline Linked Clones](docs/golden-images.md#prepare-once-clone-offline), see what actually takes up disk space and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
+**In the 2.7.2 source build** · Create independent APFS clones by default, [convert an existing Linked Clone](docs/storage.md#convert-a-linked-clone) without losing its changes and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
 
 **New in 2.7** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
@@ -224,7 +224,7 @@ Shut down a standalone VM and choose **VMs → Image Library → Promote VM**. K
 | I want to… | Choose |
 | --- | --- |
 | Try something once | **Disposable Clone** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
-| Keep a new workspace | **Clone** starts with a space-efficient local disk. For a separate writable overlay on macOS, prepare a [Linked Clone](#clone-a-test-machine) once. |
+| Keep a new workspace | **Clone** starts with a space-efficient local disk. Choose [Advanced](#clone-a-test-machine) only if you need a separate writable overlay. |
 | Update the base | **… → Create Maintenance Clone** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
 | Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
 
@@ -282,11 +282,13 @@ Rosetta translates compatible applications. QEMU emulates the whole PC, so expec
 
 ### Clone a test machine
 
-**Prepare once. Clone offline.** In **VMs → Image Library**, choose **Prepare Linked Clones** on a protected macOS version. When the green bolt appears, choose **Clone → Linked Clone**. Each gets an empty writable overlay and a new network address. No repeat upload, whole-disk scan or registry startup is needed while the template and backing disk are intact.
+**Choose Clone and give it a name.** Kiln creates an independent disk by default. A local APFS clone shares unchanged blocks, needs no registry and can keep its own checkpoints when created from a Golden Image.
 
-On one Apple silicon Mac, a 37.63 GiB cached disk took 37.5 seconds to prepare. Eight subsequent disposable clones took **4–10 ms each** to create across two sessions. These are local creation times, excluding initial publication, UI refresh and guest boot. [How it works and how to reproduce it](docs/golden-images.md#prepare-once-clone-offline)
+On one Apple silicon Mac, 12 regular clones of a 37.63 GiB base took a median **20 ms** each. Prepared Linked Clones took **8 ms** each after a one-time 50-second preparation from cache. These timings exclude publication, library refresh and guest boot. [How preparation works](docs/golden-images.md#prepare-once-clone-offline)
 
-**Where did my space go?** Open **Storage** on the image card. A 37.63 GiB Golden disk, recovery copy and cache may share the same blocks. A 33 GiB registry upload can still cost another 33 GiB. Review unused automatic uploads before removing them, or turn off preparation at promotion and use a regular **Clone** for local work and CI.
+**Want a separate overlay?** On macOS 27+, select a supported macOS image and choose **Clone → Advanced → Use Linked Clone**. First use may publish the entire guest to the local registry. Keep its immutable backing disk available. Preparation is optional and off by default.
+
+**Already have a Linked Clone?** Shut it down and choose **Review storage → Convert to Independent Clone**. Kiln compares every guest-visible byte and checks APFS private storage before switching. After conversion, open the Golden version’s **Storage → Review registry cleanup** to retire an unused automatic upload. [Conversion and space checks](docs/storage.md#convert-a-linked-clone)
 
 **Does deleting the original double the space used?** No. APFS keeps any block still used by a clone. There is no catch-up copy. Kiln separately protects a Golden version while a clone uses it for reset. A Linked Clone uses Tart’s stacked format and needs the exact cached backing image to boot. Keep its backing disk available for the life of the clone.
 
@@ -296,10 +298,10 @@ Keep a clean macOS base for trying beta software. Shut it down, choose **Clone**
 | Disk type | How it works |
 | --- | --- |
 | **Clone** | Default for local VMs and CI. On APFS the disks share unchanged blocks. Each boots independently. A clone of a protected image also gets checkpoints and reset. |
-| **Linked Clone** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln prepares the pinned version in the background or on first use. Keep the backing image while any clone uses it. |
+| **Advanced → Linked Clone** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln prepares the pinned version in the background or on first use. Keep the backing image while any clone uses it. |
 
 <p align="center">
-  <img src="docs/images/clone.png" width="49%" alt="Clone sheet with Clone and Linked Clone options">
+  <img src="docs/images/clone.png" width="49%" alt="Independent Clone with optional Advanced settings">
   <img src="docs/images/artwork.png" width="44%" alt="Artwork picker showing built-in landscapes and a custom image">
 </p>
 

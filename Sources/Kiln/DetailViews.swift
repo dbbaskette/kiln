@@ -176,6 +176,9 @@ struct VMDetailView: View {
             if vm.Running {
                 Button { confirmStop = true } label: { Label("Stop", systemImage: "stop.fill") }
                     .disabled(store.isBusy)
+            } else if store.diskLayouts[vm.key] == .stacked {
+                Button { store.storageSelection = vm } label: { Label("Convert…", systemImage: "internaldrive") }
+                    .disabled(store.isBusy).help("Convert to Independent Clone")
             } else {
                 Button(action: onClone) { Label("Clone…", systemImage: "square.on.square") }
                     .disabled(store.isBusy)
@@ -324,6 +327,9 @@ struct VMDetailView: View {
                          : "This VM has its own disk.img. The base link is provenance, not a disk file it needs to run.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if store.diskLayouts[vm.key] == .stacked {
+                    Button("Convert to Independent Clone…") { store.storageSelection = vm }.disabled(store.isBusy)
                 }
                 if let imageReference = store.preferences.machines[vm.Name]?.cloneImageReference {
                     VStack(alignment: .leading, spacing: 4) {
