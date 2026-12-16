@@ -134,6 +134,8 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
+**In the 2.7.1 source build** · [Prepare fast, offline Linked Clones](docs/golden-images.md#prepare-once-clone-offline), see what actually takes up disk space and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
+
 **New in 2.7** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
 **[Download Kiln 2.7.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.7.0)** · [Installer (.dmg)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.dmg) · [User guide (.pdf)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-User-Guide.pdf) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/SHA256SUMS)
@@ -202,7 +204,7 @@ Quick Install requires Apple silicon, macOS 26+, Tart with ASIF support, interne
 
 **VMs → Local VMs** shows every local machine. **Clones** filters that list. **Image Library** brings protected bases, registry publications and downloads together. A **Golden** base is a locked **Local** VM. **Registry** means the image is published. **Cached** means Tart has a local copy. Select a card to inspect versions, storage and known dependencies. Registry layer sizes can include shared data.
 
-**Start with Clone.** Publishing is optional. Open the image’s **… → Publish to Registry** only when you want a separate OCI copy. Kiln starts the local registry, suggests a valid versioned tag, checks for conflicts and verifies the uploaded digest. Publishing alone leaves the download cache empty.
+**Start with Clone.** Publishing is optional. Open the image’s **… → Publish to Registry** only when you want a separate OCI copy. Kiln starts the local registry, suggests a valid versioned tag, checks for conflicts and verifies the uploaded digest. On supported macOS Golden Images, publishing also populates the local cache for Linked Clones.
 
 A Golden Image and its verified OCI copies share one card. Unrelated downloads and publications remain visible on their own. Kiln combines registry and cache entries only when the repository and manifest digest match. It labels stacked backing images when it has a matching publication record. Download, clone or remove a verified cached copy from its details. Cache removal leaves the published copy in place and is blocked while stacked or unverified disks are present.
 
@@ -216,13 +218,13 @@ Shut down a standalone VM and choose **VMs → Image Library → Promote VM**. K
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/image-library-dark.png">
-  <img src="docs/images/image-library.png" width="630" alt="A Golden Image with Clone and Disposable Clone actions, plus verified registry and cache copies">
+  <img src="docs/images/image-library.png" width="630" alt="Golden versions with Linked Clone readiness, CI checks and storage controls">
 </picture>
 
 | I want to… | Choose |
 | --- | --- |
 | Try something once | **Disposable Clone** starts a disposable copy. Save work outside the guest and keep Kiln open until shutdown so it can remove the disk. |
-| Keep a new workspace | **Clone** starts with a space-efficient local disk. For compatible macOS VMs you can also publish to an OCI registry and use a [Linked Clone](#clone-a-test-machine). |
+| Keep a new workspace | **Clone** starts with a space-efficient local disk. For a separate writable overlay on macOS, prepare a [Linked Clone](#clone-a-test-machine) once. |
 | Update the base | **… → Create Maintenance Clone** makes a working copy. Update it, test it and shut down. Choose **Promote as New Version** from its menu. |
 | Roll back or recover | Expand **Versions**. **Make Current** changes the default for the family. **Restore** checks the saved copy and creates a new VM without overwriting the original. |
 
@@ -275,12 +277,18 @@ Rosetta translates compatible applications. QEMU emulates the whole PC, so expec
 ### Use your desktop
 
 - **Reconnect.** Choose **Connect** on a running VM to return to its existing window. For a headless Tart guest, use **More → Screen Sharing & SSH** after enabling the service in the guest.
-- **Move files.** Use **Send File** with the Tart Guest Agent for a one-off transfer. For ongoing access, add a Mac folder under **Sharing** before starting the VM. Give it write access only if you want the guest to change those files.
-- **Sign in.** Save guest credentials in the Mac Keychain. Clipboard sharing is on by default and needs support inside the guest. [Guest login and connection guide →](docs/connections-and-guest-login.md)
+- **Move files.** Copy files in Finder and click **Paste Files** in the running VM’s Overview. The Tart Guest Agent writes real files to its **Tart Inbox**. Use **Send File** to pick them manually. For ongoing access, add a Mac folder under **Sharing** before starting the VM. Give it write access only if you want the guest to change those files.
+- **Sign in.** Save guest credentials in the Mac Keychain. Click **Clipboard** to compare saved settings, live launch flags and guest support. Try **Repair Clipboard** or **Paste as Keystrokes** for a login field. [Guest login and connection guide →](docs/connections-and-guest-login.md)
 
 ### Clone a test machine
 
-**Does deleting the original double the space used?** No. APFS keeps any block still used by a clone. There is no catch-up copy. Kiln separately protects a Golden version while a clone uses it for reset. A Linked Clone uses Tart’s stacked format and needs the exact cached backing image to boot. Choose that option when you distribute a pinned registry image across machines.
+**Prepare once. Clone offline.** In **VMs → Image Library**, choose **Prepare Linked Clones** on a protected macOS version. When the green bolt appears, choose **Clone → Linked Clone**. Each gets an empty writable overlay and a new network address. No repeat upload, whole-disk scan or registry startup is needed while the template and backing disk are intact.
+
+On one Apple silicon Mac, a 37.63 GiB cached disk took 37.5 seconds to prepare. Eight subsequent disposable clones took **4–10 ms each** to create across two sessions. These are local creation times, excluding initial publication, UI refresh and guest boot. [How it works and how to reproduce it](docs/golden-images.md#prepare-once-clone-offline)
+
+**Where did my space go?** Open **Storage** on the image card. A 37.63 GiB Golden disk, recovery copy and cache may share the same blocks. A 33 GiB registry upload can still cost another 33 GiB. Review unused automatic uploads before removing them, or turn off preparation at promotion and use a regular **Clone** for local work and CI.
+
+**Does deleting the original double the space used?** No. APFS keeps any block still used by a clone. There is no catch-up copy. Kiln separately protects a Golden version while a clone uses it for reset. A Linked Clone uses Tart’s stacked format and needs the exact cached backing image to boot. Keep its backing disk available for the life of the clone.
 
 
 Keep a clean macOS base for trying beta software. Shut it down, choose **Clone**, and give the copy a name. The sidebar groups clones under their base. If Kiln inferred the relationship, you can confirm **Likely clone** in Overview.
@@ -288,7 +296,7 @@ Keep a clean macOS base for trying beta software. Shut it down, choose **Clone**
 | Disk type | How it works |
 | --- | --- |
 | **Clone** | Default for local VMs and CI. On APFS the disks share unchanged blocks. Each boots independently. A clone of a protected image also gets checkpoints and reset. |
-| **Linked Clone** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln can publish the base and pin its digest. Keep the backing image while any clone uses it. |
+| **Linked Clone** · macOS 27+ | The clone writes changes to an overlay backed by an immutable macOS OCI image. Kiln prepares the pinned version in the background or on first use. Keep the backing image while any clone uses it. |
 
 <p align="center">
   <img src="docs/images/clone.png" width="49%" alt="Clone sheet with Clone and Linked Clone options">

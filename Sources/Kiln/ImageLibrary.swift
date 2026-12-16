@@ -141,7 +141,7 @@ struct VMImageShelf {
             let owners = catalog.images.filter { version in
                 guard let pin = item.pinnedReference, let saved = preferences.machines[version.key],
                       saved.machineIdentity == version.identity else { return false }
-                if saved.goldenPublications?[pin] == version.id { return true }
+                if LinkedBase.known(version, saved)?.pin == pin || saved.goldenPublications?[pin] == version.id { return true }
                 guard let reference = saved.publishedImageReference.flatMap(OCIImageReference.init) else { return false }
                 return reference.host == item.host && reference.repository == item.repository &&
                     saved.publishedImageDigest == item.digest && saved.publishedImageFingerprint == version.digest
@@ -180,8 +180,9 @@ struct LocalPublication {
         image = RegistryImage(repository: String(parts[0]), tag: String(parts[1]))
     }
 
-    func arguments(for name: String) -> [String] {
-        ["push", "--insecure", "--concurrency", "1", "--chunk-size", "4", name, image.reference]
+    func arguments(for name: String, cache: Bool = false) -> [String] {
+        ["push", "--insecure", "--concurrency", "1", "--chunk-size", "4"] +
+            (cache ? ["--populate-cache"] : []) + [name, image.reference]
     }
 
     func checkAvailable(session: URLSession) async throws {

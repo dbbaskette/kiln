@@ -23,15 +23,18 @@ serves the display from the host instead and needs no guest setting.
 
 ## Clipboard
 
-Clipboard sharing is a launch option. Kiln detects a running process's
-`--no-clipboard` flag and displays an explanation in the VM details. Remove the
-flag from the CI launcher on its next run, or enable **Share clipboard** when
-starting through Kiln. This does not restart a running CI VM.
-Sharing defaults to on for new and older saved configurations. The running VM's
-details show the actual launcher setting, separately from the next-start setting.
+In **VMs → Local VMs**, select a running Tart VM and click **Clipboard** in Overview. **Saved for next start** reflects **Boot & Devices → Share clipboard**. **Current launch** reads the active Tart flags. Restart manually after changing the setting. Kiln leaves isolated CI launches with `--no-clipboard` alone.
 
-Guest clipboard integration is also required. A password field at the guest
-login screen may reject paste even when normal desktop clipboard sharing works.
+**Check Guest** asks the guest which integration processes are running. Unknown means Kiln cannot verify the session. A detected agent is a signal, and a harmless paste into a guest editor is the end-to-end check. A guest login field may reject ordinary paste.
+
+**Repair Clipboard** requires confirmation and an active RPC connection.
+
+* On macOS, sign in to the desktop. An RPC-only [Tart Guest Agent](https://github.com/cirruslabs/tart-guest-agent#installation) handles commands but lacks clipboard support. Kiln can start a separate user LaunchAgent running `--run-vdagent` using the installed executable. The agent’s combined `--run-agent` mode already includes clipboard and RPC. If RPC is unavailable, install the login agent in the guest first. To undo Kiln’s change, unload and remove only `~/Library/LaunchAgents/dev.kiln.clipboard.plist` inside that guest.
+* On Ubuntu Desktop, Kiln tries to start the user agent or install **spice-vdagent** and restart its service. If guest admin approval is needed, run `sudo apt install spice-vdagent` and `sudo systemctl restart spice-vdagentd.service` inside the guest, then sign out and back in. Server guests without a graphical desktop have no desktop clipboard.
+
+**Paste as Keystrokes** asks before sending a single line of up to 1,024 printable US keyboard characters. Choose the guest field first, then return to Kiln and confirm the VM. Kiln checks the display process and focused window on each stroke. Switching windows stops typing. Kiln never sends Return or records the text in Activity. You need macOS Accessibility permission, a visible Tart window and matching keyboard layout. Kiln cannot verify which text field is selected inside the VM. Avoid typing secrets into visible fields.
+
+**Paste Files** reads Finder file URLs only when clicked. Review the destination and names. Kiln streams regular files through the existing Tart Guest Agent to **~/Tart Inbox** for the account running RPC. Existing files are preserved. Folders, symbolic links, inaccessible files and text containing filenames do not qualify. Use **Send File** for the picker or **Sharing** for live directories.
 
 ## Saved guest logins
 

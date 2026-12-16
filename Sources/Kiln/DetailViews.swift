@@ -68,17 +68,8 @@ struct VMDetailView: View {
                         else { GoldenPromotionMenu(vm: vm) }
                     }
                 }
-                if vm.Running {
-                    HStack {
-                        Label(store.clipboardEnabledVMs.contains(vm.Name) ? "Clipboard sharing on"
-                              : store.clipboardDisabledVMs.contains(vm.Name) ? "Clipboard sharing off"
-                              : "Clipboard status unavailable", systemImage: "clipboard")
-                        Spacer()
-                        Button("Send File…") { store.sendFile(to: vm) }.disabled(store.isBusy)
-                        Button("Clipboard settings") { tab = .boot }.buttonStyle(.link).foregroundStyle(LibraryTheme.berry)
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    .help("Clipboard sharing defaults to on. The guest agent must be installed and running. Launch options apply on the next start.")
+                if vm.Running && vm.isTart {
+                    ClipboardControl(vm: vm) { tab = .boot }.id(vm.id)
                 }
 
                 if let message = store.signInMessages[vm.Name] {
@@ -1130,7 +1121,7 @@ struct SharingView: View {
                 }
                 DisclosureGroup("Access folders inside the VM") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Use shared folders to move files; Tart's display clipboard shares text. Changes to files in a mounted folder appear while the VM runs.")
+                        Text("Copy files in Finder and use Paste Files in Overview, or mount a folder for live changes.")
                         Text("macOS: /Volumes/My Shared Files. Linux: mount the virtiofs tag using the folder's name.")
                     }
                     .font(.system(size: 13)).foregroundStyle(.secondary)

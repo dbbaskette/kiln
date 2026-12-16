@@ -120,7 +120,7 @@ extension LibraryStore {
         }
     }
 
-    func protect(_ request: GoldenRequest, note: String) {
+    func protect(_ request: GoldenRequest, note: String, linked: Bool = false, verify: Bool = false) {
         guard !isBusy, let vm = request.vm, let identity = request.identity,
               let live = machines.first(where: { $0.key == vm.key }), let details = detailsByName[vm.key] else {
             errorMessage = "The VM is unavailable. Refresh before promoting it."
@@ -162,6 +162,10 @@ extension LibraryStore {
                 }
                 finishOperation(true)
                 revealName = vm.key
+                if let image = golden.image(vm.key) {
+                    if linked && image.supportsLinked { prepareLinked(image) }
+                    if verify && image.pcID == nil { verifyCI(image) }
+                }
             } catch {
                 finishOperation(false)
                 let failure = error.localizedDescription

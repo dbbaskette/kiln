@@ -285,7 +285,7 @@ def digest(value):
     return value[7:]
 
 
-def registry_plan(root):
+def registry_plan(root, excluding=None, allow_empty=False):
     # Retain every revision (including untagged/pinned manifests) and layer link.
     # Only completely orphaned blob files can ever become candidates.
     repos = root/"repositories"
@@ -293,6 +293,8 @@ def registry_plan(root):
     require(repos.is_dir() and blobs.is_dir(), "No complete registry found.")
     live, manifests, tagged, data = set(), set(), set(), {}
     for path in files(root, strict=True):
+        if excluding is not None and excluding in path.parents:
+            continue
         rel = path.relative_to(root)
         if path.name == ".DS_Store":
             continue
@@ -314,7 +316,7 @@ def registry_plan(root):
             manifests.add(key)
             if path.parent.name == "current":
                 tagged.add(key)
-    require(manifests or not data, "No manifest history. Cannot establish reachability.")
+    require(allow_empty or excluding is not None or manifests or not data, "No manifest history. Cannot establish reachability.")
     pending = list(manifests)
     visited = set()
     while pending:
@@ -356,6 +358,9 @@ def registry(request):
             file = locks.enter_context(os.fdopen(os.open(path, os.O_RDWR | os.O_NOFOLLOW),"r+b"))
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not os.path.lexists(REGISTRY/"registry.sock"), "Stop the registry first.")
+        if request["action"] in ("review-linked","release-linked"):
+            with exclusive(TART/"kiln-golden"):
+                return prepared_copy(root, request)
         paths, retained = registry_plan(root)
         if request["action"] == "collect":
             require(request["token"] == receipt(paths), "Registry changed. Scan again.")
@@ -364,6 +369,102 @@ def registry(request):
             return dict(count=0,retained=retained,bytes=0,token="")
         return dict(count=len(paths), retained=retained, bytes=sum(private_bytes(p) for p in paths),
                     token=receipt(paths))
+
+
+def prepared_copy(root, request):
+    # A tagged target must be the only revision in a Kiln-owned repository.
+    # Subtract the pre-existing orphans so this can never perform general GC.
+    version = request["version"]
+    require(re.fullmatch(r"[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}", version), "Invalid version.")
+    vault = TART/"kiln-golden"
+    catalog = vault/"catalog.json"
+    prefs = SUPPORT/"library.json"
+    regular(catalog)
+    regular(prefs)
+    item = next((i for i in json.loads(catalog.read_bytes())["images"] if i["id"] == version), None)
+    require(item and item["os"] == "darwin" and not item.get("pcID"), "Check this Golden version.")
+    name = item["name"]
+    settings = json.loads(prefs.read_bytes())["machines"]
+    saved = settings[name]
+    repo = request["repo"]
+    key = digest(request["digest"])
+    pin = "localhost:5001/"+repo
+    require(saved["machineIdentity"] == item["identity"] and
+            not any(t.startswith(pin+":") for vm in settings.values() for t in (vm.get("explicitPublications") or {})),
+            "Keep explicitly published images.")
+    legacy = "tart-library/"+(re.sub("[^a-z0-9._-]", "-", name.lower())[:48].strip("-._") or "vm")
+    legacy += "-"+hashlib.sha256(name.encode()).hexdigest()[:12]
+    linked = saved.get("linkedBase", {})
+    require((repo == "tart-library/prepared-"+version.lower() and linked ==
+             dict(repository=repo, version=version, digest=request["digest"])) or
+            (repo == legacy and saved.get("publishedImageReference") == pin+":base" and
+             saved.get("publishedImageFingerprint") == item["digest"] and saved.get("publishedImageDigest") == request["digest"]),
+            "No verified automatic publication for this version.")
+    folder = root/"repositories"/repo
+    require(folder.is_dir() and folder.resolve() == folder, "Check the registry repository.")
+    before, _ = registry_plan(root)
+    manifest = root/"blobs/sha256"/key[:2]/key/"data"
+    require(regular(manifest).st_size <= 16*1024**2, "Unexpected manifest size.")
+    raw = manifest.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == key, "Manifest changed.")
+    doc = json.loads(raw)
+    layers = {digest(i["digest"]) for i in [doc["config"]]+doc["layers"]}
+    disks = {i["digest"] for i in doc["layers"] if ".tart.disk." in i["mediaType"]}
+    require(disks and set(doc).isdisjoint({"subject","manifests","blobs"}), "Expected a standalone Tart image.")
+    expected = {"_manifests/revisions/sha256/"+key+"/link":key,
+                "_manifests/tags/base/current/link":key,
+                "_manifests/tags/base/index/sha256/"+key+"/link":key}
+    expected.update({"_layers/sha256/"+k+"/link":k for k in layers})
+    links = sorted(files(folder, strict=True))
+    require({str(p.relative_to(folder)):digest(p.read_text().strip()) for p in links
+             if regular(p).st_size <= 128} == expected and len(links) == len(expected),
+            "Other uploads, tags or revisions exist. Keep this repository.")
+    require(not (folder/"_uploads").exists() or not any((folder/"_uploads").iterdir()), "An upload is pending.")
+    paths = sorted(set(registry_plan(root, excluding=folder)[0])-set(before))
+    require(all(p.parent.name in layers | {key} for p in paths), "Unexpected registry change.")
+    token = receipt([catalog,prefs]+links+paths)
+    size = sum(private_bytes(p) for p in paths)
+    base = TART/"vms"/name
+    require(base.parent == TART/"vms" and base.resolve() == base and vault.resolve() == vault, "Invalid base path.")
+    require(item["files"] == ["config.json","nvram.bin","disk.img"], "Unexpected source files.")
+    def current(f):
+        _, ino, ns, length = stamp(f)
+        return f"{ino}:{length}:{ns//10**9}:{ns%10**9}"
+    require([current(base/f) for f in item["files"]] == item["stamp"], "The Golden source changed.")
+    for guest in (TART/"vms").iterdir():
+        if guest.name == ".DS_Store":
+            continue
+        require(guest.is_dir() and not guest.is_symlink(), "Unverified VM folder.")
+        if (guest/"disk.img").is_file() and not os.path.lexists(guest/"overlay.asif"):
+            continue
+        data = guest/"manifest.json"
+        require((guest/"overlay.asif").is_file() and not (guest/"disk.img").exists() and
+                regular(data).st_size < 16*1024**2, "Unverified VM. Keep the registry copy.")
+        chain = {desc["digest"] for desc in json.loads(data.read_bytes())["layers"] if ".tart.disk." in desc["mediaType"]}
+        child = settings.get(guest.name,{})
+        require(chain and not disks.issubset(chain) and child.get("stackedGoldenID") != version and
+                child.get("cloneImageReference") != pin+"@"+request["digest"], "Keep the backing image for "+guest.name+".")
+    if request["action"] == "release-linked":
+        require(token == request["token"], "The registry changed. Review storage again.")
+        with open(base/"config.json","r+b") as config:
+            fcntl.lockf(config, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(not (base/"state.vzvmsave").exists() and receipt([catalog,prefs]+links+paths) == token, "Source changed.")
+            # Detach only this repository. Blobs remain recoverable as orphans
+            # if interrupted before unlinks, never remove other live layers.
+            staging = Path(tempfile.mkdtemp(dir=REGISTRY,prefix=".retire-"))
+            folder.rename(staging/"retired")
+            try:
+                remaining = set(registry_plan(root, allow_empty=True)[0])
+                require(set(paths) <= remaining, "Registry references changed.")
+            except Exception:
+                (staging/"retired").rename(folder)
+                staging.rmdir()
+                raise
+            shutil.rmtree(staging)
+            for path in paths:
+                path.unlink()
+    return dict(count=len(paths), retained=len(layers)+1-len(paths), bytes=size, token=token)
+
 
 
 def interrupted(root, hours):
@@ -418,7 +519,7 @@ if __name__ == "__main__":
         request = json.load(sys.stdin)
         action = request["action"]
         handler = {"survey":survey, "analyze":optimize, "compact":optimize, "registry":registry,
-                   "collect":registry, "installers":clear_installers}[action]
+                   "review-linked":registry,"release-linked":registry,"collect":registry, "installers":clear_installers}[action]
         print(json.dumps(handler(request)),flush=True)
     except Exception as exc:
         print(json.dumps(dict(error="Storage is busy. Stop the workload and retry." if isinstance(exc,BlockingIOError)

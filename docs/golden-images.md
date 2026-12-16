@@ -9,6 +9,20 @@ Use a Golden Image when you want a repeatable starting point. A favorite moves u
 3. In **VMs → Image Library**, choose **Promote VM**. You can also use **Promote to Golden Image** in the VM’s menu. Add a note such as “Xcode 27, iOS SDK and Homebrew”. Allow time to read and hash large disks twice.
 4. Look for the gold lock and the verification date. A failed copy or checksum leaves the source unpromoted. No existing VM is promoted by a name match.
 
+## Prepare once, clone offline
+
+On a Mac running macOS 27 or later, promote a stopped standalone macOS Tart VM. **Prepare fast Linked Clones** is selected initially on supported images. Turn it off to skip publication and use ordinary APFS clones. **Verify CI readiness** is optional and boots a disposable guest. Local CI still uses independent copy-on-write clones.
+
+For an existing version choose **VMs → Image Library → Prepare Linked Clones**. Keep Kiln open. The original stays protected and you can make ordinary clones while preparation runs. For the first Linked Clone you can also go directly to **Clone → Linked Clone**. No separate Publish step is required. Preparation can expose everything inside the disk to local registry clients. Remove personal accounts and secrets before publishing.
+
+Kiln checks the exact version and reuses its pinned cache when possible. If needed, it restores the matching publication or publishes a dedicated local tag. Tart creates a never-booted overlay. Kiln moves it into its protected vault and records the identities and timestamps of the template and backing file. Once the green bolt appears, each new Linked Clone gets a copy-on-write overlay and fresh MAC address. It can boot with the registry stopped while the immutable Tart backing disk remains available. A changed source, missing disk or damaged template invalidates readiness. Restore a changed base from recovery, or retry preparation for a missing template.
+
+![Creating a Linked Clone from a prepared version](images/clone.png)
+
+**Storage** separates the protected disk, APFS private bytes, registry layers and known writable overlays. **Remove Linked Clone preparation** moves just the small template to Trash. **Review registry cleanup** checks whether Kiln can release its own automatic publication. See [storage and dependency checks](storage.md#golden-image-storage). Manual publications stay separate from automatic cleanup.
+
+**Performance check.** The opt-in `LinkedPerformanceTests` fixture uses a disposable Tart home under `/private/tmp/kiln-linked.*/lab`, a protected test VM named `Bench Golden` and its one matching local registry cache under `cache/OCIs/localhost%3A5001/tart-library`. Use an APFS copy of a clean, stopped macOS test image, promote that copy inside the isolated home and copy the digest directory, never an alias to real storage. Set `TART_HOME` to the isolated lab, `KILN_LINKED_LAB=1` and `TART_NO_AUTO_PRUNE=1`. Run `swift test --filter LinkedPerformanceTests`. Add `KILN_LINKED_BOOT=1` for guest-agent and file transfer checks. Repeat to measure reuse after relaunch. A first upload can take minutes and is excluded from the cached preparation measurement.
+
 ## Which copy should I make?
 
 - **Disposable Clone** is for throwaway experiments. Kiln creates a uniquely named copy, launches it and watches the process. When the process exits, Kiln checks the temporary VM’s identity and stopped state before removing it. Closing the session loses its changes. Keep Kiln running. If interrupted, review any leftover `kiln-quick-` VM before deleting it. Kiln won’t delete an unrecognized VM on the next launch.

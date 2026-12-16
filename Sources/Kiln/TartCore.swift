@@ -51,6 +51,7 @@ struct VMPreferences: Codable {
     var favorite: Bool?
     var cloneSource: String? = nil
     var snapshot: SnapshotOrigin?
+    var linkedBase: LinkedBase?
     var stackedGoldenID: UUID?
     var maintenanceFamily: UUID?
     var cloneImageReference: String? = nil
@@ -306,7 +307,7 @@ enum LocalVMRevision {
             let handle = try FileHandle(forReadingFrom: url)
             do {
                 var bytesRead: UInt64 = 0
-                while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
+                while let chunk = try autoreleasepool(invoking: { try handle.read(upToCount: 4 * 1024 * 1024) }), !chunk.isEmpty {
                     hash.update(data: chunk)
                     bytesRead += UInt64(chunk.count)
                 }

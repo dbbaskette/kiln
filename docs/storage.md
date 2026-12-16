@@ -2,6 +2,16 @@
 
 Open **VMs → Storage** and choose **Scan storage**. Start with the largest disks, then check **Dependencies** before removing anything. A clone can depend on a registry image or share blocks with another local disk. The graph shows known relationships. APFS does not identify every owner of a block.
 
+## Golden Image storage
+
+In **VMs → Image Library** choose **Storage** on a version. The protected disk shows its allocation. Recovery, cache and immutable backing files show only their private blocks. Registry layers and known Linked Clone overlays appear separately. Kiln never adds those rows into an exact total. Private size cannot identify every file sharing a block, and several tags can use the same registry layers.
+
+For example, a 37.63 GiB disk with fully shared local copies, 33.02 GiB of private registry storage and a 0.89 GiB overlay would use roughly **71.54 GiB** if the local copies share the same extents. Guest capacity can be much larger. Finder and command-line totals can count shared blocks multiple times.
+
+* For the largest savings, stop the registry when clients are idle, then choose **Review registry cleanup**. Verify the tag and reclaimable size before confirming. This retires only a verified Kiln-generated upload with no known dependent Linked Clone. The worker checks the version, source, catalog, registry locks, upload state, revisions and blob references again. Explicit publications, other tags, shared layers, unrelated orphans and live backing files are preserved. External tools using the retired tag will need a new publication.
+* **Remove Linked Clone preparation** retires only the tiny template. It keeps registry storage and the cache. New Linked Clones will need preparation again. Resolve dependent or unverified guests first.
+* Keep the backing image while Linked Clones exist. Remove obsolete clones through Kiln after saving their work. Never manually delete files from Tart’s content store. An independent APFS **Clone** needs no registry upload.
+
 ## Read the numbers
 
 - **Capacity** is the size the guest sees. Reclaiming space leaves it unchanged.

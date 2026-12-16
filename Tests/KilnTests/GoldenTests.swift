@@ -25,6 +25,31 @@ final class GoldenTests: XCTestCase {
                           details: details, parent: parent, note: "Release")
     }
 
+    func testPreparedTemplateRejectsReplacementsAndUsesExclusiveNames() throws {
+        let vm = try fixture("Bench Golden")
+        let details = VMDetails(OS:"darwin", CPU:4, Memory:4096, Disk:50, DiskFormat:"asif", Size:"1 MB", Display:"1024x768", Running:false, State:"stopped")
+        let image = try XCTUnwrap(vault.promote(vm,identity:XCTUnwrap(ToolCatalog.vm(vault.root.appendingPathComponent(vm.Name))),
+                                                details:details,parent:nil,note:"").image(vm.key))
+        let seed = try vault.prepareFixture(image)
+        XCTAssertEqual(vault.readySeed(image,base:seed.base),seed)
+        if image.supportsLinked {
+            try vault.instantiate(image,seed:seed,target:"new vm")
+            XCTAssertThrowsError(try vault.instantiate(image,seed:seed,target:"new vm"))
+            XCTAssertThrowsError(try vault.instantiate(image,seed:seed,target:"../outside"))
+            XCTAssertEqual(VMDiskLayout.inspect(name:"new vm",root:vault.root),.stacked)
+            let prefs = LibraryPreferences(machines:[image.key:VMPreferences(machineIdentity:image.identity,linkedBase:seed.base)])
+            XCTAssertThrowsError(try vault.retireTemplate(image,base:seed.base,preferences:prefs) { _ in XCTFail("Dependent clone") })
+            try FileManager.default.removeItem(at:vault.root.appendingPathComponent("new vm"))
+            var moved: URL?
+            try vault.retireTemplate(image,base:seed.base,preferences:prefs) { moved = $0 }
+            XCTAssertEqual(moved,vault.seedFolder(image))
+        }
+        try Data("changed".utf8).write(to:vault.tartCache.appendingPathComponent("content/sha256/" + seed.content))
+        XCTAssertNil(vault.readySeed(image,base:seed.base))
+        try Data("changed".utf8).write(to:vault.seedFolder(image).appendingPathComponent("overlay.asif"))
+        XCTAssertThrowsError(try vault.instantiate(image,seed:seed,target:"other"))
+    }
+
     func testRecoveryAndConflictingDestination() throws {
         let machine = try fixture("base")
         let image = try XCTUnwrap(promote(machine).image("BASE"))

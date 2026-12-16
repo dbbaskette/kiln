@@ -261,7 +261,7 @@ final class StorageCenter: ObservableObject {
     }
 
     func job(_ store: LibraryStore, title:String, execute: @escaping @MainActor () async throws -> String) {
-        guard !store.isBusy, store.creating == nil else { return }
+        guard !store.isBusy, store.creating == nil, store.preparingLinks.isEmpty else { return }
         store.busyCount += 1
         store.storageBusy = true
         store.beginOperation(title,stage:"Checking storage…")

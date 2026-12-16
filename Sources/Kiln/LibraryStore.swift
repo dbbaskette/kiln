@@ -90,6 +90,10 @@ final class LibraryStore: ObservableObject {
     let artworkLibrary: ArtworkLibrary
 
     let goldenVault: GoldenVault
+    @Published var preparingLinks: [UUID:String] = [:]
+    @Published var linkedIssues: [UUID:String] = [:]
+    @Published var checkingCI = Set<UUID>()
+    @Published var ciIssues: [UUID:String] = [:]
     @Published var golden = GoldenCatalog()
     @Published var goldenProblem: String?
     @Published var snapshotVM: VM?
@@ -257,7 +261,7 @@ final class LibraryStore: ObservableObject {
     private var directoryDebounce: Task<Void, Never>?
     private var pendingOutput = ""
     private var outputFlushScheduled = false
-    private lazy var registrySession: URLSession = {
+    lazy var registrySession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 4
         config.timeoutIntervalForResource = 6
@@ -505,7 +509,7 @@ final class LibraryStore: ObservableObject {
     func stopRegistry() { changeRegistryState(start: false) }
 
     func setKeepRegistryRunning(_ enabled: Bool) {
-        guard !registryRuntimeBusy else { return }
+        guard !registryRuntimeBusy, preparingLinks.isEmpty else { return }
         registryRuntimeBusy = true
         if enabled { registryProxy.stop() }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -537,7 +541,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func changeRegistryState(start: Bool) {
-        guard !registryRuntimeBusy else { return }
+        guard !registryRuntimeBusy, preparingLinks.isEmpty else { return }
         registryRuntimeBusy = true
         DispatchQueue.global(qos: .userInitiated).async {
             let status = start ? NativeRegistry.start() : NativeRegistry.stop()
@@ -787,8 +791,22 @@ final class LibraryStore: ObservableObject {
             completion?(false)
             return
         }
+        if !preparingLinks.isEmpty && ["prune","delete","push","pull"].contains(arguments[0]) {
+            errorMessage = "Wait for Linked Clone preparation to finish."
+            completion?(false)
+            return
+        }
         if arguments[0] == "prune" || (arguments[0] == "delete" && arguments.dropFirst().contains(where: { $0.contains("/") })) {
             let root = CloneInference.vmRoot
+            guard !golden.images.contains(where: { image in
+                guard FileManager.default.fileExists(atPath: goldenVault.seedFolder(image).path) else { return false }
+                guard arguments[0] == "delete", let pin = LinkedBase.known(image, preferences.machines[image.key]) else { return true }
+                return arguments.dropFirst().contains { $0 == pin.pin || $0.hasPrefix(RegistryImage.host + "/" + pin.repository + ":") }
+            }) else {
+                errorMessage = "Keep Tart cache files while Golden Images have prepared Linked Clones. You can release unused registry space under Image Library → Storage."
+                completion?(false)
+                return
+            }
             guard let dirs = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil),
                   dirs.filter({ !$0.lastPathComponent.hasPrefix(".") }).allSatisfy({
                       ToolCatalog.vm($0) != nil && VMDiskLayout.inspect(name: $0.lastPathComponent, root: root) == .standalone
@@ -932,22 +950,33 @@ final class LibraryStore: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.prompt = "Send to \(vm.Name)"
         guard panel.runModal() == .OK else { return }
-        let files = panel.urls
+        sendFiles(panel.urls, to: vm)
+    }
+
+    func sendFiles(_ files: [URL], to vm: VM, clipboardPID: pid_t? = nil) {
+        guard vm.isTart, vm.Running, !isBusy, !files.isEmpty, files.allSatisfy(GuestTransfer.regular) else {
+            errorMessage = "Choose regular files and a running Tart VM."
+            return
+        }
         busyCount += 1
         beginOperation("Send \(files.count) files to \(vm.Name)", stage: "Transferring…")
         Task {
             var failures = 0
             for (index, url) in files.enumerated() {
-                updateOperationOutput("\(index + 1) of \(files.count) · \(url.lastPathComponent)")
+                if let clipboardPID, (try? GuestClipboard.session(vm.Name)) != clipboardPID {
+                    failures += files.count - index
+                    break
+                }
+                updateOperationOutput("\(index + 1) of \(files.count)")
                 let result = await Task.detached(priority: .userInitiated) {
                     GuestTransfer.send(url, to: vm.Name)
                 }.value
-                record(result)
+                if clipboardPID == nil { record(result) }
                 if !result.succeeded { failures += 1 }
             }
             busyCount -= 1
             finishOperation(failures == 0)
-            if failures > 0 { errorMessage = "\(failures) of \(files.count) transfers failed. See Activity for details." }
+            if failures > 0 { errorMessage = "\(failures) of \(files.count) transfers failed. Check the guest agent, file names and available space." }
         }
     }
 
@@ -1170,7 +1199,20 @@ final class LibraryStore: ObservableObject {
             completion?(false)
             return
         }
-        let sourceVersion = golden.image(vm.key)
+        guard preparingLinks.isEmpty, !storageBusy, goldenProblem == nil else {
+            errorMessage = "Wait for preparation or storage maintenance to finish and check the Golden Image catalog."
+            completion?(false)
+            return
+        }
+        if let image = golden.image(vm.key) {
+            clonePrepared(image, target: target, includeShares: includeShares, completion: completion)
+            return
+        }
+        guard (try? goldenVault.load().image(vm.key) == nil) == true else {
+            errorMessage = "Refresh the Golden Image catalog before cloning."
+            completion?(false)
+            return
+        }
         let plan = LocalStackedClonePlan(sourceName: vm.Name)
         busyCount += 1
         stopAfterCurrentCloneStep = false
@@ -1322,21 +1364,18 @@ final class LibraryStore: ObservableObject {
             preferences.machines[target] = base.cloneSettings(
                 source: vm.Name, pinnedImage: pinnedReference, includeShares: includeShares)
             preferences.machines[target]?.machineIdentity = Self.identity(target)
-            if let sourceVersion, golden.image(vm.key) == sourceVersion, goldenVault.isIntact(sourceVersion) {
-                preferences.machines[target]?.stackedGoldenID = sourceVersion.id
-            }
             if creating == nil { revealName = target }
             guard savePreferences() else { return }
             success = true
         }
     }
 
-    private func updateCloneStage(_ stage: String) {
+    func updateCloneStage(_ stage: String) {
         cloneWorkflowStage = stage
         operation?.stage = stage
     }
 
-    private func continueClone() -> Bool {
+    func continueClone() -> Bool {
         guard !stopAfterCurrentCloneStep else {
             errorMessage = "Stopped before creating the clone. Any completed base publication remains available."
             return false
@@ -1344,7 +1383,7 @@ final class LibraryStore: ObservableObject {
         return true
     }
 
-    private func ensureLocalRegistry() async throws {
+    func ensureLocalRegistry() async throws {
         guard !registryRuntimeBusy else { throw PCError("The registry is changing state. Try again shortly.") }
         registryRuntimeBusy = true
         let status = await Task.detached(priority: .userInitiated) { NativeRegistry.start() }.value
@@ -1367,7 +1406,7 @@ final class LibraryStore: ObservableObject {
     func publish(_ vm: VM, plan: LocalPublication) async throws -> String {
         let target = plan.image
         let version = golden.image(vm.key)
-        guard vm.isTart, !isBusy, !storageBusy, !registryRuntimeBusy, !isQueued(vm.key),
+        guard vm.isTart, !isBusy, !storageBusy, !registryRuntimeBusy, preparingLinks.isEmpty, !isQueued(vm.key),
               startingVMs[vm.key] == nil, goldenProblem == nil, temporaryGuests[vm.key] == nil,
               let identity = Self.identity(vm.key), checkIdentity(vm.key) else {
             throw PCError("Wait for active operations and check the VM identity.")
@@ -1390,7 +1429,7 @@ final class LibraryStore: ObservableObject {
             try checkSource()
             operation?.stage = "Publishing " + target.reference
             let result = await Task.detached(priority: .userInitiated) {
-                TartProcess.run(plan.arguments(for: vm.Name)) { chunk in
+                TartProcess.run(plan.arguments(for: vm.Name, cache: version?.supportsLinked == true)) { chunk in
                     DispatchQueue.main.async { self.updateOperationOutput(chunk) }
                 }
             }.value
@@ -1437,7 +1476,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private func persistPublication(_ saved: VMPreferences, key: String) throws {
+    func persistPublication(_ saved: VMPreferences, key: String) throws {
         var next = preferences
         next.machines[key] = saved
         do { try writePreferences(next) }
@@ -1562,7 +1601,7 @@ final class LibraryStore: ObservableObject {
         catch { errorMessage = "Could not save library settings: \(error.localizedDescription)"; return false }
     }
 
-    private func record(_ result: CommandResult) {
+    func record(_ result: CommandResult) {
         let safe = result.redactedForActivity
         activity.insert(ActivityEntry(arguments: safe.arguments, output: String(safe.output.suffix(65_536)), status: safe.status), at: 0)
         if activity.count > 100 { activity.removeLast() }

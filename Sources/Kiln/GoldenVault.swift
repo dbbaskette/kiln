@@ -191,6 +191,9 @@ struct GoldenVault {
             // Move the pair to Trash together. Roll back both paths if the
             // catalog write or Finder move fails. Never recursively erase a VM.
             try fm.createDirectory(at: bundle, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let seed = seedFolder(image)
+            let prepared = bundle.appendingPathComponent("Linked Template")
+            var movedSeed = false
             var movedBase = false, movedRecovery = false, saved = false
             do {
                 guard isIntact(image), renamex_np(live.path, base.path, UInt32(RENAME_EXCL)) == 0 else {
@@ -203,6 +206,11 @@ struct GoldenVault {
                     throw PCError("The base changed or the recovery copy could not be moved.")
                 }
                 movedRecovery = true
+                if fm.fileExists(atPath: seed.path) {
+                    try validateSeedOwnership(image)
+                    try fm.moveItem(at: seed, to: prepared)
+                    movedSeed = true
+                }
                 guard try stamps(recovery, image.files) == recoveryStamp else { throw PCError("Recovery data changed.") }
                 try save(catalog)
                 saved = true
@@ -211,6 +219,7 @@ struct GoldenVault {
             } catch {
                 do {
                     if saved { try save(original) }
+                    if movedSeed { try fm.moveItem(at: prepared, to: seed) }
                     if movedRecovery { try fm.moveItem(at: recovery, to: backup) }
                     if movedBase { try fm.moveItem(at: base, to: live) }
                 } catch {
@@ -363,12 +372,7 @@ struct GoldenVault {
             destination = pcStorage.directory(id)
             pc = copy
         } else {
-            let file = temp.appendingPathComponent("config.json")
-            guard var config = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
-                throw PCError("Invalid VM configuration.")
-            }
-            config["macAddress"] = "02:" + (0..<5).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined(separator: ":")
-            try JSONSerialization.data(withJSONObject: config).write(to: file, options: .atomic)
+            try regenerateMAC(in: temp)
             destination = root.appendingPathComponent(name)
         }
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -376,6 +380,15 @@ struct GoldenVault {
             throw PCError("Couldn’t create the restored VM. Check for a name conflict or insufficient space.")
         }
         return (pc?.key ?? name, pc)
+    }
+
+    func regenerateMAC(in temp: URL) throws {
+        let file = temp.appendingPathComponent("config.json")
+        guard var config = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
+            throw PCError("Invalid VM configuration.")
+        }
+        config["macAddress"] = "02:" + (0..<5).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined(separator: ":")
+        try JSONSerialization.data(withJSONObject: config).write(to: file, options: .atomic)
     }
 
     struct Usage: Equatable {

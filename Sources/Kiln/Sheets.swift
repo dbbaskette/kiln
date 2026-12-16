@@ -409,7 +409,7 @@ struct CreateVMSheet: View {
                 reviewRow("Base", source)
                 reviewRow("Disk layout", cloneMode == .standalone ? "Clone" : "Linked Clone")
                 if cloneMode == .stacked && selectedLocalSource != nil {
-                    Text("Kiln checks for a matching published base. If none exists, it publishes the stopped VM to the local registry before cloning. This may use substantial storage.")
+                    LinkedCloneHint(source: source)
                         .font(.subheadline).foregroundStyle(.secondary)
                     if let vm = selectedLocalSource { reviewRow("Source storage", "About \(vm.Size) GB") }
                 }
@@ -625,6 +625,7 @@ struct CloneVMSheet: View {
     @FocusState private var editingName: Bool
 
     private var problem: String? {
+        if mode == .stacked && !store.preparingLinks.isEmpty { return "Linked Clone preparation is in progress. You can create a Clone now." }
         if let nameProblem = store.nameProblem(name) { return nameProblem }
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.hasPrefix("-") { return "Enter a valid source." }
@@ -679,14 +680,7 @@ struct CloneVMSheet: View {
                     .help("For an HTTP registry such as localhost:5001. Passes --insecure to Tart.")
             }
             if mode == .stacked && sourceIsLocal {
-                let sourceVM = store.machines.first { $0.isTart && $0.Name == source }
-                let saved = store.preferences.machines[source]
-                Text(saved?.publishedImageDigest == nil
-                     ? "Kiln will check existing published images. If none matches, it will publish this base to the local registry. Source storage: about \(sourceVM?.Size ?? 0) GB."
-                     : "Kiln will check and reuse this base image if unchanged, then create the clone. Source storage: about \(sourceVM?.Size ?? 0) GB.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("Local image: \(saved?.publishedImageReference ?? LocalStackedClonePlan(sourceName: source).imageReference)")
-                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                LinkedCloneHint(source: source)
                 if let free = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())[.systemFreeSize] as? NSNumber {
                     Text("Mac storage free: \(VMStorageUsage.format(free.int64Value))")
                         .font(.caption).foregroundStyle(.secondary)
@@ -815,6 +809,22 @@ private struct CloneSharing: View {
     }
 }
 
+private struct LinkedCloneHint: View {
+    @EnvironmentObject var store: LibraryStore
+    let source: String
+    var body: some View {
+        if let image = store.golden.image(source),
+           let base = LinkedBase.known(image, store.preferences.machines[image.key]),
+           store.goldenVault.readySeed(image, base: base) != nil {
+            Label("Ready offline · New writable overlay from " + image.label, systemImage: "bolt.circle.fill")
+                .font(.callout.bold()).foregroundStyle(LibraryTheme.mint)
+        } else {
+            Text("First use prepares a local backing disk. Kiln may publish all guest files and accounts to your local registry, using substantial extra storage.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking: Bool = true, golden: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 8) {
         Text("Disk layout").font(.subheadline.weight(.medium))
@@ -831,7 +841,7 @@ private func cloneModePicker(selection: Binding<CloneDiskMode>, supportsStacking
                         }
                         Text(mode == .standalone
                              ? (golden ? "Shares unchanged blocks on APFS. Boots independently. Keep the Golden version for checkpoints and reset." : "Boots independently. On APFS, a local clone shares unchanged disk blocks.")
-                             : "Saves changes separately. Needs its cached backing image to boot. Requires a registry to set up.")
+                             : "Keeps changes in a separate overlay. Needs its local backing disk to boot.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

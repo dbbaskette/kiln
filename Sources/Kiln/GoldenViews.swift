@@ -153,11 +153,8 @@ private struct GoldenPanel: View {
                     Text(image.name).font(.system(size: 19, weight: .bold, design: .rounded))
                         .lineLimit(1).truncationMode(.middle).help(image.name)
                     Text(hardware).font(.callout).foregroundStyle(.secondary)
-                    Text("Local · Protected base · " + VMStorageUsage.format(store.allocatedStorage[image.key]) + " on disk")
+                    Text("Local · Protected base" + (store.allocatedStorage[image.key].map { " · " + GoldenSpace.size($0) + " on disk" } ?? ""))
                         .font(.caption).foregroundStyle(.secondary)
-                    if image.pcID == nil && intact {
-                        ReadinessControl(image: image, available: available).id(image.id)
-                    }
                     if !image.note.isEmpty { Text(image.note).lineLimit(2).help(image.note) }
                     if checked {
                         if usage == nil {
@@ -174,7 +171,7 @@ private struct GoldenPanel: View {
                     Button("Create Maintenance Clone…") { store.goldenSheet = GoldenRequest(action: .maintenance, image: image) }
                         .disabled(!available)
                     if let live, live.isTart {
-                        Button("Publish to Registry…") { publish(live) }.disabled(!available)
+                        Button("Publish to Registry…") { publish(live) }.disabled(!available || !store.preparingLinks.isEmpty)
                     }
                     Button("Restore as New VM…") { store.goldenSheet = GoldenRequest(action: .restore, image: image) }
                         .disabled(store.isBusy || usage == nil)
@@ -182,10 +179,13 @@ private struct GoldenPanel: View {
                         NSWorkspace.shared.activateFileViewerSelecting([store.goldenVault.snapshot(image)])
                     }.disabled(usage == nil)
                     Divider()
-                    Button("Delete this version…", role: .destructive) { deleting = image }.disabled(!available)
+                    Button("Delete this version…", role: .destructive) { deleting = image }.disabled(!available || store.preparingLinks[image.id] != nil || store.checkingCI.contains(image.id))
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Image actions")
             }.padding(16)
+            if intact {
+                GoldenPreparationView(image: image, available: available)
+            }
             Divider()
             HStack(spacing: 12) {
                 if !detail {
@@ -212,14 +212,15 @@ private struct GoldenPanel: View {
                         .background(LibraryTheme.action, in: Capsule())
                 }.buttonStyle(.plain).disabled(!available).opacity(available ? 1 : 0.55).fixedSize()
             }.lineLimit(1).padding(.horizontal, 16).padding(.vertical, 12)
-            if !copies.isEmpty {
+            if !copies.isEmpty && (expanded || detail) {
                 Divider()
                 ForEach(copies) { item in
                     Button { inspect(item) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(item.preferredReference).lineLimit(1).truncationMode(.middle)
+                                Text(LinkedBase.known(image, store.preferences.machines[image.key])?.pin == item.pinnedReference && item.pinnedReference != nil ? "Linked Clone backing image" : item.preferredReference)
+                                    .lineLimit(1).truncationMode(.middle).help(item.preferredReference)
                                 Text([sourceLabels[item.id], item.storageLabel].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -295,7 +296,7 @@ private struct GoldenPanel: View {
                 }.font(.callout)
             }
             Divider()
-            Text("Recovery storage · \(image.label)").font(.headline)
+            Text("Recovery copy · \(image.label)").font(.headline)
             if let usage {
                 HStack {
                     Label(VMStorageUsage.format(usage.shared) + " shared", systemImage: "square.on.square")
@@ -334,6 +335,12 @@ struct GoldenSheet: View {
     let request: GoldenRequest
     @State private var name = ""
     @State private var note = ""
+    @State private var linked = true
+    @State private var verify = false
+    private var supportsLinked: Bool {
+        guard let vm = request.vm else { return false }
+        return vm.isTart && store.supportsStacking(vm.key) && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    }
     private var promoting: Bool { request.action == .promote || request.action == .upgrade }
     private var quick: Bool { request.action == .quick }
 
@@ -364,7 +371,20 @@ struct GoldenSheet: View {
                     }.padding(14)
                         .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
                 }
-                Text("Kiln will verify an APFS recovery copy before locking this VM. You’ll use clones for changes. Kiln will keep every protected version.")
+                VStack(alignment: .leading, spacing: 11) {
+                    Label("Protect original and verify an APFS recovery copy", systemImage: "checkmark.shield.fill")
+                        .foregroundStyle(LibraryTheme.mint).font(.headline)
+                    Text("Use clones to work. Earlier versions stay protected.").foregroundStyle(.secondary)
+                    if supportsLinked {
+                        Divider()
+                        Toggle("Prepare fast Linked Clones", isOn: $linked)
+                        Text("Runs in the background. May publish the entire guest, including accounts and files, to the local registry and use another disk’s worth of space.").foregroundStyle(.secondary)
+                    }
+                    if request.vm?.isTart == true {
+                        Toggle("Verify CI readiness", isOn: $verify)
+                        Text("Boot a temporary clone, check its tools and remove it.").foregroundStyle(.secondary)
+                    }
+                }.font(.callout).padding(14).background(LibraryTheme.mint.opacity(0.075), in: RoundedRectangle(cornerRadius: 14))
                 Text("Remove personal accounts and secrets first. Anything on the guest disk goes into every copy. Direct Tart commands outside Kiln can still change it.")
                     .foregroundStyle(.secondary)
                 TextField("Version notes (optional)", text: $note).textFieldStyle(.roundedBorder)
@@ -383,11 +403,11 @@ struct GoldenSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(request.confirmationTitle) {
-                    if promoting { store.protect(request, note: String(note.prefix(240))) }
+                    if promoting { store.protect(request, note: String(note.prefix(240)), linked: linked && supportsLinked, verify: verify) }
                     else { store.copyGolden(request, name: name) }
                     dismiss()
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(store.isBusy || (!promoting && !quick && store.nameProblem(name) != nil))
+                    .disabled(store.isBusy || (promoting && linked && supportsLinked && !store.preparingLinks.isEmpty) || (!promoting && !quick && store.nameProblem(name) != nil))
             }
         }.padding(24).frame(width: 510).fixedSize(horizontal: false, vertical: true)
             .onAppear {

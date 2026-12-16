@@ -137,6 +137,85 @@ class StorageTests(unittest.TestCase):
         (self.root/"two.ipsw").touch()
         self.assertEqual(disk.installers(self.root,1),[first])
 
+    def test_prepared_registry_only_deletes_owned_unshared_data(self):
+        root = disk.REGISTRY/"data/docker/registry/v2"
+        runtime = disk.CONTAINERS/"machines/00000000-0000-0000-0000-000000005001/runtime.lock"
+        runtime.parent.mkdir(parents=True)
+        runtime.touch()
+        disk.REGISTRY.mkdir()
+        (disk.REGISTRY/"startup.lock").touch()
+        def blob(raw):
+            key = hashlib.sha256(raw).hexdigest()
+            file = root/"blobs/sha256"/key[:2]/key/"data"
+            file.parent.mkdir(parents=True)
+            file.write_bytes(raw)
+            return "sha256:"+key,file
+        version = str(uuid.uuid4()).upper()
+        repo = "tart-library/prepared-"+version.lower()
+        tag = root/"repositories"/repo
+        layer, file = blob(b"disk")
+        config, shared = blob(b"config")
+        _, garbage = blob(b"unrelated")
+        ref, manifest = blob(json.dumps(dict(schemaVersion=2,config=dict(digest=config),
+            layers=[dict(digest=layer,mediaType="application/vnd.cirruslabs.tart.disk.v2")])).encode())
+        def link(name, value):
+            path = tag/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text(value)
+            return path
+        link("_manifests/revisions/sha256/"+ref[7:]+"/link", ref)
+        link("_manifests/tags/base/current/link",ref)
+        link("_manifests/tags/base/index/sha256/"+ref[7:]+"/link",ref)
+        for name in [layer,config]:
+            link("_layers/sha256/"+name[7:]+"/link",name)
+        link("../../elsewhere/_layers/sha256/"+config[7:]+"/link",config)
+        (self.vm/"nvram.bin").write_bytes(b"data")
+        files = ["config.json","nvram.bin","disk.img"]
+        stamps = []
+        for name in files:
+            _,ino,ns,size = disk.stamp(self.vm/name)
+            stamps.append(f"{ino}:{size}:{ns//10**9}:{ns%10**9}")
+        vault = self.root/"kiln-golden"
+        vault.mkdir()
+        (vault/"catalog.json").write_text(json.dumps(dict(images=[dict(id=version,name="fixture",identity="vm",
+            os="darwin",files=files,stamp=stamps)])))
+        prefs = self.root/"library.json"
+        settings = dict(machineIdentity="vm",linkedBase=dict(repository=repo,digest=ref,version=version))
+        def save():
+            prefs.write_text(json.dumps(dict(machines=dict(fixture=settings))))
+        save()
+        req = dict(action="review-linked", version=version, repo=repo,digest=ref)
+        with patch.object(disk,"SUPPORT",self.root),patch.object(disk,"private_bytes",return_value=512):
+            report = disk.registry(req)
+            self.assertEqual(report["bytes"],1024)
+            req.update(action="release-linked",token=report["token"])
+            other = self.root/"vms"/"unknown"
+            other.mkdir()
+            (other/"overlay.asif").touch()
+            (other/"manifest.json").write_bytes(manifest.read_bytes())
+            with self.assertRaisesRegex(ValueError,"Keep the backing"):
+                disk.registry(req)
+            shutil.rmtree(other)
+            extra = link("_manifests/tags/other/current/link",ref)
+            with self.assertRaisesRegex(ValueError,"Other uploads"):
+                disk.registry(req)
+            extra.unlink()
+            settings["explicitPublications"] = {"localhost:5001/"+repo+":base":ref}
+            save()
+            with self.assertRaisesRegex(ValueError,"explicitly"):
+                disk.registry(req)
+            del settings["explicitPublications"]
+            save()
+            with self.assertRaisesRegex(ValueError,"changed"):
+                disk.registry(req)
+            req.update(token=disk.registry(dict(req,action="review-linked"))["token"])
+            disk.registry(req)
+        self.assertFalse(tag.exists())
+        self.assertFalse(file.exists())
+        self.assertFalse(manifest.exists())
+        self.assertTrue(garbage.exists() and shared.exists() and self.img.exists())
+
+
     def test_registry_offline_and_receipt(self):
         root = disk.REGISTRY/"data/docker/registry/v2"
         def blob(raw):
