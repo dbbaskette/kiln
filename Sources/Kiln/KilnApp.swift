@@ -3,6 +3,32 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @main
+enum KilnMain {
+    @MainActor static func main() {
+        guard CommandLine.arguments.dropFirst().first == "--protect-builder" else {
+            KilnApp.main()
+            return
+        }
+        do {
+            guard CommandLine.arguments.count == 3 else { throw PCError("Expected a builder name.") }
+            let name = CommandLine.arguments[2]
+            let inventory = VMInventory.loadLocal()
+            let root = CloneInference.vmRoot
+            guard let vm = inventory.machines.first(where: { $0.Name == name }),
+                  let details = inventory.details[name], details.OS == "linux",
+                  let identity = ToolCatalog.vm(root.appendingPathComponent(name)) else {
+                throw PCError("Choose a local Linux builder.")
+            }
+            let vault = GoldenVault(root: root, pcStorage: .standard)
+            _ = try vault.promote(vm, identity: identity, details: details, parent: nil,
+                                  note: "Docker Buildx · Ubuntu ARM64 · disposable OCI builds")
+        } catch {
+            fputs("Builder protection failed: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+}
+
 struct KilnApp: App {
     @NSApplicationDelegateAdaptor(RegistryAppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore()

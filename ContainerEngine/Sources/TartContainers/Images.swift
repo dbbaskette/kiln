@@ -51,6 +51,9 @@ func fetch(_ reference: String, preference: ContainerArchitecture, refresh: Bool
             }
         }
     }
+    guard !ref.hasPrefix("localhost/kiln-build/") else {
+        throw ContainerIssue("Local build missing for this platform. Rebuild or import its OCI archive.")
+    }
     let arch = try preference.resolve(available: await available(ref))
     if !refresh { try arch.requireRuntime() }
     let store = try storage(arch)

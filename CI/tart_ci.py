@@ -946,7 +946,11 @@ class Pipeline:
                 self.log("macOS VM slot available. Starting.\n")
             yield gate
 
-    def mac(self, step, output, env, state):
+    def vm_options(self):
+        return dict(KILN_BUILD_ARCH="none")
+
+    def mac(self, step, output, env, state, *, source=None):
+        source = source or self.source
         while True:
             info = agent_status()
             if not (info["active"] or (info["loaded"] and not info["live"])):
@@ -964,14 +968,14 @@ class Pipeline:
         check_golden(base)
         check(shutil.which("node", path=environment()["PATH"]), "Install Node.js for the VM runner.")
         if "guest" in step:
-            check((self.source / step["guest"]).is_file(), "Missing VM guest script.")
-        config = self.source / ("ci-" + uuid.uuid4().hex + ".sh")
+            check((source / step["guest"]).is_file(), "Missing VM guest script.")
+        config = source / ("ci-" + uuid.uuid4().hex + ".sh")
         command = script(self.config, step, mac=True, exports=env)
         if self.package_dir:
             mount_root = "/mnt/kiln" if platform == "linux-vm" else MOUNTS
             command = self.with_packages(command, mount_root+"/source/"+self.package_dir.name)
         config.write_text(command)
-        command = ["/bin/bash", RUNNER, "--auto", "--project", self.source, "--name",
+        command = ["/bin/bash", RUNNER, "--auto", "--project", source, "--name",
                    "tart-ci-" + self.dir.name[:10], "--base", base, "--guest", config.name]
         state["base"] = base
         self.save()
@@ -979,7 +983,8 @@ class Pipeline:
         try:
             with self.mac_admission(base) as gate, file.open("wb") as log:
                 check_golden(base)
-                proc = sp.Popen(command, env=dict(environment(), TART_TEST_RUNS_DIR=str(output), KILN_VM_PLATFORM=platform),
+                options = self.vm_options()
+                proc = sp.Popen(command, env=dict(environment(), TART_TEST_RUNS_DIR=str(output), KILN_VM_PLATFORM=platform, **options),
                                 stdin=sp.DEVNULL, stdout=log, stderr=log)
                 try:
                     while proc.poll() is None:

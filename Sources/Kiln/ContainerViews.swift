@@ -86,6 +86,7 @@ struct ContainerWorkspace: View {
     let useInKit: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reference = ""
+    @State private var showBuilder = false
     @State private var platform: ContainerArchitecture = .automatic
     @State private var tags: [String] = []
     @State private var browsing = false
@@ -164,6 +165,7 @@ struct ContainerWorkspace: View {
             Text(change.current == change.latest ? "Your pinned image is current." :
                  "Current \(change.current)\nDownloaded \(change.latest)\nReview a new disk without copying ports, secrets, environment or mounts. Keep the original for rollback.")
         }
+        .sheet(isPresented: $showBuilder) { ImageBuilderSheet(desk: desk) }
         .sheet(item: $desk.editor) { spec in ContainerEditor(desk: desk, initial: spec) }
         .alert("Container operation failed", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
             Button("OK") { desk.error = nil }
@@ -228,6 +230,16 @@ struct ContainerWorkspace: View {
 
     private var catalog: some View {
         VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                if desk.building { ProgressView().controlSize(.small) }
+                else { Image(systemName: "shippingbox.fill").foregroundStyle(LibraryTheme.berry) }
+                Text(desk.buildMessage ?? "Build locally from a Dockerfile or recipe")
+                    .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                Spacer()
+                Button("Build Image…") { showBuilder = true }.disabled(desk.building || preview)
+                Button { desk.library() } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(desk.loading).help("Refresh local images")
+            }.padding(14).modifier(LibraryGlassSurface())
             HStack {
                 TextField("alpine:3.22 or ghcr.io/owner/image:tag", text: $reference)
                     .textFieldStyle(.roundedBorder).controlSize(.large)
@@ -284,6 +296,9 @@ struct ContainerWorkspace: View {
                         }
                     }
                     Spacer()
+                    if image.reference.hasPrefix("localhost/kiln-build/") {
+                        Label("Local build", systemImage: "hammer.fill").font(.caption).foregroundStyle(LibraryTheme.berry)
+                    }
                     PlatformBadge(architecture: image.architecture, compact: true)
                     Menu {
                         Button("Copy image reference") { copy(image.reference) }
@@ -291,7 +306,9 @@ struct ContainerWorkspace: View {
                             useInKit(image.reference)
                         }
                         Button("Copy manifest digest") { copy(image.digest) }
-                        Button("Pull again") { desk.library(["pull", image.reference, image.architecture.rawValue]) }.disabled(desk.loading)
+                        if !image.reference.hasPrefix("localhost/kiln-build/") {
+                            Button("Pull again") { desk.library(["pull", image.reference, image.architecture.rawValue]) }.disabled(desk.loading)
+                        }
                         Divider()
                         Button("Remove…", role: .destructive) { desk.forget = image }.disabled(desk.loading)
                     } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
@@ -391,8 +408,10 @@ struct ContainerWorkspace: View {
                     Menu {
                         Button("Edit…") { desk.editor = spec }.disabled(active || busy)
                         Button("Restart") { desk.stop(item, restart: true) }.disabled(!running || busy)
-                        Button("Pull and compare update…") { desk.checkUpdate(item) }
-                            .disabled(item.disk == nil || busy || desk.loading)
+                        if !spec.image.hasPrefix("localhost/kiln-build/") {
+                            Button("Pull and compare update…") { desk.checkUpdate(item) }
+                                .disabled(item.disk == nil || busy || desk.loading)
+                        }
                         Button("Duplicate Settings…") {
                             var copy = spec
                             copy.id = UUID()

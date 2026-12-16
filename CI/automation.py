@@ -88,6 +88,8 @@ def commands():
     guest.add_argument("--image", help="Linux OCI reference")
     guest.add_argument("--base", help="Exact protected Tart VM name")
     p.add_argument("--arch", choices=("arm64", "amd64"), help="Linux image only")
+    p.add_argument("--memory", type=int, help="Linux container memory in MiB")
+    p.add_argument("--cpus", type=int, help="Linux container CPU count")
     p.add_argument("--artifact", action="append", default=[], help="Relative output path")
     p.add_argument("--timeout", type=int, default=1800, help="Seconds after admission, 10 to 7200")
     p.add_argument("--name", default="One-off check")
@@ -178,6 +180,18 @@ def commands():
     p = command(images, "pull", "Pull an OCI image into Kiln")
     p.add_argument("reference")
     p.add_argument("--arch", choices=("automatic", "arm64", "amd64"), default="automatic")
+    p = command(images, "setup-builder", "Provision a new empty Ubuntu Docker Buildx Golden Image")
+    p.add_argument("--name", default="Docker Buildx")
+    confirm(p)
+    p = command(images, "build", "Run a trusted Docker recipe from stdin on a disposable Buildx clone")
+    path(p)
+    p.add_argument("--tag", required=True, help="Guest image:tag to export")
+    p.add_argument("--arch", choices=("amd64", "arm64"), default="amd64")
+    p.add_argument("--base", default="Docker Buildx", help="Protected Linux build appliance")
+    p.add_argument("--input", action="append", default=[], help="One ignored regular file relative to the root")
+    p.add_argument("--oci", help="Also write a new private OCI archive outside the repository")
+    p.add_argument("--timeout", type=int, default=3600)
+    p.add_argument("--dry-run", action="store_true")
     packages = group("package", "Packages and dependencies")
     command(packages, "list", "Inspect the shared Package Library")
     command(packages, "dependencies", "Compare project dependencies")
@@ -432,7 +446,8 @@ def one_off(args):
     config = dict(cache=False, timeout=args.timeout, artifacts=args.artifact)
     step = dict(name=args.name, run=stdin_text(65536))
     if args.base is not None:
-        ci.check(args.arch is None, "Use --arch only with --image.")
+        ci.check(args.arch is None and args.memory is None and args.cpus is None,
+                 "Use --arch, --memory and --cpus only with --image.")
         base = next((row for row in golden() if row["name"] == args.base), None)
         ci.check(base and base["os"] in ("darwin", "linux"), "Select a protected base from kiln vm golden.")
         ci.check_golden(args.base)
@@ -441,6 +456,10 @@ def one_off(args):
         step["platform"] = "macos" if mac else "linux-vm"
     else:
         step.update(image=args.image, platform=args.arch or "arm64")
+        if args.memory is not None:
+            step["memory"] = args.memory
+        if args.cpus is not None:
+            step["cpus"] = args.cpus
     p = ci.project_for(root, dict(config, steps=[step]))
     if args.dry_run:
         return dict(ci.preview(p, "quick"), registration="none", artifacts=args.artifact), 0
@@ -622,6 +641,13 @@ def execute(args, catalog):
                 env=dict(os.environ, TART_NO_AUTO_PRUNE="1"),
             )
         ), 0
+    if cmd == "image setup-builder":
+        import builder_setup
+        return builder_setup.install(args.name), 0
+    if cmd == "image build":
+        import builder
+        result = builder.build(args, stdin_text(65536))
+        return result, 0 if args.dry_run else outcome(result)
     if group == "image":
         command = [ci.ENGINE, action]
         if action == "pull":
