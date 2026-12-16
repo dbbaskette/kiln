@@ -191,7 +191,7 @@ extension LibraryStore {
         guard let origin = preferences.machines[vm.key]?.snapshot else { return nil }
         do {
             return try goldenVault.checkpoints(origin).isEmpty ? nil :
-                "This VM has saved checkpoints. Delete them in Snapshots before deleting or promoting the VM."
+                "This VM has saved checkpoints. Delete them in \(CheckpointLabels.title) before deleting or promoting the VM."
         } catch { return error.localizedDescription }
     }
 

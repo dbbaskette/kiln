@@ -244,18 +244,18 @@ The version list shows notes, linked clones, registered macOS CI projects and ho
   <img src="docs/images/snapshot-tree.png" width="610" alt="Clones grouped under Ubuntu Desktop Golden v1.0 with per-clone storage and actions">
 </p>
 
-1. Open **VMs → Clones** and pick **Snapshots** next to your VM.
+1. Open **VMs → Clones** and pick **Checkpoints & Reset** next to your VM.
 2. Shut down the clone, type a name such as “Before Xcode beta” and choose **Save Checkpoint**.
 3. Try the upgrade. To undo it, shut down and **Roll Back** to that checkpoint. **Reset to Golden** takes you all the way back to the exact version you cloned, even if the family has a newer default.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/snapshots-dark.png">
-  <img src="docs/images/snapshots.png" width="520" alt="Snapshots showing shared and private disk space, named checkpoints and Reset to Golden">
+  <img src="docs/images/snapshots.png" width="520" alt="Checkpoints &amp; Reset showing shared and private disk space, named checkpoints and Reset to Golden">
 </picture>
 
 Kiln saves the previous state before either restore. It replaces the guest disk and firmware, including the saved disk capacity. Your VM configuration, network identity and share settings stay in place. Files in shared folders and on external disks are outside the checkpoint. **Private** shows blocks unique to this disk. **Shared** includes blocks also used by other clones or checkpoints.
 
-Snapshot controls require a recorded Golden version. Older inferred clones keep working without a guessed reset target. [See checkpoint storage, safeguards and cleanup](docs/golden-images.md#checkpoints-and-reset).
+Checkpoint controls require a recorded Golden version. Older inferred clones keep working without a guessed reset target. [See checkpoint storage, safeguards and cleanup](docs/golden-images.md#checkpoints-and-reset).
 
 ### Choose a virtual machine
 
@@ -350,6 +350,22 @@ Keep your own VM bases and container images on this Mac. Choose **Image Library 
 The registry stops when you quit Kiln by default. Your images stay in `~/TartRegistry/data` for the next launch. Stop any older registry using that folder or port first. **Keep registry available after quitting** installs a user LaunchAgent for the relay.
 
 [Registry setup and migration](docs/containers.md#one-registry-for-two-kinds-of-image) · [Design history](docs/builtin-registry.md) · [Optional Compose fallback](registry.compose.yaml)
+
+## Kiln CLI
+
+**Give your harness a test lab.** Run the same checks you use in Local CI or send a one-off script to a disposable container or Golden Image clone. Kiln keeps the logs and artifacts and reports whether it removed the guest.
+
+```sh
+# In a trusted checkout, using the CLI from this source build
+export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
+kiln --json ci plan
+kiln --json ci run --detach
+kiln --json run wait RUN_ID
+```
+
+For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Golden Gate"`. The script runs in a temporary clone. In **Projects → Local CI → … → Copy CLI Command**, copy the command for your project. Use `kiln --json schema` for machine-readable discovery.
+
+[CLI reference and harness example](docs/cli.md) · [CI configuration](docs/local-ci.md)
 
 ## Local CI
 

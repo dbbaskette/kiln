@@ -630,7 +630,7 @@ def mac_guests(home):
 class Pipeline:
     step_offset = 0
 
-    def __init__(self, repo, config, mode, run, project):
+    def __init__(self, repo, config, mode, run, project, *, plan_digest=None):
         self.repo, self.config, self.dir = repo, config, run
         self.source = run / "source"
         self.deadline = None
@@ -646,6 +646,8 @@ class Pipeline:
                            mode=mode, status="Queued", started=time.time(), owned=[], cleaned=False,
                            steps=[dict(name=s["name"], platform=s.get("platform", "arm64"), status="Waiting")
                                   for s in ([] if mode == "stack" else plan(config, mode))])
+        if plan_digest:
+            self.record['planDigest'] = plan_digest
         self.save()
 
     def save(self):
@@ -1067,7 +1069,7 @@ class Pipeline:
     def capture(self):
         commit, fingerprint = snapshot(self.repo, self.source)
         self.record.update(commit=commit, fingerprint=fingerprint)
-        if self.record.get("mode") in SLOTS:
+        if self.record.get("mode") in SLOTS and not self.record.get("oneOff"):
             sys.dont_write_bytecode = True
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             if __name__ == "__main__":
@@ -1432,6 +1434,63 @@ def check_readiness(name):
     return result
 
 
+def preview(project, mode):
+    steps = plan(project["config"], mode)
+    services = project["config"].get("services", {})
+    extra = []
+    if any(s.get("platform") == "stack" for s in steps):
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        if __name__ == "__main__":
+            sys.modules["tart_ci"] = sys.modules[__name__]
+        import stacks
+        for s in steps:
+            if s.get("platform") == "stack":
+                recipe_plan = stacks.check_plan(Path(project["path"]),s)
+                extra.append(recipe_plan["memory"])
+    return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
+        dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
+             services=sorted(services) if s.get("services", True) and s.get("platform")!="stack" else [], secrets=sorted(s.get("secrets", {})))
+        for s in steps])
+
+
+def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False):
+    """Run the validated plan in memory. Exclusive creation owns the run ID."""
+    check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
+    plan(project["config"], mode)
+    repo = Path(project["path"])
+    check(cache_scan or (repo.resolve() == repo and project_id(repo) == value), "Project moved. Register it again.")
+    directory = ROOT / "runs" / (identifier(run_id) if run_id is not None else uuid.uuid4().hex)
+    directory.mkdir(parents=True)
+    with (directory / "lease").open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        if cache_scan:
+            pipeline = security_tool().CacheScan(repo, {}, mode, directory, value)
+            pipeline.record.update(name="Package Library", cacheScan=True)
+            pipeline.save()
+        else:
+            pipeline = Pipeline(repo, project["config"], mode, directory, value, plan_digest=plan_digest)
+        if one_off:
+            pipeline.record.update(oneOff=True, detail="One-off guest check")
+            pipeline.save()
+        def stop(*_):
+            (directory / "cancel").touch()
+        if threading.current_thread() == threading.main_thread():
+            signal.signal(signal.SIGINT, stop)
+            signal.signal(signal.SIGTERM, stop)
+        record = pipeline.run()
+        result = dict(record, directory=str(directory))
+        if mode == "scan" and "findings" in record["steps"][0]:
+            report = directory / "results/01/findings.json"
+            rows = load(report)
+            result["scan"] = dict(report=str(report), changes=record["steps"][0]["changes"],
+                                  blocked=record["steps"][0]["blocked"], policy=project["config"].get("security", "off"),
+                                  totals={level: sum(r["severity"] == level for r in rows)
+                                          for level in ("CRITICAL", "HIGH")},
+                                  findings=sorted(rows, key=lambda r: r["severity"])[:50])
+        return result
+
+
 def dispatch(command, value, mode):
     if command == "ci-ready":
         return check_readiness(value)
@@ -1621,54 +1680,9 @@ def dispatch(command, value, mode):
     if command == "plan":
         return plan(project["config"], mode)
     if command == "preview":
-        steps = plan(project["config"], mode)
-        services = project["config"].get("services", {})
-        extra = []
-        if any(s.get("platform") == "stack" for s in steps):
-            sys.dont_write_bytecode = True
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            if __name__ == "__main__":
-                sys.modules["tart_ci"] = sys.modules[__name__]
-            import stacks
-            for s in steps:
-                if s.get("platform") == "stack":
-                    recipe_plan = stacks.check_plan(Path(project["path"]),s)
-                    extra.append(recipe_plan["memory"])
-        return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
-            dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
-                 services=sorted(services) if s.get("services", True) and s.get("platform")!="stack" else [], secrets=sorted(s.get("secrets", {})))
-            for s in steps])
+        return preview(project, mode)
     if command == "run":
-        check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
-        plan(project["config"], mode)
-        repo = Path(project["path"])
-        check(cache_scan or (repo.resolve() == repo and project_id(repo) == value), "Project moved. Register it again.")
-        directory = ROOT / "runs" / uuid.uuid4().hex
-        directory.mkdir(parents=True)
-        with (directory / "lease").open("a") as lease:
-            fcntl.flock(lease, fcntl.LOCK_EX)
-            if cache_scan:
-                pipeline = security_tool().CacheScan(repo, {}, mode, directory, value)
-                pipeline.record.update(name="Package Library", cacheScan=True)
-                pipeline.save()
-            else:
-                pipeline = Pipeline(repo, project["config"], mode, directory, value)
-            def stop(*_):
-                (directory / "cancel").touch()
-            if threading.current_thread() == threading.main_thread():
-                signal.signal(signal.SIGINT, stop)
-                signal.signal(signal.SIGTERM, stop)
-            record = pipeline.run()
-            result = dict(record, directory=str(directory))
-            if mode == "scan" and "findings" in record["steps"][0]:
-                report = directory / "results/01/findings.json"
-                rows = load(report)
-                result["scan"] = dict(report=str(report), changes=record["steps"][0]["changes"],
-                                      blocked=record["steps"][0]["blocked"], policy=project["config"].get("security", "off"),
-                                      totals={level: sum(r["severity"] == level for r in rows)
-                                              for level in ("CRITICAL", "HIGH")},
-                                      findings=sorted(rows, key=lambda r: r["severity"])[:50])
-            return result
+        return run_project(project, value, mode, cache_scan)
     raise Issue("Unknown action.")
 
 

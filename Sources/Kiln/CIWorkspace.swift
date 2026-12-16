@@ -222,6 +222,16 @@ struct CIWorkspace: View {
                     }
                 }
                 Button("Clear dependency cache…") { clearCache = true }
+                Menu("Copy CLI Command") {
+                    Button("Preview Full CI") { copy(CITool.cli("ci plan --mode full", project: project.path)) }
+                    Button("Quick Test") { copy(CITool.cli("ci run --mode quick", project: project.path)) }
+                        .disabled(!project.supports("quick"))
+                    Button("Full CI in Background") { copy(CITool.cli("ci run --mode full --detach", project: project.path)) }
+                        .disabled(!project.supports("full"))
+                    Button("Scan Project") { copy(CITool.cli("scan project", project: project.path)) }
+                    Divider()
+                    Button("List CLI Commands") { copy(CITool.cli("schema")) }
+                }
                 Button("Copy pipeline JSON") { copy(project.text) }
                 Divider()
                 Button("Remove from Local CI…", role: .destructive) { remove = true }

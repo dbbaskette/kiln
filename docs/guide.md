@@ -76,7 +76,7 @@ A normal clone needs no registry. If either disk disappears, APFS keeps every bl
 
 ### Checkpoints, versions and disk space
 
-In **VMs → Clones**, stop a clone with a recorded version and open **Snapshots**. Save a named checkpoint. **Roll Back** restores one of those states. **Reset to Golden** returns to the original version. Neither operation reverses writes to external shares. Kiln saves the previous disk state before a restore.
+In **VMs → Clones**, stop a clone with a recorded version and open **Checkpoints & Reset**. Save a named checkpoint. **Roll Back** restores one of those states. **Reset to Golden** returns to the original version. Neither operation reverses writes to external shares. Kiln saves the previous disk state before a restore.
 
 ![A clone’s checkpoints and reset controls](images/snapshots.png)
 
@@ -117,6 +117,8 @@ Choose **Projects** and add a Git folder. Check the detected pipeline before sav
 Use **Local CI → Edit pipeline** to choose the environment per step. Quick runs fast checks. Full includes quick steps plus integration checks. Release includes the earlier levels and explicit packaging steps. Set Trivy policy, add services, review the plan and start. Tests use a snapshot of tracked and non-ignored files. Changes made to the guest copy do not edit the checkout.
 
 ![Edit a pipeline with separate Linux and macOS bases](images/pipeline.png)
+
+To drive checks from Terminal or a coding agent, use **Local CI → … → Copy CLI Command**. Preview the plan, run it and use the returned ID to wait for cleanup or collect artifacts. [Automate Kiln](cli.md).
 
 Select a run to follow step status, logs, timing and cleanup. **Cancel** requests cleanup. A failed check and a failed cleanup are different problems. Handle a leftover worker before retrying. Use **Reproduce failure** when a saved source snapshot is available. **Checkpoints** stores project state, separately from VM checkpoints.
 

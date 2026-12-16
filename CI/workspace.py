@@ -797,7 +797,7 @@ def review(action, uid, digest):
         return dict(status=action)
 
 
-def dispatch(command, value):
+def dispatch(command, value, *, options=None):
     if command == "clients":
         clients = {}
         with tempfile.TemporaryDirectory() as cwd:
@@ -812,7 +812,8 @@ def dispatch(command, value):
         return review(command, value, sys.stdin.read().strip() if command != "patch" else "")
     ci.check(not os.environ.get("TART_WORKER"), "Nested workspace launches are disabled.")
     project = project_for(value)
-    options = json.load(sys.stdin)
+    if options is None:
+        options = json.load(sys.stdin)
     directory = ci.ROOT / "runs" / uuid.uuid4().hex
     directory.mkdir(parents=True)
     with (directory / "lease").open("a") as lock:

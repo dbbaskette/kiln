@@ -999,7 +999,7 @@ struct LibraryView: View {
             ArtworkMenu(vm: vm)
             Divider()
             if store.preferences.machines[vm.key]?.snapshot != nil {
-                Button("Checkpoints & Reset…") { store.snapshotVM = vm }
+                Button(CheckpointLabels.action) { store.snapshotVM = vm }
             }
             Button("Review storage…") { store.storageSelection = vm }.disabled(store.isBusy)
             GoldenPromotionMenu(vm: vm)

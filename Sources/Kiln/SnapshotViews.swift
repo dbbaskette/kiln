@@ -1,5 +1,10 @@
 import SwiftUI
 
+enum CheckpointLabels {
+    static let title = "Checkpoints & Reset"
+    static let action = title + "…"
+}
+
 struct SnapshotLink: View {
     @EnvironmentObject var store: LibraryStore
     let vm: VM
@@ -8,7 +13,7 @@ struct SnapshotLink: View {
         HStack {
             Label(origin.title, systemImage: "square.3.layers.3d").lineLimit(1).truncationMode(.middle)
             Spacer()
-            Button("Checkpoints & Reset…") { store.snapshotVM = vm }.fixedSize()
+            Button(CheckpointLabels.action) { store.snapshotVM = vm }.fixedSize()
         }.font(.callout.weight(.medium)).foregroundStyle(LibraryTheme.berry)
             .padding(10).background(LibraryTheme.berry.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
     }
@@ -58,7 +63,7 @@ struct SnapshotSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Snapshots").font(.system(size: 24, weight: .bold, design: .rounded))
+                Text(CheckpointLabels.title).font(.system(size: 24, weight: .bold, design: .rounded))
                 Spacer()
                 if let working { ProgressView().controlSize(.small); Text(working).font(.callout) }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working != nil)
@@ -212,7 +217,7 @@ struct CloneTree<Actions: View>: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 Text("Clones").font(.system(size: 28, weight: .bold, design: .rounded))
-                Text("Choose a clone to open it. Manage its checkpoints and disk usage in Snapshots.")
+                Text("Choose a clone to open it. Use \(CheckpointLabels.title) to save a state or roll back.")
                     .foregroundStyle(.secondary)
                 ForEach(groups.keys.sorted(by: { groupTitle($0).localizedStandardCompare(groupTitle($1)) == .orderedAscending }), id: \.self) { key in
                     let image = store.golden.images.first { $0.id.uuidString == key }
@@ -281,7 +286,12 @@ private struct CloneBranch: View {
             }.buttonStyle(.plain)
             VMStateBadge(vm: vm).fixedSize()
             if snapshot != nil && store.golden.image(vm.key) == nil {
-                Button("Snapshots…") { store.snapshotVM = vm }
+                Button { store.snapshotVM = vm } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text(CheckpointLabels.action).fixedSize()
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                }.help(CheckpointLabels.title).accessibilityLabel(CheckpointLabels.title)
             }
         }
             .task(id: "\(vm.id)-\(vm.State)-\(store.storageBusy)") {

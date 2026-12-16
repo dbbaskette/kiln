@@ -707,7 +707,7 @@ def run(project, request, parent=None):
                 signal.signal(sig, handler)
 
 
-def dispatch(command, value):
+def dispatch(command, value, *, request=None):
     if command == "verify-settings" and value == "global":
         return settings("0" * 32, json.load(os.sys.stdin))
     path = Path(value).resolve()
@@ -734,7 +734,7 @@ def dispatch(command, value):
         else:
             project = ci.project_for(path, config)
     ci.check(ci.project_id(Path(project["path"])) == pid, "Project moved.")
-    req = json.load(os.sys.stdin)
+    req = json.load(os.sys.stdin) if request is None else request
     if command == "merge-check":
         if policies(pid)["settings"]["trigger"] != "before-merge":
             return dict(status="Passed", required=False)

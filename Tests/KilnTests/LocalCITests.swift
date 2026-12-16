@@ -2,6 +2,13 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testCopiedCommandQuotesProjectAndKeepsCheckpointNameConsistent() {
+        let command = CITool.cli("ci plan --mode full", project: "/tmp/Kit's App $(id)")
+        XCTAssertTrue(command.hasSuffix(#" --json ci plan --mode full --path '/tmp/Kit'\''s App $(id)'"#))
+        XCTAssertEqual(CheckpointLabels.title, "Checkpoints & Reset")
+        XCTAssertEqual(CheckpointLabels.action, CheckpointLabels.title + "…")
+    }
+
     @MainActor
     func testCleanupAndActiveJobsStayDistinct() {
         let desk = CIDesk()
