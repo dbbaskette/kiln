@@ -547,22 +547,39 @@ enum TartProcess {
         process.environment = ProcessInfo.processInfo.environment.merging(["TART_NO_AUTO_PRUNE": "1"]) { _, new in new }
         process.executableURL = URL(fileURLWithPath: executable == "tart" ? "/usr/bin/env" : executable)
         process.arguments = executable == "tart" ? ["tart"] + arguments : arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
+        // A pipe's reader disappears when Kiln quits. A later log write can
+        // then kill the guest with SIGPIPE. Use a private, unlinked descriptor.
+        guard let temp = tmpfile() else {
+            return CommandResult(arguments: arguments, output: "Cannot allocate a VM diagnostics file.", status: -1)
+        }
+        let fd = dup(fileno(temp))
+        fclose(temp)
+        guard fd >= 0 else {
+            return CommandResult(arguments: arguments, output: "Cannot open VM diagnostics.", status: -1)
+        }
+        let log = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        _ = fcntl(fd, F_SETFL, O_APPEND)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = log
+        process.standardError = log
         do {
             try process.run()
             onStart?(process.processIdentifier)
             DispatchQueue.global(qos: .utility).async {
-                // A display process may live for days. Keep only recent diagnostics.
-                var data = Data()
-                while true {
-                    let chunk = pipe.fileHandleForReading.availableData
-                    if chunk.isEmpty { break }
-                    data.append(chunk)
-                    if data.count > 65536 { data.removeFirst(data.count - 65536) }
+                let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                timer.schedule(deadline: .now() + 30, repeating: 30)
+                timer.setEventHandler {
+                    var status = stat()
+                    if fstat(log.fileDescriptor, &status) == 0, status.st_size > 1_048_576 {
+                        _ = ftruncate(log.fileDescriptor, 0)
+                    }
                 }
+                timer.resume()
                 process.waitUntilExit()
+                timer.cancel()
+                let length = (try? log.seekToEnd()) ?? 0
+                try? log.seek(toOffset: length > 65536 ? length - 65536 : 0)
+                let data = (try? log.read(upToCount: 65536)) ?? Data()
                 let result = CommandResult(arguments: arguments, output: String(decoding: data, as: UTF8.self), status: process.terminationStatus)
                 DispatchQueue.main.async { onExit(result) }
             }
@@ -574,6 +591,17 @@ enum TartProcess {
 }
 
 enum PreferenceFile {
+    // Defense in depth for command-line XCTest, GUI snapshots and Swift previews.
+    static let isTestHost: Bool = {
+        let info = ProcessInfo.processInfo
+        return info.processName.lowercased().contains("xctest")
+            || Bundle.allBundles.contains { $0.bundleURL.pathExtension == "xctest" }
+            || info.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+            || info.environment["TART_GALLERY_RENDER"] != nil
+            || info.environment["KILN_QUICK_RENDER"] != nil
+    }()
+
+
     static var url: URL {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return home.appendingPathComponent("Library/Application Support/Tart Library/library.json")
@@ -585,7 +613,7 @@ enum PreferenceFile {
     }
 
     static func load() -> LibraryPreferences {
-        guard FileManager.default.fileExists(atPath: url.path) else { return LibraryPreferences() }
+        guard !isTestHost, FileManager.default.fileExists(atPath: url.path) else { return LibraryPreferences() }
         if let value = try? read(url) { return value }
         // Preserve unaffected machines in memory. Never overwrite an unrecognized schema.
         guard let data = try? Data(contentsOf: url),
@@ -599,10 +627,11 @@ enum PreferenceFile {
     }
 
     static var needsRepair: Bool {
-        FileManager.default.fileExists(atPath: url.path) && (try? read(url)) == nil
+        !isTestHost && FileManager.default.fileExists(atPath: url.path) && (try? read(url)) == nil
     }
 
     static func save(_ value: LibraryPreferences) throws {
+        guard !isTestHost else { throw ContainerIssue("Tests and previews cannot write the live library.") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard !needsRepair else { throw ContainerIssue("Library is read-only. Repair library.json or restore library.json.backup.") }
         let data = try JSONEncoder().encode(value)

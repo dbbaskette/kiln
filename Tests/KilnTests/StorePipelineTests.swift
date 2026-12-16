@@ -25,6 +25,8 @@ final class StorePipelineTests: XCTestCase {
         #!/bin/sh
         echo "$1" >> "$TART_STUB_LOG"
         case "$1" in
+          diagnostics) [ -f /dev/fd/1 ] && [ -f /dev/fd/2 ] || exit 7
+                       dd if=/dev/zero bs=1024 count=70 2>/dev/null; echo end-of-log >&2 ;;
           --version) echo "9.9.9" ;;
           list) sleep 0.4; cat "$TART_STUB_LIST"; echo list-end >> "$TART_STUB_LOG" ;;
           clone) cp -R "$TART_HOME/vms/$2" "$TART_HOME/vms/$3" ;;
@@ -90,6 +92,32 @@ final class StorePipelineTests: XCTestCase {
         let config = try fixture(name, format: "asif").appendingPathComponent("config.json")
         try String(contentsOf: config, encoding: .utf8).replacingOccurrences(of: "linux", with: "darwin")
             .write(to: config, atomically: true, encoding: .utf8)
+    }
+
+    func testPreviewCannotReconcileOrWriteTheLiveLibrary() throws {
+        guard PreferenceFile.isTestHost else { return XCTFail("XCTest must be isolated") }
+        XCTAssertThrowsError(try PreferenceFile.save(LibraryPreferences()))
+        XCTAssertTrue(PreferenceFile.load().machines.isEmpty)
+        let preview = home.appendingPathComponent("preview")
+        let vault = GoldenVault(root: preview, pcStorage: PCStorage(root: preview))
+        let store = LibraryStore(vault: vault)
+        let vm = VM(Source: "local", Name: "ci-asif", Disk: 80, Size: 1, Accessed: "", Running: false, State: "stopped")
+        store.preferences.machines[vm.key] = VMPreferences(machineIdentity: "demo")
+        store.apply(InventorySnapshot(machines: [vm]))
+        XCTAssertEqual(store.preferences.machines[vm.key]?.machineIdentity, "demo")
+        try store.writePreferences(store.preferences)
+    }
+
+    func testGuestDiagnosticsSurviveWithoutAPipeAndReturnOnlyTheTail() async throws {
+        let finished = expectation(description: "guest exit")
+        let error = TartProcess.launchVM(["diagnostics"]) { result in
+            XCTAssertTrue(result.succeeded)
+            XCTAssertEqual(result.output.utf8.count, 65536)
+            XCTAssertTrue(result.output.hasSuffix("end-of-log\n"))
+            finished.fulfill()
+        }
+        XCTAssertNil(error)
+        await fulfillment(of: [finished], timeout: 5)
     }
 
     func testMacQueueWakesWhileHiddenAndPreservesFIFO() async throws {

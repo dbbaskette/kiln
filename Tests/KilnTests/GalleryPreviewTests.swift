@@ -11,7 +11,7 @@ final class GalleryPreviewTests: XCTestCase {
         _ = NSApplication.shared
         let temp = URL(fileURLWithPath: destination)
         let vault = GoldenVault(root: temp.appendingPathComponent("vms"), pcStorage: PCStorage(root: temp))
-        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temp), vault: vault)
+        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temp), vault: vault, writePreferences: { _ in })
         store.preferences = LibraryPreferences()
         store.apply(InventorySnapshot(machines: []))
         await store.ubuntuDownloads.refresh()
@@ -90,7 +90,7 @@ final class GalleryPreviewTests: XCTestCase {
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let vault = GoldenVault(root: temporary.appendingPathComponent("vms"), pcStorage: PCStorage(root: temporary), projectDirectory: temporary.appendingPathComponent("projects"))
-        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temporary), vault: vault)
+        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: temporary), vault: vault, writePreferences: { _ in })
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let app = try XCTUnwrap(Bundle(url: project.appendingPathComponent("dist/Kiln.app")),
                                 "Build Kiln with scripts/build-app.sh before rendering the gallery.")
