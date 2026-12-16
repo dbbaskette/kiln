@@ -47,20 +47,22 @@ Use **Discover VMs → Build my Mac** to prepare a stopped Mac from a clean sour
 
 ![VM details and controls](images/details.png)
 
-Use **Guest login** to save or choose credentials from Keychain. On a clone, choose **Use saved login from** to reuse the base login. Clipboard behavior depends on guest support. Use **Send File** for a file transfer or **Sharing** for a host folder. Start with read-only sharing. A write to a read-write share changes your Mac’s file even after a clone is deleted. Check boot media, attached disks, display, network, and shared folders in the VM settings. Click the artwork to personalize a machine.
+Use **Guest login** to save or choose credentials from Keychain. On a clone, choose **Use saved login from** to reuse the base login. Select **Clipboard** in a running VM to check saved, launch and guest status. **Check Guest** inspects the agent. **Repair Clipboard** asks before changing the guest. Try **Paste as Keystrokes** for one line in a focused login field. **Paste Files** sends Finder files to the agent’s **~/Tart Inbox**. Use **Send File** for a file picker or **Sharing** for a host folder. Start with read-only sharing. A write to a read-write share changes your Mac’s file even after a clone is deleted. Check boot media, attached disks, display, network, and shared folders in the VM settings. Click the artwork to personalize a machine.
 
 [Connections, clipboard and login](connections-and-guest-login.md) · [VM workspace and devices](workspace.md) · [Ports](network-ports.md)
 
 ### Golden Images, clones and recovery
 
-Prepare the guest, remove private data, shut it down and choose **Image Library → Promote VM**. Review installer ejection. Remove external data disks yourself. Kiln verifies a recovery copy and protects the original. Use **Check CI readiness** to test a temporary copy. Readiness and publication are independent.
+Prepare the guest, remove private data, shut it down and choose **Image Library → Promote VM**. Review installer ejection. Remove external data disks yourself. Kiln verifies a recovery copy and protects the original. Choose **Verify CI readiness** now or **Check CI readiness** later to test a temporary copy. On supported macOS versions, leave **Prepare fast Linked Clones** on for background preparation or turn it off to avoid the registry upload.
+
+To prepare an existing version, click **Prepare Linked Clones**. Wait for the green bolt, then choose **Clone → Linked Clone**. The template stays in the protected vault. Select **Storage** for private bytes, registry layers, overlay growth and guarded cleanup. [Preparation and recovery](golden-images.md#prepare-once-clone-offline)
 
 ![Protected images and their clone actions](images/image-library.png)
 
 | Choose | Disk behavior | Use when |
 | --- | --- | --- |
 | **Clone** | Independent disk. APFS shares unchanged blocks and allocates new ones as you write. | Everyday local work, persistent desktops and CI |
-| **Linked Clone** | A private overlay depends on an immutable cached macOS image. | You already distribute a specific registry image |
+| **Linked Clone** | A private overlay depends on an immutable cached macOS image. | You need a separate overlay or many copies of one prepared version |
 | **Disposable Clone** | A temporary local clone removed after shutdown. | One-off testing. Save needed files outside the guest first. |
 | **Maintenance Clone** | A working copy associated with its original family. | Update the OS or tools and promote a new version |
 
