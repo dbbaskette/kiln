@@ -146,6 +146,7 @@ def commands():
                 help="Default none for verify run",
             )
             p.add_argument("--depth", choices=("quick", "standard", "comprehensive"))
+            p.add_argument("--focus", help="Comma-separated review areas, e.g. correctness,security")
         p.add_argument("--requirements-stdin", action="store_true")
     work = group("workspace", "Explicit Claude Code or Codex tasks")
     command(work, "clients", "Check client login availability")
@@ -545,6 +546,10 @@ def verification(args):
         req["options"] = dict(reviewer=args.reviewer, fixes=False)
         if args.depth:
             req["options"]["depth"] = args.depth
+        if args.focus is not None:
+            areas = [area.strip() for area in args.focus.split(",")]
+            ci.check(all(area in verify.FOCUS for area in areas), "Choose from " + ", ".join(verify.FOCUS))
+            req["options"]["focus"] = areas
     result = verify.dispatch("merge-check" if action == "merge-check" else "verify", root, request=req)
     return result, outcome(result)
 

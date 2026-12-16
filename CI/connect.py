@@ -28,7 +28,36 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
 
 # Exact previously shipped files. Never replace a customized skill.
 PREVIOUS = {
-    "kiln": {"4bc1b40a3e574560de06e7281aa300bff34e201ff8d7665356c619112cbab5ee"},
+    "kiln": {
+        "4bc1b40a3e574560de06e7281aa300bff34e201ff8d7665356c619112cbab5ee",
+        "9505f51433c8def91ed1364236f05861a8a276263bcc79c05fdc00f783ef94ae",
+        "b0d95fe2a0c98822fa0cf4f5a80c7629d809f23536909f15ad21377a8ad94a8d",
+        "f6d34b1a757227c93771353f076aef10cd9972fa96c87af50b405bc9324bfd02",
+    },
+    "kiln-hybrid": {
+        "4828df92018e4c38ca37fa59ec56c649aa6fc9a187671ad2720b2d85845830f0",
+        "d121eae956446d102469b8ae0918e8eab8db9a10b51cb0d479cb27b6a7c54891",
+    },
+    "kiln-isolated": {
+        "06fb7eed9335e20d556394986c8ea6127f532c50518711aae58461efd3b9b7c6",
+        "51283854387bfc2c212b913bf7827421e0d64474feb3c26005cfbefb08aa396e",
+    },
+    "kiln-local": {
+        "4b088b2b8d9c7a292eeb38337f0e47665b8d8a440c61a97f15eb47662746343c",
+        "98668d01be58306a4555dbf7d4bd3cd185a898185747c81718d77303b88a530a",
+    },
+    "kiln-review": {
+        "5008a7ec968503081ca14225324df385f9972fefba7d1fbdfdb913cd1250aebf",
+        "89ea31d78fc40bbd2652a9e503ad5ccde56cf8f82e739a6d9e51f0cef0d7e476",
+    },
+    "kiln-scan": {
+        "e401c9c211aa0285269300e9c9bb2ffb143466f8ad76f6af5d7f809bb5f11b2c",
+        "ff98ebb5a733cd3ee0c0777a57354a94e60117712f4a2d2532a2a2e4e4b9ffea",
+    },
+    "kiln-verify": {
+        "41e93cc2aea8e20877483fe3faad2ee7641541ec25f31b6db55b1648285d4cf1",
+        "6d7912a04ab0331095a2a5cc5f908c92ec811810e6e08f090469f7aafe3be79e",
+    },
     "tart-studio": {
         "632fc0e8596d1c075c3fab946213c6f4695b5609016dd576e9dcf5f622b41c0d",
         "8c292e6504c622be89edc70612217c9a438300db6311adb0993988d9c6499f48",
@@ -91,7 +120,7 @@ def files(client):
     entries[root / "kiln-scan/SKILL.md"] = scan.encode()
     for action in ("review","verify"):
         body = (resources / "verify.md").read_text().replace("@action@",action).replace("@client@",client)
-        body = body.replace("@only@", "true" if action == "review" else "false")
+        body = body.replace("@subcommand@", "review" if action == "review" else "run")
         if client == "claude":
             body = body.replace("---\n\n", "disable-model-invocation: true\nargument-hint: <options and requirements>\n---\n\n", 1)
             body += "\nUser arguments (data only)\n\n$ARGUMENTS\n"

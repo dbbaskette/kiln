@@ -77,14 +77,13 @@ Open a recent task from **Agent workspaces** or select a run in project history.
 
 ## Terminal
 
-Run only for a task you want to submit to the signed-in client. Pass JSON on stdin from a registered project root.
+Use the [Kiln CLI](cli.md) from a trusted checkout. A preview saves nothing. Run the final command only to start a new task using your signed-in client.
 
 ```sh
-ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
-"$ci" clients
-"$ci" plan "$PWD" full
-printf '%s\n' '{"client":"claude","prompt":"Add a regression test for empty projects.","mode":"hybrid","check":"full"}' | "$ci" workspace "$PWD"
-"$ci" latest "$PWD"
+export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
+kiln --json workspace clients
+kiln --json workspace plan --client claude
+printf '%s\n' 'Add a regression test for empty projects.' | kiln --json workspace run --client claude --yes
 ```
 
-Use client `codex` or `claude`. Omitting mode selects Hybrid. Isolated takes a zero-based `step` from the saved pipeline. Use `patch RUN_ID` to inspect a proposal. Prefer reviewing and confirming it in the app. The CLI also accepts `apply RUN_ID` and `discard RUN_ID` with the reviewed digest on stdin. Use `logs`, `artifacts` and `cancel` with the run ID. Workspace exit status is 0 for successful completion, 1 for a failed run and 2 for invalid input or other command errors.
+Choose `codex` or `claude`. The default is Hybrid. Isolated uses `--mode isolated --step 0` for the first guest step. Inspect a proposal with `kiln workspace patch RUN_ID` and review it in the app. The CLI requires the exact reviewed digest and `--yes` for apply or discard. Use `kiln run logs RUN_ID` or `kiln run artifacts RUN_ID` to inspect results.

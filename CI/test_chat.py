@@ -138,7 +138,12 @@ class ChatTests(unittest.TestCase):
                 entries = connect.files(client)
                 self.assertEqual(len(entries), 7)
                 scan = entries[ci.HOME / ("." + client) / "skills/kiln-scan/SKILL.md"].decode()
-                self.assertIn('run "$root" scan', scan)
+                self.assertIn('scan project --path "$root"', scan)
+                for skill, command in (("review", "review"), ("verify", "run")):
+                    text = entries[ci.HOME / ("." + client) / f"skills/kiln-{skill}/SKILL.md"].decode()
+                    self.assertIn(f"kiln --json verify {command} --author {client}", text)
+                    self.assertNotIn("@subcommand@", text)
+                self.assertIn("ci run --mode full --expect", entries[ci.HOME / ("." + client) / "skills/kiln/SKILL.md"].decode())
                 self.assertNotIn('workspace_start', scan)
                 self.assertEqual("disable-model-invocation" in scan, client == "claude")
                 connect.install(entries)

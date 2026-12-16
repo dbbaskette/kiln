@@ -163,7 +163,20 @@ class CommandTests(unittest.TestCase):
             self.invoke("verify", "run", *args)
             self.assertEqual(check.call_args.args[1]["options"], dict(reviewer="none", fixes=False))
             self.invoke("verify", "review", *args, "--reviewer", "none", code=2)
-            self.invoke("verify", "review", *args, "--reviewer", "codex")
+            self.invoke("verify", "review", *args, "--reviewer", "codex", "--focus", "bad", code=2)
+            self.invoke(
+                "verify",
+                "review",
+                *args,
+                "--reviewer",
+                "codex",
+                "--focus",
+                "ui, security",
+                "--requirements-stdin",
+                stdin="Original task",
+            )
+            self.assertEqual(check.call_args.args[1]["options"]["focus"], ["ui", "security"])
+            self.assertEqual(check.call_args.args[1]["requirements"], "Original task")
             self.assertTrue(check.call_args.args[1]["reviewOnly"])
             self.assertEqual(check.call_args.args[1]["options"]["reviewer"], "codex")
 
