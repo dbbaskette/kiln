@@ -213,7 +213,13 @@ if [[ -d "$vm_dir" && ! -L "$vm_dir" ]]; then
 fi
 printf 'Clone of %s · APFS copy-on-write · automatic cleanup\n' "$base_name"
 if ((auto)); then
-  tart run --no-graphics --no-clipboard --no-audio \
+  runtime=(--no-graphics --no-clipboard --no-audio)
+  guest_timeout=1800
+  if [[ "$platform" == linux-vm && "${KILN_BUILD_ARCH:-none}" != none ]]; then
+    guest_timeout=7200
+    if [[ "$KILN_BUILD_ARCH" == amd64 ]]; then runtime+=(--rosetta=rosetta); fi
+  fi
+  tart run "${runtime[@]}" \
     --dir="source:$project_root:ro" \
     --dir="results:$results_dir" \
     "$vm_name" > "$results_dir/tart-run.log" 2>&1 &
@@ -236,7 +242,7 @@ if ((auto)); then
     guest=(/bin/bash -ec 'mountpoint -q /mnt/kiln || sudo -n /usr/bin/mount -t virtiofs com.apple.virtio-fs.automount /mnt/kiln
       exec /bin/bash "/mnt/kiln/source/$1"' kiln "$guest_script")
   fi
-  if ! bounded_tart 1800 exec "$vm_name" "${guest[@]}" > "$results_dir/guest-console.log" 2>&1; then
+  if ! bounded_tart "$guest_timeout" exec "$vm_name" "${guest[@]}" > "$results_dir/guest-console.log" 2>&1; then
     printf 'Guest checks failed; last output follows (full log: %s).\n' "$results_dir/guest-console.log" >&2
     tail -n 60 "$results_dir/guest-console.log" >&2
     exit 1

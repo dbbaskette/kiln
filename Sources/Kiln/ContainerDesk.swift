@@ -158,6 +158,8 @@ enum ContainerRecipe: String, CaseIterable, Identifiable {
 @MainActor
 final class ContainerDesk: ObservableObject {
     @Published var items: [ContainerItem] = []
+    @Published var buildMessage: String?
+    @Published var building = false
     @Published var images: [ContainerImage] = []
     @Published var selection: UUID?
     @Published var editor: ContainerSpec?

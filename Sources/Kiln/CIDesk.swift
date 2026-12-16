@@ -49,11 +49,11 @@ struct CIRun: Decodable, Identifiable {
         status == "Failed" && bisect == nil && reproducing == nil && ["quick","full","release"].contains(mode)
     }
     var steps: [CIStep]
-    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment", "stack"].contains(mode) }
+    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment", "stack", "build"].contains(mode) }
     var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
     var title: String {
         if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
-        return ["quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment", "stack": "Stack"][mode] ?? mode
+        return ["build": "Image Build", "quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment", "stack": "Stack"][mode] ?? mode
     }
     var duration: String {
         guard let finished = finished ?? (active ? Date().timeIntervalSince1970 : nil) else { return "—" }
@@ -114,13 +114,13 @@ enum CITool {
         return quote(path) + " --json " + command + (project.map { " --path " + quote($0) } ?? "")
     }
 
-    static func invoke(_ args: [String], input: String? = nil) async throws -> Data {
+    static func invoke(_ args: [String], input: String? = nil, cli: Bool = false) async throws -> Data {
         try await Task.detached(priority: .utility) {
-            guard let script = Bundle.main.url(forResource: "tart_ci", withExtension: "py", subdirectory: "CI")
+            guard let script = Bundle.main.url(forResource: cli ? "kiln" : "tart_ci", withExtension: cli ? nil : "py", subdirectory: "CI")
             else { throw ContainerIssue("Build the application bundle to include Local CI.") }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            process.arguments = ["-I", script.path] + args
+            process.arguments = ["-I", script.path] + (cli ? ["--json"] : []) + args
             let pipe = Pipe(), stdin = Pipe()
             process.standardInput = input == nil ? FileHandle.nullDevice as Any : stdin as Any
             process.standardOutput = pipe
@@ -133,6 +133,10 @@ enum CITool {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             if process.terminationStatus != 0 {
+                if cli, let report = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let reason = report["error"] as? String ?? "Image build failed. Check All Runs for details and cleanup."
+                    throw ContainerIssue(reason)
+                }
                 if ["run", "workspace", "scan-cache", "verify", "merge-check"].contains(args.first ?? ""), (try? JSONDecoder().decode(CIRunResult.self, from: data)) != nil {
                     return data
                 }

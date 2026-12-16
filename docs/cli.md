@@ -87,6 +87,10 @@ printf '%s\n' 'uname -s > os.txt' | kiln ci exec --base "Ubuntu Server" --artifa
 
 Use one of `--image` or `--base`. The latter must match a protected Tart Golden Image. Only the clone runs. Images accept `--arch arm64` or `--arch amd64` where supported. Add `--artifact` for each relative file or folder to collect. Use `--timeout` to set the guest execution limit in seconds. A dry run does not prove the guest can boot. Use `vm check NAME` to run a readiness probe.
 
+## Build a local image
+
+Use [Image Builder](image-builder.md) to run a Dockerfile or multi-stage recipe on a disposable Golden Image clone. It supports explicit ignored files and private OCI export. For a fresh runtime check, use the returned image with `ci exec --image` and optionally `--memory 4096 --cpus 4`.
+
 ## Command map
 
 | Goal | Commands |
@@ -100,7 +104,7 @@ Use one of `--image` or `--base`. The latter must match a protected Tart Golden 
 | Scanning | `scan project`, `scan cache`, `scan report ID` |
 | Verification | `verify policy`, `verify run`, `verify review --reviewer codex`, `verify merge-check --base COMMIT` |
 | Workspaces | `workspace clients`, `workspace plan`, `workspace run`, `workspace patch ID`, `workspace apply ID --digest HASH --yes`, `workspace discard ID --digest HASH --yes` |
-| Images and resources | `vm list`, `vm golden`, `vm check NAME`, `image list`, `image pull IMAGE`, `storage` |
+| Images and resources | `vm list`, `vm golden`, `vm check NAME`, `image list`, `image pull IMAGE`, `image setup-builder --yes`, `image build`, `storage` |
 | Caches and dependencies | `package list`, `package dependencies`, `package sbom` |
 | Multi-service environments | [Stack commands](stacks.md#cli-local-ci-and-assistants) for planning, startup, status, logs, lifecycle and volume snapshots |
 | Skills and image discovery | `discover list` or `discover ACTION` with a JSON object on stdin. See [Discover](discover.md) |

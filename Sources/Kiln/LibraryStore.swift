@@ -341,6 +341,14 @@ final class LibraryStore: ObservableObject {
         lastBackgroundRefresh = Date()
         let needsVersion = tartVersion.isEmpty
         let userRequested = refreshing
+        if goldenProblem == nil {
+            do {
+                let catalog = try goldenVault.load()
+                if catalog != golden { golden = catalog }
+            } catch {
+                goldenProblem = "Check the Golden Image catalog. " + error.localizedDescription
+            }
+        }
         Task {
             let (inventory, version) = await Task.detached(priority: .userInitiated) {
                 (Result { try VMInventory.load() }, needsVersion ? TartProcess.run(["--version"]) : nil)

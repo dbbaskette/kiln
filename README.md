@@ -326,6 +326,8 @@ You can also paste a full OCI reference from another registry, such as `ghcr.io/
 
 ### Run a container
 
+**Build an image without Docker Desktop.** In **Containers → Images → Build Image**, choose a Git project, add just the private installers you need and run a Dockerfile or a multi-stage recipe. Kiln gives each build a disposable Ubuntu clone with Docker Buildx, then brings the finished ARM64 or AMD64 image back to your Mac. Run it, use it in a stack or keep a private OCI archive. [Set up Image Builder and automate it from the CLI →](docs/image-builder.md)
+
 **Preview a website from a Mac folder.** Choose **Containers → New… → Use preset → Web server**. Under **Ports & folders**, drop in a folder containing `index.html`. Mount it read-only at `/usr/share/nginx/html` and keep the default `8080 → 80` mapping.
 
 Click **Create & Start**, then click the web address. Edit the file on your Mac, reload `http://127.0.0.1:8080` and filter **Logs** for `GET`. Each refresh appears in the log.

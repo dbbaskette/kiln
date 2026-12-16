@@ -2,6 +2,23 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testPrivateImageRequestAndRun() throws {
+        var request = ImageBuildRequest(project: "/tmp/my project")
+        let file = URL(fileURLWithPath: "/tmp/my project/files/selected.rpm")
+        try request.add(file)
+        try request.add(file)
+        XCTAssertEqual(request.inputs, ["files/selected.rpm"])
+        XCTAssertThrowsError(try request.add(URL(fileURLWithPath: "/tmp/my project-other/files/secret")))
+        XCTAssertTrue(request.arguments.contains("/tmp/my project"))
+        XCTAssertFalse(request.script.contains("selected.rpm"))
+        XCTAssertTrue(request.script.contains("$KILN_IMAGE"))
+        let build = CIRun(id: "fixture", project: "example", name: "App", mode: "build",
+                          status: "Running", directory: "", started: 1, steps: [])
+        XCTAssertEqual(build.title, "Image Build")
+        XCTAssertTrue(build.active)
+        XCTAssertFalse(build.diagnosable)
+    }
+
     func testCopiedCommandQuotesProjectAndKeepsCheckpointNameConsistent() {
         let command = CITool.cli("ci plan --mode full", project: "/tmp/Kit's App $(id)")
         XCTAssertTrue(command.hasSuffix(#" --json ci plan --mode full --path '/tmp/Kit'\''s App $(id)'"#))
