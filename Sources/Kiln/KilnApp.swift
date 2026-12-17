@@ -37,7 +37,7 @@ struct KilnApp: App {
 
     var body: some Scene {
         WindowGroup("Kiln", id:"library") {
-            LibraryView()
+            LibraryView(activity: monitor.desk)
                 .environmentObject(store)
                 .tint(LibraryTheme.berry)
                 .accentColor(LibraryTheme.berry)
@@ -176,9 +176,11 @@ struct LibraryView: View {
     @StateObject private var containers: ContainerDesk
     private let previewContainers: Bool
     private let sampleLog: String
+    private let activity: CIDesk?
     @State private var showGallery: Bool
     private let resources: LibraryResources
-    init(showGallery: Bool = true, showGolden: Bool = false, showStorage: Bool = false, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil) {
+    init(showGallery: Bool = true, showGolden: Bool = false, showStorage: Bool = false, resources: LibraryResources = .app, previewContainers: ContainerDesk? = nil, sampleLog: String = "", previewCI: CIDesk? = nil, activity: CIDesk? = nil) {
+        self.activity = activity
         _ci = StateObject(wrappedValue: previewCI ?? CIDesk())
         self.sampleLog = sampleLog
         self.resources = resources
@@ -363,7 +365,9 @@ struct LibraryView: View {
             case "infrastructure": return "Find a machine"
             case "migration", "stacks", "templates", "kits": return nil
             case "github": return "Search runner jobs"
-            case "Dashboard": return "Search recent runs"
+            case "Dashboard": return "Find project, job or branch"
+            case "failures": return "Find failures and delays"
+            case "pipelines": return "Find pipelines"
             case "skill-library": return "Search skills"
             case "live": return "Search workloads"
             case "network": return "Search services or ports"
@@ -642,7 +646,7 @@ struct LibraryView: View {
     private var librarySidebar: some View {
         let filteredMachines = self.filteredMachines
         return HStack(spacing: 0) {
-            StudioRail(selected: area, choose: navigate) { palette = true }
+            StudioRail(selected: area, activity: filter == .ci && area == .projects ? ci : (activity ?? ci), choose: navigate) { palette = true }
             Divider()
             VStack(spacing: 0) {
             HStack(spacing: 9) {
@@ -705,7 +709,7 @@ struct LibraryView: View {
                 Text(filter == .ci ? area.rawValue : filter == .containers ? "Containers" : filter == .images ? "Images" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if filter == .ci {
-                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.area != .kubernetes, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
+                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.area != .kubernetes, ci.selection != nil, !ci.agentSelected, !["mcp","security","Dashboard","pipelines","failures"].contains(ci.selection ?? "") {
                         Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
                     }
                 } else if filter == .containers {

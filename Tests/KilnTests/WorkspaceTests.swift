@@ -30,7 +30,7 @@ final class WorkspaceTests: XCTestCase {
 
     func testStackWorkspaceAndLiveCounters() throws {
         XCTAssertEqual(StudioArea.stacks.first, "stacks")
-        XCTAssertEqual(StudioArea.projects.first, "runs")
+        XCTAssertEqual(StudioArea.projects.first, "Dashboard")
         XCTAssertEqual(StudioArea.kubernetes.first, "kubernetes")
         XCTAssertEqual(StudioArea.kubernetes.tools.map(\.id), ["kubernetes", "k8s-containers", "k8s-network", "k8s-volumes", "k8s-helm", "k8s-events", "k8s-topology"])
         XCTAssertEqual(StudioTool.find("migration")?.area, .stacks)

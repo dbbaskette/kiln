@@ -4,6 +4,7 @@ struct RunPreview: Decodable, Identifiable {
     struct Check: Decodable {
         let name, platform, image: String
         let services, secrets: [String]
+        var trivy: Bool?
     }
     let memory: Int
     let checks: [Check]
@@ -24,6 +25,8 @@ struct RunPreviewSheet: View {
                 Label(project.name, systemImage: "folder").font(.headline)
                 Text(project.path).lineLimit(1).truncationMode(.middle).help(project.path).font(.caption)
             }
+            Label(plan.checks.contains { $0.trivy == true } ? "Trivy scan included" : "No Kiln scan in this run",
+                  systemImage:"shield.lefthalf.filled").font(.headline)
             Text("\(plan.memory) MiB guest budget including stacks · Separate Mac steps use their base settings.")
             ScrollView {
                 ForEach(plan.checks.indices, id: \.self) { i in
@@ -150,7 +153,7 @@ struct LiveWorkloads: View {
 
     private var workloads: [Entry] {
         var rows = jobs.map { job in
-            Entry(id: "job:" + job.id, name: job.name, subtitle: job.title + " · " + job.status + " · " + job.duration,
+            Entry(id: "job:" + job.id, name: job.displayName, subtitle: job.title + " · " + job.status + " · " + job.duration,
                   memory: job.estimate, symbol: job.needsCleanup ? "exclamationmark.triangle" : "hammer",
                   destination: job.mode == "stack" && !job.needsCleanup ? "stacks" : "job:" + job.id)
         }

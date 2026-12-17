@@ -2,9 +2,11 @@
 
 Run Kiln from a terminal, Codex, Claude Code or a harness that can launch a subprocess. The CLI uses the desktop app’s local projects, job queue, guest limits and results directory. The window can stay closed. Local runs do not require a GitHub runner or an assistant subscription.
 
+Use **CI → Overview** for live work across repositories. In Terminal, `kiln --json run list --active` shows each job’s checkout name, ordered steps, guest targets and available Trivy status. Queued jobs do not have reserved positions. Use `kiln --json run status ID` for the full record.
+
 ## Get the command
 
-In **Projects → your repository → … → Copy CLI Command**, select a command for the current checkout. The copied command includes the full path to the bundled CLI. For shorter commands in a terminal with this build installed, use
+In **CI → your repository → … → Copy CLI Command**, select a command for the current checkout. The copied command includes the full path to the bundled CLI. For shorter commands in a terminal with this build installed, use
 
 ```sh
 export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
@@ -63,6 +65,8 @@ sys.exit(code)
 
 Use a fresh 32-character lowercase hex request ID for each intended run. Save the ID before submitting it. Retrying the same ID and configuration reuses its existing run while the record exists. A foreground retry waits. A different configuration with the same ID fails. The plan digest covers the checkout path, selected mode, pipeline configuration and default Mac base. It does not pin source files, Compose contents, mutable image tags or secrets. Check the resulting commit and fingerprint before acting on a result.
 
+Use `kiln --json run failures` to group all retained failures by project, category and job. Each occurrence includes a run ID for log lookup. Delay groups include waits of at least five minutes, even for successful runs. The CLI includes groups marked reviewed in the app and omits console text.
+
 For a background launch, an accepted job may still be queued. Poll `run status ID` or use `run wait ID --timeout 300`. A timeout leaves the job running. Use the exact ID for cancellation or recovery. A status query can succeed even when the job it describes failed.
 
 | Exit | Meaning |
@@ -100,7 +104,7 @@ For a build without a Dockerfile, try `kiln image build --method buildpacks --bu
 | Discover commands and runtime | `schema`, `doctor`, `--help`, `--version` |
 | Projects | `project list`, `project show`, `project add` |
 | Local CI | `ci plan`, `ci run`, `ci exec`, `ci latest`, `ci artifacts`, `ci runner` |
-| Monitor and diagnose | `run list --active`, `run status ID`, `run wait ID`, `run logs ID --lines 80`, `run replay ID` |
+| Monitor and diagnose | `run list --active`, `run failures`, `run status ID`, `run wait ID`, `run logs ID --lines 80`, `run replay ID` |
 | Collect outputs | `run artifacts ID`, `run evidence ID` for a local export with SHA-256 hashes |
 | Stop and clean up | `run cancel ID --yes`, then wait. Use `run recover ID --yes` only for an inactive owned job |
 | Scanning | `scan project`, `scan cache`, `scan report ID` |

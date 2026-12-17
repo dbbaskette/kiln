@@ -493,7 +493,7 @@ class Verify(ci.Pipeline):
             config["security"] = "report"
         super().__init__(Path(project["path"]), config, "full", directory, project["id"])
         self.record.update(mode="verify", steps=[], detail="Verification", execution=None,
-                           agentReview=self.author!="human" or bool(self.patch_source))
+                           scan=not self.just_review, agentReview=self.author!="human" or bool(self.patch_source))
         self.save()
 
     def watch(self):
@@ -569,7 +569,7 @@ class Verify(ci.Pipeline):
             self.step_offset = len(self.record["steps"])
             self.plan = self.planned_steps()
             self.record["steps"].extend(
-                dict(name=s["name"], platform=s.get("platform", "arm64"), status="Waiting") for s in self.plan
+                ci.step_record(s, self.config) for s in self.plan
             )
             self.record.update(
                 status="Running", detail="Reviewing with " + work.CLIENTS[client] if client else "Checks only"

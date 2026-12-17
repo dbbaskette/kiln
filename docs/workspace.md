@@ -12,7 +12,7 @@ Press **⌘K** to jump to a VM, container, VM image, repository, recent run or t
 | ⌃⌘2 | Containers | Linux workloads, terminals, logs, images and [Builds](image-builder.md) |
 | ⌃⌘8 | Stacks | Compose projects, Development Kits, Templates and Docker migration |
 | ⌃⌘9 | Kubernetes | [Local clusters](cloud-native.md), workloads, services, volumes, Helm, events and topology |
-| ⌃⌘3 | Projects | Local CI, repositories, dashboard, checkpoints, artifacts and GitHub runner |
+| ⌃⌘3 | CI | Overview, Runs, Failures, Pipelines, Artifacts, GitHub Runners and Checkpoints |
 | ⌃⌘4 | Agents | Codex, Claude Code, workspace activity, Skill Library and [MCP tools](developer-lab.md#give-a-workload-a-small-set-of-tools) |
 | ⌃⌘5 | Develop | Environments, data services, [Observe, Detective, Mock and Gateway](developer-lab.md) |
 | ⌃⌘6 | Quality | Kiln Verify, Security, Performance and Dependencies |
@@ -20,7 +20,7 @@ Press **⌘K** to jump to a VM, container, VM image, repository, recent run or t
 
 The first four areas run workloads. **Stacks** starts a group of services from Compose. **Kubernetes** manages a local cluster and its namespaces. Use **Containers → Builds** for either destination. The rail groups related areas together and keeps the original keyboard shortcuts.
 
-Select a repository in **Projects** to see its runs and **Pipeline** settings. Project-aware tools carry the selection with you. Open **Local CI** for all runs. The initial page retains active jobs, the latest 100 completed runs, outstanding cleanup, pending agent patches and recent project results. Choose **Load older runs** to include earlier history in searches.
+Select a repository in **CI** to see its runs and **Pipeline** settings. Project-aware tools carry the selection with you. Open **Local CI** for all runs. The initial page retains active jobs, the latest 100 completed runs, outstanding cleanup, pending agent patches and recent project results. Choose **Load older runs** to include earlier history in searches.
 
 **Dashboard** links to patches awaiting review, cleanup and the latest scan with results. **Run CI** lists the available checks. In Local CI, filter the console, follow a running job or copy its run ID from the console menu. The Kiln menu bar shows recent jobs that open directly in run history. **Review cleanup** narrows the list to unfinished local cleanup. Inspect a run before choosing **Retry cleanup**.
 

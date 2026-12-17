@@ -47,6 +47,7 @@ extension CIDesk {
     func visit(_ page: String, project: String?, run: String? = nil) {
         studioID = project
         select(page)
+        if page == "Dashboard" { overviewScope = project ?? "" }
         if page == "Artifacts" { artifactRunID = run }
         else { reportID = run }
     }

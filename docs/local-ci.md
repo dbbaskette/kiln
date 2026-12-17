@@ -1,8 +1,8 @@
 # Local CI in Kiln
 
-New to Kiln? [Run a first check and find its output](getting-started.md#local-ci). Use **Projects → Local CI** to see all jobs. Select a repository to edit its pipeline and start checks.
+New to Kiln? [Run a first check and find its output](getting-started.md#runs). Use **CI → Overview** to see all jobs. Select a repository to edit its pipeline and start checks.
 
-Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **Projects → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
+Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **CI → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
 
 ![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
 
@@ -40,7 +40,7 @@ Use `.kiln-ci.yml` at the Git root for checks. The separate `.kiln.yml` describe
 - For discovery or an explicit import, Kiln reads `.kiln-ci.yml` first. Older checkouts can keep `.tart-ci.yml` until all clients support the new name. With neither file present, Kiln tries project detection. A standalone scan uses only explicit policy and never registers a project.
 - If both files exist, only the Kiln file applies. A broken file, directory or symlink at the selected path stops the import. Fix the error before retrying. Kiln does not silently choose a different policy.
 
-Once everyone has upgraded, rename the tracked file with `git mv .tart-ci.yml .kiln-ci.yml` if the new path is free. The contents need no conversion. In **Projects**, select the repository, choose **… → Import current settings from disk** and review before saving if you want to replace your local plan. Run `kiln --json ci plan --mode full` to confirm the effective checks.
+Once everyone has upgraded, rename the tracked file with `git mv .tart-ci.yml .kiln-ci.yml` if the new path is free. The contents need no conversion. In **CI**, select the repository, choose **… → Import current settings from disk** and review before saving if you want to replace your local plan. Run `kiln --json ci plan --mode full` to confirm the effective checks.
 
 For automation use `kiln ci`. The low-level command is now `CI/kiln_ci.py`. The former `CI/tart_ci.py` forwards to it. Use `KILN_CI_HOME` to override the local job store, `KILN_CI_BASE` for the default Mac base and `KILN_CI_SUITE` for a compatible VM runner. Nonempty Kiln variables take priority over their old `TART_CI_*` equivalents. Leave these unset for the standard installation. Tart’s own `TART_HOME` and VM disks are unchanged.
 

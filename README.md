@@ -23,7 +23,7 @@
   <a href="docs/media/kiln-tour.mp4">View the MP4 in this repository</a> · 60 seconds · 9.8 MiB
 </p>
 
-**Kiln 3.1** brings [Tart](https://tart.run/) virtual machines, Linux containers, Kubernetes, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
+**Kiln 3.2** brings [Tart](https://tart.run/) virtual machines, Linux containers, Kubernetes, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
 
 <p align="center">
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
@@ -124,7 +124,7 @@ Set up the builder once. Every build uses a fresh clone, and your saved profile 
 | --- | --- |
 | **Kubernetes → Workloads** | Keep a K3s cluster for development. Load a local image, check readiness, follow a Service to its pods and open the app in your browser. |
 | **Kubernetes → Containers** | Inspect app and system containers, check restarts and read previous logs. Use a [read-only Mac context](docs/cloud-native.md#use-kubectl-on-your-mac) without changing your default. |
-| **Projects → Local CI** | Run a Job from a manifest or Helm chart on fresh kind or K3s clusters. Test two Kubernetes releases in sequence, keep diagnostics and remove the guests. |
+| **CI → Overview** | Run a Job from a manifest or Helm chart on fresh kind or K3s clusters. Test two Kubernetes releases in sequence, keep diagnostics and remove the guests. |
 | **Develop → Data services** | Choose from 14 templates including Valkey, Redis, PostgreSQL and Kafka. Check the image architecture and choose whether to keep data. |
 | **Manage → Infrastructure** | Set memory and idle stop, checkpoint a cluster, or connect Docker CLI and Testcontainers to a dedicated guest through a private socket. |
 | **Stacks → Docker migration** | Check Compose compatibility before moving data. Kiln leaves existing Docker contexts and volumes alone. |
@@ -176,7 +176,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 | Try this | Follow it through |
 | --- | --- |
-| [Run a local check](docs/getting-started.md#local-ci) | Add a checkout, test its README and find the report in Artifacts. GitHub can stay off. |
+| [Run a local check](docs/getting-started.md#runs) | Add a checkout, test its README and find the report in Artifacts. GitHub can stay off. |
 | [Make a clean test Mac](docs/getting-started.md#image-library) | Protect a base, check CI readiness and start an independent clone. |
 | [Serve a site](docs/getting-started.md#containers) | Start a web server, open its port, follow a request and stop the guest. |
 | [Build a project image](docs/getting-started.md#builds) | Save a build profile, scan the result and run a local version. |
@@ -414,16 +414,18 @@ kiln --json ci run --detach
 kiln --json run wait RUN_ID
 ```
 
-For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Golden Gate"`. The script runs in a temporary clone. In **Projects → Local CI → … → Copy CLI Command**, copy the command for your project. Use `kiln --json schema` for machine-readable discovery.
+For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Golden Gate"`. The script runs in a temporary clone. In **CI → your repository → … → Copy CLI Command**, copy the command for your project. Use `kiln --json schema` for machine-readable discovery.
 
 [CLI reference and harness example](docs/cli.md) · [CI configuration](docs/local-ci.md)
 
 ## Local CI
 
+Open **CI → Overview** (⌃⌘3) to see running and queued checks across repositories, including one-off jobs from Terminal and coding agents. Select a job for the checkout, guest, ordered steps, Trivy status and live log. Open **Failures** to review recurring issues, inspect individual logs and track waits of five minutes or more. Open **Pipelines** to check automatic scan settings and preview a run.
+
 **One pipeline, three ways to run.** Use a container for unit tests, a clone of Ubuntu Server for a service test and a clone of Golden Gate for the Mac build. Each VM gets its own disk changes. Kiln keeps the logs and declared outputs when the guest disappears.
 
 1. In **VMs → Image Library**, choose **Check CI readiness**. Kiln boots a temporary clone, tests the guest agent, checks its tools and cleans up.
-2. In **Projects → Local CI**, edit the pipeline, add a **Linux VM** or **macOS VM** step, then choose a stopped base. Names with spaces work.
+2. In **CI → Pipelines**, edit the pipeline, add a **Linux VM** or **macOS VM** step, then choose a stopped base. Names with spaces work.
 3. Select **Browse artifacts** on a completed run. Search the results by path, commit or run ID, reveal a file or export the evidence.
 
 [Prepare a base and copy a pipeline](docs/ci-images.md) · [Explore every workspace](docs/guide.md)
@@ -431,7 +433,7 @@ For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Gold
 <img src="docs/images/artifacts.png" width="100%" alt="Project artifacts with filenames, sizes, source commits, run details and Finder actions">
 
 
-**Turn a one-off test into a repeatable check.** In **Projects → Add Project**, choose a trusted Git checkout, review the detected commands and save. Click **Quick Test** to try them. You can run the whole pipeline locally without a GitHub runner or a coding assistant.
+**Turn a one-off test into a repeatable check.** In **CI → Add Project**, choose a trusted Git checkout, review the detected commands and save. Click **Quick Test** to try them. You can run the whole pipeline locally without a GitHub runner or a coding assistant.
 
 ### Test before you push
 
@@ -706,7 +708,7 @@ Kiln keeps the original preferences, Keychain service, container disks and CI hi
 | Shortcut | Action |
 | --- | --- |
 | ⌃ ⌘ 1 / 2 | Virtual machines / Containers |
-| ⌃ ⌘ 3 / 4 | Projects / Agents |
+| ⌃ ⌘ 3 / 4 | CI / Agents |
 | ⌃ ⌘ 5 / 6 / 7 | Develop / Quality / Manage |
 | ⌃ ⌘ 8 / 9 | Stacks / Kubernetes |
 | ⌘ N | Create a VM, container, build, project, cluster or infrastructure machine in its workspace |

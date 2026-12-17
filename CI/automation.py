@@ -98,6 +98,7 @@ def commands():
     path(command(jobs, "artifacts", "Browse artifacts across this project's runs"))
     command(jobs, "runner", "Inspect the on-demand GitHub runner service")
     runs = group("run", "Track runs, view evidence and manage cleanup")
+    command(runs, "failures", "Group failures and long waits across retained runs")
     p = command(runs, "list", "List recent local jobs, newest first")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--path", help="Filter by project root")
@@ -472,7 +473,7 @@ def schema(catalog):
     )
 
 
-def summary(record):
+def summary(record, *, include_steps=False):
     fields = (
         "id",
         "name",
@@ -490,9 +491,18 @@ def summary(record):
         "patch",
         "verifyID",
         "verifyStatus",
+        "oneOff", "sourceName", "branch", "queueStage", "admitted",
+        "scanRequested", "scanningImages", "imageFindings",
         "replay",
     )
-    return {k: record[k] for k in fields if k in record}
+    row = {k: record[k] for k in fields if k in record}
+    if include_steps:
+        allowed = ("name", "platform", "image", "base", "status", "vm", "container",
+                   "driver", "cluster", "versions", "serviceNames", "trivy", "findings", "imageFindings")
+        row["steps"] = [{k: s[k] for k in allowed if k in s} for s in record.get("steps", [])]
+    if record.get("oneOff") and record.get("steps"):
+        row["jobName"] = record["steps"][0]["name"]
+    return row
 
 
 def outcome(record):
@@ -529,11 +539,14 @@ def history(args):
     import studio
 
     action = args.operation.split()[-1]
+    if action == "failures":
+        import failures
+        return failures.report(), 0
     if action in ("list", "latest"):
         pid = ci.project_id(Path(args.path)) if args.path else None
         limit = ci.number(getattr(args, "limit", 1), 1, 500)
         rows = (
-            summary(r)
+            summary(r, include_steps=getattr(args, "active", False))
             for r in ci.history()
             if re.fullmatch("[a-f0-9]{32}", r["id"])
             and (pid is None or r["project"] == pid)

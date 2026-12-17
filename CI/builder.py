@@ -274,10 +274,13 @@ class Builder(ci.Pipeline):
         if getattr(self.args, "scan", False):
             import stacks
 
+            self.record["scanningImages"] = True
+            self.save()
             self.log("Scanning image with Trivy\n")
             findings = stacks.scan_layout(self, self.source / "layout", output)
             (output / "report.json").unlink(missing_ok=True)
             ci.write(output / "findings.json", findings)
+            self.record.pop("scanningImages", None)
             self.record["imageFindings"] = len(findings)
             self.log(
                 f"{len(findings)} high or critical findings. See results/01/findings.json\n"
