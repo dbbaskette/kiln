@@ -48,19 +48,61 @@ if [[ -f "$src/compose" ]] && ! docker compose version >/dev/null 2>&1; then
     sudo -n apt-get -qq update >/dev/null 2>&1
     sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker-compose-v2 >/dev/null 2>&1
 fi
+if [[ -f "$src/pack" ]]; then
+    phase "Installing verified pack CLI"
+    tools=$(mktemp -d)
+    suffix=-arm64
+    checksum=a8748679a55805b80571da062e4743aec09b4ddcc91239be39298a8062d25fe4
+    if [[ "$arch" == amd64 ]]; then
+        suffix=""
+        checksum=bfe7d0d2db7516eb1dd3d17a001746cd11e5ac2263f097ca43987fe32f69ed30
+    fi
+    curl --retry 3 -fsSL --max-time 180 "https://github.com/buildpacks/pack/releases/download/v0.41.0/pack-v0.41.0-linux$suffix.tgz" -o "$tools/pack.tgz"
+    echo "$checksum  $tools/pack.tgz" | sha256sum -c - >/dev/null
+    tar -C "$tools" -xzf "$tools/pack.tgz" pack
+    export PATH="$tools:$PATH"
+    pack version >/dev/null
+    # pack needs classic layer reuse when rebasing into the Docker store.
+    # This setting lasts only for this empty, disposable build clone.
+    if [[ -d "$src/prior" || "$arch" == amd64 ]]; then
+        sudo -n python3 - <<'PYCONF'
+from pathlib import Path
+import json
+path = Path("/etc/docker/daemon.json")
+settings = json.loads(path.read_text()) if path.is_file() else {}
+settings.setdefault("features", {})["containerd-snapshotter"] = False
+path.write_text(json.dumps(settings))
+PYCONF
+        sudo -n systemctl restart docker
+        docker info >/dev/null
+    fi
+fi
 if [[ -f "$src/cache" ]]; then
     phase "Preparing the project layer cache"
     if [[ -f "$src/layers.tar" ]]; then
         mkdir /tmp/old-cache
         tar xf "$src/layers.tar" -C /tmp/old-cache
     fi
-    docker buildx create --driver docker-container --name kiln-cache >/dev/null
+    if [[ -f "$src/pack" ]]; then
+        docker volume create kiln-cnb-cache >/dev/null
+        cnb_cache=$(docker volume inspect --format '{{.Mountpoint}}' kiln-cnb-cache)
+        if [[ -d /tmp/old-cache ]]; then sudo -n cp -a /tmp/old-cache/. "$cnb_cache/"; fi
+    else
+        docker buildx create --driver docker-container --name kiln-cache >/dev/null
+    fi
 fi
 phase "Running guest recipe"
 # Report only known lifecycle events. Do not pass through user-controlled lines.
 bash -eo pipefail "$src/recipe" 2>&1 | awk '
     /^#[0-9]+ building with/ {print "BuildKit started"; fflush()}
     /^#[0-9]+ exporting to image/ {print "Writing guest image"; fflush()}
+    /===> DETECTING/ {print "Detecting buildpacks"; fflush()}
+    /===> RESTORING/ {print "Restoring buildpack layers"; fflush()}
+    /===> BUILDING/ {print "Building application"; fflush()}
+    /===> EXPORTING/ {print "Exporting buildpack image"; fflush()}
+    /failed to detect|No buildpack groups/ {print "No matching buildpack"; fflush()}
+    /failed to fetch builder|failed to pull image/ {print "Builder image unavailable"; fflush()}
+    /failed to create volume cache/ {print "Buildpack layer cache unavailable"; fflush()}
     /failed to solve/ {print "BuildKit failed"; fflush()}
     /failed to fetch|Could not resolve|Connection timed out/ {print "Network error"; fflush()}
     /Illegal instruction/ {print "Unsupported CPU instruction"; fflush()}
@@ -68,7 +110,19 @@ bash -eo pipefail "$src/recipe" 2>&1 | awk '
 '
 if [[ -f "$src/cache" ]]; then
     phase "Saving project layers"
-    tar cf "$out/layers.tar" -C /tmp/new-cache .
+    if [[ -f "$src/pack" ]]; then
+        sudo -n tar cf - -C "$cnb_cache" . > "$out/layers.tar"
+    else
+        tar cf "$out/layers.tar" -C /tmp/new-cache .
+    fi
+fi
+if [[ -f "$src/pack" && -d /tmp/kiln-sbom ]]; then
+    mkdir "$out/sbom"
+    i=0
+    while IFS= read -r -d '' file; do
+        i=$((i+1))
+        cp -- "$file" "$out/sbom/$i.json"
+    done < <(find /tmp/kiln-sbom -type f -name '*.json' -print0)
 fi
 phase "Verifying and exporting local image"
 tag=$(cat "$src/tag")

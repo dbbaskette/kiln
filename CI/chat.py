@@ -102,6 +102,8 @@ def preview(project, options):
         view = dict(name=step["name"], image=step.get("image"), platform=step.get("platform", "arm64"))
         if step.get("platform") in ci.VM_PLATFORMS:
             view["image"] = ci.vm_base(config, step["platform"])
+        if step.get("platform")=="kubernetes":
+            view.update(file=step.get("chart") or step.get("manifest"), driver=step.get("driver","kind"), job=step["job"], cluster=step.get("cluster"), versions=step.get("versions",[]))
         if step.get("platform") == "stack":
             view.update(file=step["file"], bases=step.get("bases", []), memory="Reserved at launch")
         if step.get("secrets"):
@@ -112,17 +114,20 @@ def preview(project, options):
     if mode == "hybrid":
         check = options.get("check", "full")
         ci.check(check in (*ci.SLOTS, "scan"), "Unknown CI check.")
-        result["guestMiB"] = max(1152, ci.reservation(ci.plan(config, check), config.get("services", {}), config))
+        checks = ci.plan(config, check)
+        cluster = max((s.get("memory", 6144) for s in checks if s.get("platform") == "kubernetes"
+                       and s.get("driver") != "namespace"), default=0)
+        result["guestMiB"] = max(1152, ci.reservation(checks, config.get("services", {}), config) + cluster)
         result.update(check=check, checks=[environment(s) for s in ci.plan(config, check)],
                       edits="Current checkout. Checks run in guests after editing.")
     elif mode == "isolated":
         index = ci.number(options.get("step", 0), 0, len(steps)-1)
-        ci.check(steps[index].get("platform") != "stack", "Select a guest step or use Hybrid for stacks.")
+        ci.check(steps[index].get("platform") not in ("stack","kubernetes"), "Select a guest step or use Hybrid for stacks and Kubernetes.")
         result.update(step=index, guest=environment(steps[index]),
                       edits="Disposable guest only. Request tests in the prompt. Review the patch separately.")
     else:
         result.update(edits="Current checkout with normal host command permissions. No automatic checks.")
-    if mode == "hybrid" and any(step.get("services", True) for step in ci.plan(config, check)):
+    if mode == "hybrid" and any(step.get("platform") not in ("kubernetes", "stack") and step.get("services", True) for step in ci.plan(config, check)):
         result["services"] = sorted(config.get("services", {}))
     if any(s["platform"] == "macos" for s in result["environments"]):
         result["base"] = config.get("base", ci.BASE)

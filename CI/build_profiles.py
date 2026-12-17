@@ -14,10 +14,15 @@ import tempfile
 from urllib.parse import urlsplit
 
 import kiln_ci as ci
+import buildpacks as cnb
 
 FILE = "kiln.build.yaml"
 DEFAULT = dict(
     method="dockerfile",
+    builder="paketo",
+    buildpacks=[],
+    runImage="",
+    previous="",
     arch="arm64",
     base="Docker Buildx",
     file="Dockerfile",
@@ -34,7 +39,7 @@ DEFAULT = dict(
     scan=False,
     timeout=3600,
 )
-METHODS = ("dockerfile", "compose", "script", "bash")
+METHODS = ("buildpacks", "rebase", "dockerfile", "compose", "script", "bash")
 CACHE = ("isolated", "fresh", "reuse")
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 TAG = r"[a-z0-9]+(?:[._/-][a-z0-9]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
@@ -84,7 +89,7 @@ def settings(data):
         len(tag) <= 195 and re.fullmatch(TAG, tag), "Specify an explicit image:tag."
     )
     ci.check(
-        p["arch"] in ("arm64", "amd64") and p["method"] in METHODS,
+        p["arch"] in ("arm64", "amd64", "both") and p["method"] in METHODS,
         "Choose a supported platform and method.",
     )
     ci.check(
@@ -108,7 +113,10 @@ def settings(data):
             isinstance(p[key], str) and "\0" not in p[key],
             "Expected text in build settings.",
         )
-    if p["method"] == "bash":
+    if p["method"] in ("buildpacks", "rebase"):
+        ci.check(not p["recipe"], "Buildpacks do not use a recipe.")
+        p["file"] = ""
+    elif p["method"] == "bash":
         ci.string(p["recipe"])
     else:
         ci.relative(p["file"])
@@ -149,6 +157,19 @@ def settings(data):
         )
         refs[key] = dict(ref=binding.get("reference"), delivery="file")
     p["secrets"] = ci.secret_bindings(dict(secrets=refs))
+    if p["arch"] == "both":
+        ci.check(
+            p["method"] in ("buildpacks", "dockerfile", "compose"),
+            "Choose Dockerfile, Compose or Buildpacks for dual builds.",
+        )
+    if p["method"] in ("buildpacks", "rebase"):
+        cnb.validate(p)
+    else:
+        ci.check(
+            p["builder"] == "paketo"
+            and not (p["buildpacks"] or p["runImage"] or p["previous"]),
+            "Clear Buildpacks settings for this method.",
+        )
     if p["method"] in ("bash", "script"):
         ci.check(
             not args and p["cache"] == "isolated",
@@ -156,8 +177,10 @@ def settings(data):
         )
     if p["cache"] == "reuse":
         ci.check(
-            p["method"] == "dockerfile" and not p["secrets"] and not p["inputs"],
-            "Persistent cache requires Dockerfile mode without secrets or private files.",
+            p["method"] in ("dockerfile", "buildpacks")
+            and not p["secrets"]
+            and not p["inputs"],
+            "Persistent cache requires Dockerfile or Buildpacks mode without secrets or private files.",
         )
     return p
 
@@ -220,7 +243,10 @@ def guess(root):
                     StopIteration,
                 ):
                     pass
-                break
+                if p["service"]:
+                    break
+        if not p["service"] and cnb.detect(root):
+            p.update(method="buildpacks", file="")
     return p
 
 
@@ -231,6 +257,7 @@ def inspect(root):
         default=default,
         revision=revision,
         suggested=guess(root),
+        detection=cnb.detect(root),
         project=ci.project_id(root),
         path=str(root),
     )
@@ -336,6 +363,10 @@ def resolve(args, text):
         "base",
         "arch",
         "method",
+        "builder",
+        "buildpacks",
+        "previous",
+        "runImage",
         "file",
         "service",
         "cpus",
@@ -345,7 +376,7 @@ def resolve(args, text):
         "scan",
         "timeout",
     ):
-        value = getattr(args, key)
+        value = getattr(args, key, None)
         if value is not None:
             p[key] = value
     for src, dst in [
@@ -360,6 +391,8 @@ def resolve(args, text):
             dict(key=k, reference=v)
             for k, _, v in (s.partition("=") for s in args.secret)
         ]
+    if p.get("method", DEFAULT["method"]) == "dockerfile" and not p.get("file"):
+        p["file"] = "Dockerfile"
     p = settings(p)
     if p["disk"]:
         ci.check(
@@ -389,6 +422,10 @@ def resolve(args, text):
         )
     if args.push:
         ci.check(
+            p["arch"] != "both",
+            "Export a multi-platform OCI archive for publishing. Single-platform pushes would overwrite one another.",
+        )
+        ci.check(
             len(args.push) <= 255
             and re.fullmatch(
                 r"(?:localhost:5001|127\.0\.0\.1:5001|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]{1,5})?)/"
@@ -397,7 +434,7 @@ def resolve(args, text):
             ),
             "Specify a registry host and repository:tag.",
         )
-    if p["method"] != "bash":
+    if p["method"] not in ("bash", "buildpacks", "rebase"):
         file = root / p["file"]
         ci.check(
             file.is_file()
@@ -419,6 +456,8 @@ def resolve(args, text):
 
 
 def command(p):
+    if p.method in ("buildpacks", "rebase"):
+        return cnb.recipe(p)
     quote = shlex.quote
     lines = ["export " + k + "=" + quote(v) for k, v in pairs(p.environment).items()]
     if p.method == "dockerfile":

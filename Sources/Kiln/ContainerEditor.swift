@@ -138,7 +138,10 @@ struct ContainerEditor: View {
                     if disk == .amd64 { RosettaSetup() }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                PlatformPicker(choice: Binding(get: { spec.preference }, set: { spec.architecture = $0 }))
+                VStack(alignment:.leading) {
+                    PlatformPicker(choice: Binding(get: { spec.preference }, set: { spec.architecture = $0 }))
+                    ImagePlatformCheck(reference:spec.image)
+                }
             }
         }.padding(15).modifier(LibraryGlassSurface())
         VStack(alignment: .leading, spacing: 8) {

@@ -35,6 +35,26 @@ class StackTests(unittest.TestCase):
         args["digest"] = stacks.dispatch("plan", args)["digest"]
         return args
 
+    def test_private_service_library(self):
+        import services
+
+        self.assertIn("valkey", services.CATALOG)
+        self.assertIn("redis", services.CATALOG)
+        for entry in services.catalog():
+            with self.subTest(service=entry["name"]):
+                name = entry["name"]
+                doc = services.template(name, persistent=bool(entry["storage"]))
+                plan = self.plan(**doc)
+                node = plan["nodes"][0]
+                self.assertEqual(node["image"], entry["image"])
+                self.assertTrue(node["automatic"])
+                self.assertFalse(node["ports"])
+                self.assertEqual(bool(plan["volumes"]), bool(entry["storage"]))
+                if entry["secret"]:
+                    self.assertEqual(node["secrets"][entry["secret"]], "dev/" + name)
+        with self.assertRaises(ci.Issue):
+            services.template("valkey", reference="dev/unsupported")
+
     def test_mixed_yaml(self):
         plan = compose.compile_plan(
             self.repo,

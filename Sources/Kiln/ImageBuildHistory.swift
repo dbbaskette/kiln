@@ -7,6 +7,9 @@ struct ImageBuildRecord: Decodable, Identifiable {
   let finished: Double?
   let path, tag, architecture, profile, method, base, phase, file, service: String?
   let image, manifest, commit, oci, published, cache: String?
+  let sbomReports: Int?
+  let builder, previous: String?
+  let buildpacks: [String]?
   let imageBytes: Int64?
   let memory, cpus, disk, imageFindings: Int?
   let scan, cleaned, cacheHit: Bool?
@@ -73,8 +76,11 @@ struct ImageBuildHistory: View {
                 : "Image builds · \(records.filter(\.active).count) active"
             )
             .font(.system(size: 24, weight: .bold, design: .rounded))
-            Text(desk.buildMessage ?? "Dockerfile, Compose or Bash in a disposable Linux VM.")
-              .lineLimit(2)
+            Text(
+              desk.buildMessage
+                ?? "Buildpacks, Dockerfile, Compose or Bash in a disposable Linux VM."
+            )
+            .lineLimit(2)
           }.foregroundStyle(.white)
           Spacer()
           Button {
@@ -237,6 +243,14 @@ struct ImageBuildHistory: View {
             systemImage: item.cleaned == true ? "checkmark.circle" : "exclamationmark.triangle")
         }
       }.font(.caption).foregroundStyle(.secondary)
+      if let count = item.sbomReports, count > 0 {
+        Button {
+          NSWorkspace.shared.open(
+            URL(fileURLWithPath: item.directory).appendingPathComponent("results/01/sbom"))
+        } label: {
+          Label("Software inventory · \(count) reports", systemImage: "list.bullet.rectangle")
+        }
+      }
       if let count = item.imageFindings {
         Button {
           NSWorkspace.shared.open(
@@ -248,8 +262,10 @@ struct ImageBuildHistory: View {
       if let published = item.published { Text("Published · " + published).textSelection(.enabled) }
       if item.cache == "reuse" {
         HStack {
-          Text(item.cacheHit == true ? "Previous project layers supplied" : "Project caching enabled")
-            .font(.caption)
+          Text(
+            item.cacheHit == true ? "Previous project layers supplied" : "Project caching enabled"
+          )
+          .font(.caption)
           if item.path != nil {
             Button("Clear Layers…") { clearing = item }
               .disabled(item.active)
@@ -290,7 +306,10 @@ struct ImageBuildHistory: View {
       }
       DisclosureGroup("Build log") {
         ScrollView {
-          Text(log.isEmpty ? (item.active ? "Waiting for output…" : "No retained log for this build.") : log).font(.caption.monospaced()).textSelection(
+          Text(
+            log.isEmpty
+              ? (item.active ? "Waiting for output…" : "No retained log for this build.") : log
+          ).font(.caption.monospaced()).textSelection(
             .enabled
           )
           .frame(maxWidth: .infinity, alignment: .leading)

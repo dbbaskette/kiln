@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/dbbaskette/kiln/releases/download/v3.0.0/Kiln-3.0.0-arm64.dmg"><strong>Download Kiln 3.0</strong></a> &nbsp; · &nbsp;
   <a href="output/pdf/Kiln-User-Guide.pdf"><strong>PDF user guide</strong></a> &nbsp; · &nbsp;
   <a href="docs/guide.md"><strong>Illustrated manual</strong></a> &nbsp; · &nbsp;
   <a href="#get-started"><strong>Get started</strong></a> &nbsp; · &nbsp;
@@ -22,7 +23,7 @@
   <a href="docs/media/kiln-tour.mp4">View the MP4 in this repository</a> · 60 seconds · 9.8 MiB
 </p>
 
-**Kiln** brings [Tart](https://tart.run/) virtual machines, Linux containers, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
+**Kiln 3.0** brings [Tart](https://tart.run/) virtual machines, Linux containers, Kubernetes, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
 
 <p align="center">
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
@@ -96,11 +97,13 @@
 
 ## Image Builder
 
-**New in 2.9** · Save a fast development build and a separate test build with Trivy enabled. Open **Containers → Builds** and choose a checkout or clone a public Git repository. Kiln discovers Dockerfiles, Compose services and named profiles in `kiln.build.yaml`. Build natively on ARM64 or use Rosetta for AMD64. The Docker engine lives inside a disposable Linux VM. Your Mac needs neither Docker Desktop nor a Docker socket.
+**Go from source to a running app on your Mac.** Pick a checkout, run the project’s tests, build with a Dockerfile or Cloud Native Buildpacks, then choose where the image goes. Start a container, write a Stack draft or deploy to a local Kubernetes cluster. The image can stay on this Mac the whole time.
+
+Save a fast development build and a separate test build with Trivy enabled. Open **Containers → Builds** and choose a checkout or clone a public Git repository. Kiln discovers Dockerfiles, Compose services and named profiles in `kiln.build.yaml`. Build natively on ARM64 or use Rosetta for AMD64. The Docker engine lives inside a disposable Linux VM. Your Mac needs neither Docker Desktop nor a Docker socket.
 
 | In Kiln | What you can do |
 | --- | --- |
-| **Source** | Build a Dockerfile, one Compose service, a tracked Bash script or an inline recipe. Save each variant as a profile. |
+| **Source** | Use Paketo or a custom buildpack builder, a Dockerfile, one Compose service, a tracked Bash script or an inline recipe. Save each variant as a profile. |
 | **Builder** | Pick a Golden Image, set CPUs and memory, grow the clone disk and choose how to reuse layers. |
 | **Inputs** | Pass public arguments, attach individual ignored files and grant access to named Keychain secrets. |
 | **Output** | Keep versions locally, export OCI, check the image with Trivy, start it or explicitly publish to a registry. |
@@ -114,6 +117,18 @@ kiln image history --path .
 ```
 
 Set up the builder once. Every build uses a fresh clone, and your saved profile works in Terminal and coding assistants. **[Create your first profile →](docs/image-builder.md)**
+
+## Local Kubernetes and Docker clients
+
+| Where to go | What you can do |
+| --- | --- |
+| **Stacks → Kubernetes** | Keep a K3s cluster for development. Load a local image, check readiness, follow a Service to its pods and open the app in your browser. |
+| **Projects → Local CI** | Run a Job from a manifest or Helm chart on fresh kind or K3s clusters. Test two Kubernetes releases in sequence, keep diagnostics and remove the guests. |
+| **Develop → Data services** | Choose from 14 templates including Valkey, Redis, PostgreSQL and Kafka. Check the image architecture and choose whether to keep data. |
+| **Manage → Infrastructure** | Set memory and idle stop, checkpoint a cluster, or connect Docker CLI and Testcontainers to a dedicated guest through a private socket. |
+| **Manage → Docker migration** | Check Compose compatibility before moving data. Kiln leaves existing Docker contexts and volumes alone. |
+
+[Build and deploy your first service, run cluster CI and connect Docker clients →](docs/cloud-native.md)
 
 ## Kiln Stacks
 
@@ -156,7 +171,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**[Choose your first task →](docs/getting-started.md)** The new **Help → Kiln Guide** opens on the tool you’re using. Search by task, follow the steps offline, then jump to the screen. These walkthroughs cover the current source build. The [38-page user manual](output/pdf/Kiln-User-Guide.pdf) covers the source build. The older 2.7 installer predates Builds, the expanded guide and the new pipeline filename.
+**[Choose your first task →](docs/getting-started.md)** The new **Help → Kiln Guide** opens on the tool you’re using. Search by task, follow the steps offline, then jump to the screen. The [45-page user manual](output/pdf/Kiln-User-Guide.pdf) groups tasks by capability. Start on page 37 for Buildpacks, Kubernetes and Docker clients.
 
 | Try this | Follow it through |
 | --- | --- |
@@ -169,11 +184,11 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 **VM tools** · Create independent APFS clones by default, [convert an existing Linked Clone](docs/storage.md#convert-a-linked-clone) without losing its changes and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
 
-**New in 2.7** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
+**VM testing** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
-**[Download Kiln 2.7.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.7.0)** · [Installer (.dmg)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.dmg) · [2.7 guide (.pdf)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-User-Guide.pdf) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/SHA256SUMS)
+**[Download Kiln 3.0.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v3.0.0)** · [Installer (.dmg)](https://github.com/dbbaskette/kiln/releases/download/v3.0.0/Kiln-3.0.0-arm64.dmg) · [3.0 guide (.pdf)](https://github.com/dbbaskette/kiln/releases/download/v3.0.0/Kiln-User-Guide.pdf) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v3.0.0/Kiln-3.0.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v3.0.0/SHA256SUMS)
 
-Finish active jobs and quit Kiln before upgrading. Open the disk image and drag Kiln to Applications, replacing the existing app. The disk image also includes the 55-page guide.
+Finish active jobs and quit Kiln before upgrading. Open the disk image and drag Kiln to Applications, replacing the existing app. The disk image also includes the 45-page guide.
 
 The disk image, app and three helpers are signed with an Apple Development certificate for testing. This release lacks Developer ID distribution signing and Apple notarization. macOS may block it. See [Apple’s guidance on downloaded apps](https://support.apple.com/en-us/102445) or build from source below.
 

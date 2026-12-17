@@ -539,54 +539,65 @@ class Stack(ci.Pipeline):
             == spec["checksum"],
             "Dockerfile changed after preview.",
         )
-        with tempfile.TemporaryDirectory(dir=self.dir) as staging:
-            output = Path(staging) / "layout"
-            archive = Path(staging) / "build.tar"
-            tag = "kiln-build:" + uuid.uuid4().hex
-            cmd = [
-                "docker",
-                "buildx",
-                "build",
-                "--platform",
-                "linux/" + n["platform"],
-                "--provenance=false",
-                "--load",
-                "-t",
-                tag,
-                "-f",
-                str(context / spec["dockerfile"]),
-                str(context),
-            ]
-            with (self.dir / "build.log").open("ab") as log:
+        import builder
+        import build_profiles
+        import shlex
+        import argparse
 
-                def docker(command, timeout):
-                    return sp.run(
-                        command,
-                        stdout=log,
-                        stderr=log,
-                        env=ci.environment(),
-                        timeout=timeout,
-                        check=True,
-                    )
-
-                try:
-                    docker(cmd, 600)
-                    try:
-                        docker(["docker", "image", "save", "-o", archive, tag], 300)
-                    finally:
-                        docker(["docker", "image", "rm", tag], 60)
-                except sp.CalledProcessError as exc:
-                    raise ci.Issue(
-                        "Docker build or export failed. Inspect build.log."
-                    ) from exc
-                unpack_layout(archive, output)
-                sp.run(
-                    [ci.ENGINE, "import-layout", n["image"], n["platform"], output],
-                    stdout=log,
-                    stderr=log,
-                    timeout=180,
-                    check=True,
-                )
+        ci.check(
+            not self.instance,
+            "Build from a checked-out Git project or select a prebuilt image for a branch preview.",
+        )
+        ci.check(
+            ci.project_root(self.root) == self.root,
+            "Choose a trusted Git project for local builds.",
+        )
+        path = (context / spec["dockerfile"]).relative_to(self.root).as_posix()
+        ci.check(
+            os.fsencode(path)
+            in ci.git(self.root, "ls-files", "--cached", "-z").split(b"\0"),
+            "Track the Dockerfile before building.",
+        )
+        settings = build_profiles.settings(
+            dict(
+                tag="kiln-stack-" + uuid.uuid4().hex + ":dev",
+                arch=n["platform"],
+                method="dockerfile",
+                file=path,
+                arguments=spec["args"],
+            )
+        )
+        options = argparse.Namespace(
+            **settings,
+            path=str(self.root),
+            input=[],
+            oci=None,
+            push=None,
+            profile="",
+            dry_run=False,
+        )
+        flags = []
+        for arg in spec["args"]:
+            flags += ["--build-arg", arg]
+        if spec["target"]:
+            flags += ["--target", spec["target"]]
+        recipe = (
+            'docker buildx build --load --platform "$DOCKER_DEFAULT_PLATFORM" -t "$KILN_IMAGE" '
+            + shlex.join(
+                ["-f", path, *flags, "./" + context.relative_to(self.root).as_posix()]
+            )
+        )
+        self.log("Building " + n["name"] + " in a disposable Linux guest…\n")
+        result = builder.build(options, recipe)
+        self.states[n["name"]]["buildRun"] = result["id"]
+        self.save()
+        ci.check(
+            result["status"] == "Passed" and result["cleaned"],
+            "Build failed. Inspect build " + result["id"] + " in Builds.",
+        )
+        n["image"] = result["image"]
+        self.states[n["name"]]["image"] = result["image"]
+        self.save()
 
     def skill_path(self, n):
         p = n["skills"]
@@ -811,6 +822,13 @@ class Stack(ci.Pipeline):
                         self.save()
                     self.deadline = time.monotonic() + 900
                     for n in self.stack["nodes"]:
+                        if n.get("automatic"):
+                            import platforms
+
+                            choice = platforms.check(n["image"])
+                            if choice["selected"] != "unknown":
+                                n["platform"] = choice["selected"]
+                                self.states[n["name"]]["platform"] = n["platform"]
                         if n.get("build"):
                             self.build(n)
                     if self.scan:

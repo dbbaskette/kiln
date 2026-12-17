@@ -352,7 +352,9 @@ struct LibraryView: View {
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
-            case "stacks", "templates", "kits": return nil
+            case "kubernetes": return "Find resources"
+            case "infrastructure": return "Find a machine"
+            case "migration", "stacks", "templates", "kits": return nil
             case "github": return "Search runner jobs"
             case "Dashboard": return "Search recent runs"
             case "skill-library": return "Search skills"
@@ -821,6 +823,10 @@ struct LibraryView: View {
         let filteredMachines = self.filteredMachines
         if filter == .storage {
             StorageDashboard(center:store.storage,query:search,open:openPage,cacheTools:{ showImageTools = true })
+        } else if filter == .ci, ci.selection == "kubernetes" || ci.selection == "infrastructure" {
+            CloudDesk(manage:ci.selection=="infrastructure",search:search,open:openPage).id(ci.selection)
+        } else if filter == .ci, ci.selection == "migration" {
+            MigrationDesk(open:openPage)
         } else if filter == .ci, ci.selection == "live" {
             LiveWorkloads(store: store, containers: containers, desk: ci, query: search, open: openPage)
         } else if filter == .ci, ci.selection == "network" {

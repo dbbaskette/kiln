@@ -52,7 +52,8 @@ def admit(job):
         estimate = max(job.record.get("memory", estimate), ci.scan_step()["memory"] + 128 if job.record.get("scan") else 0)
     if job.record.get("execution") == "hybrid":
         estimate = max(estimate, 1152)  # isolated npm resolution runs before checks
-    used = 0
+    import infra
+    used = infra.reserved()
     for file in (ci.ROOT / "runs").glob("*/run.json"):
         if file.parent == job.dir or not ci.leased(file.parent):
             continue
@@ -186,8 +187,8 @@ def parse_environment(raw):
     if isinstance(items, list):
         services = {}
         for image in items:
-            name = ci.string(image).split(":")[0]
-            ci.check(name in ("postgres", "redis"), "Use a service mapping with explicit ports.")
+            name = ci.string(image).split("/")[-1].split(":")[0]
+            ci.check(name in ("postgres", "redis", "valkey"), "Use a service mapping with explicit ports.")
             services[name] = dict(image=image, port=5432 if name == "postgres" else 6379)
     else:
         services = items
@@ -515,8 +516,9 @@ def dispatch(action, args):
         if pid:
             for item in (ci.ROOT / "databases" / ci.identifier(pid)).glob("*.json"):
                 dumps.append(dict(id=item.stem, created=ci.load(item)["created"], commit=""))
+        import infra
         return dict(
-            options=resources(),
+            infrastructure=infra.reserved(), options=resources(),
             total=total,
             battery=battery,
             free=shutil.disk_usage(ci.ROOT.parent).free,

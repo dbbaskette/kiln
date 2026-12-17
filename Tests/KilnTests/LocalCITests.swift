@@ -2,6 +2,25 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testInfrastructureInventoryAndTopology() throws {
+        let json = #"[{"id":"test","name":"demo","driver":"kind","state":"ready","trustedProjects":["abc"]},{"name":"orphan","state":"Needs attention"}]"#
+        let machines = try JSONDecoder().decode([InfraMachine].self, from: Data(json.utf8))
+        XCTAssertTrue(machines[0].ready)
+        XCTAssertEqual(machines[0].trustedProjects, ["abc"])
+        XCTAssertFalse(machines[1].ready)
+        XCTAssertNil(machines[1].token)
+        let report = #"""
+        {"nodes":[],"releases":[],"namespaces":["default"],"objects":[
+          {"id":"a","name":"web","kind":"Service","state":"ClusterIP","detail":"8080/TCP","parents":[]},
+          {"id":"b","name":"web-1","kind":"Pod","state":"Running","detail":"1/1 ready","parents":["a"]},
+          {"id":"c","name":"gw","kind":"Ingress","state":"Ingress","detail":"","parents":[]}]}
+        """#
+        let data = try JSONDecoder().decode(ClusterReport.self, from: Data(report.utf8))
+        XCTAssertEqual(data.related(data.objects[0]).map(\.id), ["b"])
+        XCTAssertEqual(data.related(data.objects[1]).map(\.id), ["a"])
+        XCTAssertEqual(data.objects[2].resource, "ingresses")
+    }
+
     func testPrivateImageRequestAndRun() throws {
         var request = ImageBuildRequest(project: "/tmp/my project")
         let file = URL(fileURLWithPath: "/tmp/my project/files/selected.rpm")
@@ -43,6 +62,27 @@ final class LocalCITests: XCTestCase {
         request.settings.arguments = ["VERSION=1"]
         request.settings.select("bash")
         XCTAssertTrue(request.settings.arguments.isEmpty)
+    }
+
+    func testBuildpackProfilesAndRebaseUseCompatibleSettings() throws {
+        var settings = ImageBuildSettings()
+        settings.arguments = ["VERSION=2"]
+        settings.select("buildpacks")
+        settings.arch = "both"
+        settings.cache = "reuse"
+        settings.builder = "paketo-node"
+        settings.environment = ["BP_NODE_VERSION=22.*"]
+        XCTAssertEqual(settings.file, "")
+        XCTAssertTrue(settings.arguments.isEmpty)
+        XCTAssertEqual(try JSONDecoder().decode(ImageBuildSettings.self, from: Data(settings.json.utf8)), settings)
+        settings.select("rebase")
+        XCTAssertEqual(settings.arch, "arm64")
+        XCTAssertTrue(settings.environment.isEmpty)
+        XCTAssertEqual(settings.cache, "isolated")
+        settings.previous = "demo"
+        settings.select("dockerfile")
+        XCTAssertEqual(settings.previous, "")
+        XCTAssertEqual(settings.builder, "paketo")
     }
 
     func testHistoryHandlesLegacyAndActiveBuilds() throws {

@@ -4,7 +4,7 @@ Use **Help → Kiln Guide** in the app for the walkthrough that matches the scre
 
 [First steps](#first-steps) · [VMs](#vms) · [Containers](#containers) · [Projects](#projects) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage) · [Stacks](#stacks)
 
-**Shortcuts to common tasks** · [Test my working copy](#local-ci) · [Build an image](#builds) · [Find a build output](#artifacts) · [Use Codex or Claude](#agent-workspaces) · [Free up memory](#whats-running) · [Start a database](#data-services)
+**Shortcuts to common tasks** · [Test my working copy](#local-ci) · [Build an image](#builds) · [Find a build output](#artifacts) · [Use Codex or Claude](#agent-workspaces) · [Free up memory](#whats-running) · [Start a database](#data-services) · [Deploy locally](#kubernetes)
 
 ![Help opens to the current topic. Open Local CI takes you to the app without submitting a job.](images/studio-guide.png)
 
@@ -174,7 +174,7 @@ Pull a reusable OCI image from a public registry or inspect a local build. The i
 Turn a Git project into a local Linux image without Docker Desktop. Kiln runs the build in a disposable Linux VM.
 
 1. Choose **Build Image**. Set up the **Docker Buildx** Golden Image on first use. Choose a trusted checkout or clone a public HTTPS repository.
-2. Under **Source**, select a Dockerfile, Compose service, tracked script or Bash recipe. Set a tag and platform. In **Builder**, check memory, disk and cache policy.
+2. Under **Source**, select Buildpacks, a Dockerfile, Compose service, tracked script or Bash recipe. Set a tag and platform. In **Builder**, check memory, disk and cache policy.
 3. In **Inputs**, attach only required ignored files or Keychain references. In **Output**, choose a Trivy scan or OCI export as needed. Registry publishing requires a separate decision.
 4. Use **Save Profile** to name the configuration. Review the file `kiln.build.yaml` before committing it. Choose **Review Build**, confirm and follow the job in history.
 
@@ -182,11 +182,15 @@ Turn a Git project into a local Linux image without Docker Desktop. Kiln runs th
 
 ![The Source tab with a saved dev profile, a local tag and the Review Build action](images/build-profile.png)
 
-[Build profiles and automation](image-builder.md)
+For a Node project without a Dockerfile, try **Buildpacks → paketo-node**. Choose Quick or Full CI, then pick a destination in **After build**. Trivy findings can block deployment while keeping the image for inspection.
+
+[Build profiles and automation](image-builder.md) · [Step-by-step deployment](cloud-native.md#first-run)
 
 ## Projects
 
 ### Local CI
+
+For Kubernetes tests choose the Kubernetes step, provide a relative manifest or chart path and identify the Job. Start with disposable kind. Use the [working example and access guide](cloud-native.md#a-cluster-per-ci-check) to test multiple versions or enable a trusted project.
 
 Test your working copy before pushing. A local run uses a disposable copy of tracked and non-ignored files. Its commands can reach the network and use explicitly granted credentials. You can leave the GitHub runner off.
 
@@ -295,6 +299,8 @@ Give a project a reviewed set of task instructions without installing every skil
 
 ### MCP tools
 
+Enable **Buildpacks** and **Kubernetes** in the appropriate tool profile for project-scoped build and CI results. The tools expose summaries only.
+
 Offer a small set of callable tools to an agent or guest with a compatible Model Context Protocol client. A skill gives instructions. An MCP profile authorizes operations.
 
 1. Under **Servers**, review the built-in tools or add a trusted server and test the connection.
@@ -320,6 +326,8 @@ Run your application with temporary development services while you exercise a fe
 [Example environment file](studio-verify.md#development-environments)
 
 ### Data services
+
+Start in **Service templates**. Select an image, check its platform, and copy the endpoint. Where supported, select a named volume or provide a Keychain reference. Choose **Copy Stack Recipe**, paste it into the Stacks editor and preview it. Valkey is suggested for a new cache. Redis remains available. [Connect from the app or CI](cloud-native.md#data-services).
 
 Inspect a development PostgreSQL database or return it to a known state between tests.
 
@@ -454,6 +462,25 @@ Reserve memory for macOS and control how long temporary environments and replay 
 
 **Check** Confirm the saved budget after reopening Resources. Use **What’s Running** to identify guests that outlive a job.
 
+### Infrastructure
+
+Keep private Linux machines separate from your VM library. Kiln charges running machines against the guest memory budget.
+
+1. Select **New Machine**, choose an engine and set CPU, memory, idle stop and Intel compatibility. Use the protected Docker Buildx Linux base.
+2. For a Docker machine, open the socket in Terminal and use its DOCKER_HOST in the client shell. Stop the foreground command to disconnect. A socket grants full control of this guest.
+3. Stop a machine before saving or restoring its checkpoint. Restore replaces its current disk. Delete also removes the checkpoint.
+
+**Check** The machine shows its state, allocated memory and disk size. A stopped machine consumes no guest RAM.
+
+### Docker migration
+
+Preview whether a Compose project can use Kiln and identify data that needs a separate transfer.
+
+1. Select **Review Compose Project** and choose a trusted folder. Review ports, mounts, architectures, build steps and any unsupported fields.
+2. Rebuild or pull your images, then test on new volumes. Transfer databases with their own backup and restore tools before switching applications.
+
+**Check** Compare app results and database contents before retiring the previous engine.
+
 ### Network & Ports
 
 Find the Mac address for a service or make one endpoint reachable from another device on the same network.
@@ -506,6 +533,17 @@ Launch a group of services from a Compose file. Add a Tart guest when an integra
 **Check** Inspect the exit service and cleanup status. Stopping removes disposable guest disks. Named volumes and changes to writable host folders can survive.
 
 [Compose support, VM extensions and lifecycle](stacks.md)
+
+### Kubernetes
+
+Run Kubernetes on your Mac without changing the default kubectl context. K3s suits ongoing development. kind runs a Kubernetes node in Docker inside the guest.
+
+1. Choose **New Cluster**. Pick a Kubernetes version and enable Intel apps only when needed. The first start downloads verified tools.
+2. Select a namespace and choose **Deploy Image** to load a local build. Match the application port and wait for readiness. Kiln creates a Deployment and Service.
+3. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
+4. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
+
+**Check** The workload shows ready replicas. The forwarded address responds until the foreground process ends. [CLI examples, cluster lifecycle and troubleshooting](cloud-native.md#inspect-and-operate-a-cluster).
 
 ### Development Kits
 

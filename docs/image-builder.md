@@ -1,6 +1,6 @@
 # Build a Linux image on your Mac
 
-Open **Containers → Builds → Build Image**. Pick a trusted Git checkout or clone a public HTTPS repository into a new folder. Private repository? Use your existing checkout. Kiln loads profiles from `kiln.build.yaml` in the checkout. Without a profile it discovers the root Dockerfile or looks for a Compose service with a build definition. Review the source, builder, inputs and output before you start. Docker, Buildx and Compose run inside a disposable Linux clone. No host Docker socket, Docker Desktop or registry is required for a local build.
+Open **Containers → Builds → Build Image**. Pick a trusted Git checkout or clone a public HTTPS repository into a new folder. Private repository? Use your existing checkout. Kiln loads profiles from `kiln.build.yaml` in the checkout. Without a profile it discovers the root Dockerfile or looks for a Compose service with a build definition. For a recognized application without either, try Buildpacks. Review the source, builder, inputs and output before you start. Docker, Buildx and Compose run inside a disposable Linux clone. No host Docker socket, Docker Desktop or registry is required for a local build.
 
 ## Set up once
 
@@ -45,19 +45,53 @@ kiln image history --path . --limit 10
 
 To save from a tool, pipe a single JSON settings object to `kiln image save-profile NAME --yes`. Add `--default` to select it. For an existing file pass `--revision` with the revision returned by `image profiles`. Use `image build --spec-stdin` for a one-time explicit JSON configuration. Treat that input as a trusted build request. Without a named or default profile, Kiln uses project discovery. Profiles are optional. They cannot authorize automatic launch, registry publishing or an archive destination.
 
+## Cloud Native Buildpacks
+
+In **Source** choose **Buildpacks**. Kiln looks for tracked project markers at the root and suggests a runtime variable when available. The selected builder determines which applications actually build. Use `paketo` for general discovery, `paketo-node` or `paketo-go` for a narrower builder, or supply a trusted OCI builder and optional ordered buildpack images. Review third-party code before running it. Only public configuration and tracked regular files are supported in this mode.
+
+```sh
+kiln image builders
+kiln image build --method buildpacks --builder paketo-node --tag web:dev --cache reuse
+kiln image build --method buildpacks --builder paketo-go --tag api:dev --arch both --oci "$HOME/api.oci.tar"
+kiln image build --method rebase --previous "$IMAGE" --tag web:rebased --cache isolated
+```
+
+Run the Node and Go examples in their respective projects. For rebase set IMAGE to an exact local Buildpacks reference and match its architecture. A compatible run image replaces runtime layers without recompiling the app. Specify `--run-image` to override the default. Retest the result. Rebase does not update application dependencies.
+
+A saved Node profile could contain the following settings.
+
+```yaml
+version: 1
+default: dev
+profiles:
+  dev:
+    method: buildpacks
+    builder: paketo-node
+    tag: web:dev
+    arch: arm64
+    environment: ["BP_NODE_VERSION=22.*"]
+    cache: reuse
+```
+
+The guest runs pack and collects available SBOM files into the step results. A software inventory and a Trivy vulnerability scan answer different questions. Select **Scan with Trivy** to check the exported image. A dual build runs sequentially and creates two local references. An optional OCI archive contains both platforms. Choose one platform to publish. A deployment from a dual build uses the native ARM64 result.
+
+[Gate on CI, generate a Stack draft or deploy to a local cluster](cloud-native.md#first-run). Test and destination flags are per invocation and stay outside the saved profile.
+
 ## Choose what to build
 
 | Method | What runs |
 | --- | --- |
+| `buildpacks` | Guest pack builds the project with the chosen builder. |
+| `rebase` | Updates the runtime base of a local Buildpacks image. |
 | `dockerfile` | Buildx uses the tracked `file` (default `Dockerfile`) and the project root as context. |
 | `compose` | Builds the selected `service` in the tracked Compose `file` and tags the result. It does not start the stack. |
 | `script` | Runs a tracked Bash `file` from the project root. |
 | `bash` | Runs the inline `recipe`. Scripts and recipes must leave an image named `$KILN_IMAGE` in the guest Docker store. |
 
-- **Builder** · Select a compatible protected Linux builder with `base`. Choose `arch` of `arm64` or `amd64`, 1–16 `cpus`, 4096–32768 MiB of `memory`, and `disk` of 0 to inherit or a larger size in decimal GB up to 512. Only the clone grows. Use `timeout` in seconds.
+- **Builder** · Select a compatible protected Linux builder with `base`. Choose `arch` of `arm64`, `amd64` or `both`, 1–16 `cpus`, 4096–32768 MiB of `memory`, and `disk` of 0 to inherit or a larger size in decimal GB up to 512. Only the clone grows. Use `timeout` in seconds.
 - **Arguments** · Pass a list of public `NAME=value` strings in `arguments` for Dockerfile or Compose, or `environment` for the guest build process. CLI equivalents are `--build-arg` and `--env`. For scripts, manage Buildx arguments in the script.
 - **Private inputs** · List individual ignored files under `inputs`. For a secret, grant this project build access through Kiln’s Keychain UI. Use `secrets: [{key: NPM, reference: team/npm, file: true}]` or `--secret NPM=team/npm`. Dockerfiles can use `RUN --mount=type=secret,id=NPM` and read `/run/secrets/NPM`. Scripts and Compose must explicitly use the guest file at `/dev/shm/kiln-secrets/NPM`. Saved private inputs and references require explicit review in the app or `--allow-private` in the CLI. Never store raw credentials in a profile.
-- **Layers** · `cache: isolated` starts clean. `fresh` also requests a pull and disables layer reuse for Dockerfile or Compose. `reuse` preserves BuildKit layers on this Mac for Dockerfiles without private inputs or Keychain grants. Layers may include intermediate source files. Protect them accordingly. In a cached build choose **Clear Layers** or run `kiln image clear-cache --path . --yes` while the queue is idle. This clears all profiles for that checkout, leaving images, archives and history intact.
+- **Layers** · `cache: isolated` starts clean. `fresh` also requests a pull and disables layer reuse for Dockerfile or Compose. `reuse` preserves BuildKit layers or Buildpacks cache on this Mac for builds without private inputs or Keychain grants. Layers may include intermediate source files. Protect them accordingly. In a cached build choose **Clear Layers** or run `kiln image clear-cache --path . --yes` while the queue is idle. This clears all profiles for that checkout, leaving images, archives and history intact.
 
 ## Follow the build
 
@@ -105,4 +139,4 @@ kiln --json ci exec --image "$image" --arch amd64 --memory 4096 --cpus 4 \
 
 The recipe builds from Rocky Linux, initializes and stops a temporary cluster, commits the seed and adds the three extensions. The last command boots a fresh Kiln guest. It uses the repository's test script directly as the image user. It does not need root access or a writable system directory. The runtime check uses a fresh generated password and exposes no host port.
 
-A future `gpsne build --engine kiln` wrapper can resolve filenames and versions, send this recipe through stdin and remember the returned local reference outside Git. It should call the existing guest Docker route explicitly to avoid recursion. Use the returned reference as the Compose service's `image` in place of `build` and specify `platform: linux/amd64`. The original `kiln stack up --build` remains the optional host Docker route. Keep licensed images and archives local.
+A future `gpsne build --engine kiln` wrapper can resolve filenames and versions, send this recipe through stdin and remember the returned local reference outside Git. It should call the existing guest Docker route explicitly to avoid recursion. Use the returned reference as the Compose service's `image` in place of `build` and specify `platform: linux/amd64`. The `kiln stack up --build` route uses a disposable guest with tracked files only. Keep licensed images and archives local.

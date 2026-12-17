@@ -210,6 +210,9 @@ struct RegistryChoice: Identifiable {
       name: "PostgreSQL", reference: "postgres:17", icon: "cylinder.split.1x2",
       summary: "SQL database · Set POSTGRES_PASSWORD before launch"),
     Self(
+      name: "Valkey", reference: "valkey/valkey:9-alpine", icon: "bolt.horizontal.circle",
+      summary: "Recommended cache · Redis protocol"),
+    Self(
       name: "Redis", reference: "redis:8-alpine", icon: "square.stack.3d.up",
       summary: "In-memory data store"),
     Self(

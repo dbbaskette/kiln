@@ -31,7 +31,7 @@ cp "$engine_bin/KilnContainers" "$app_dir/Contents/MacOS/KilnContainers"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
 cp CI/kiln-test-vm.sh CI/ubuntu_quick.py CI/storage.py CI/guest_storage.py CI/discovery.py CI/kit.py CI/compose.py CI/stacks.py CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/connect.sh CI/relay.sh CI/mcp_remote.py CI/kiln_ci.py CI/tart_ci.py CI/packages.py CI/shared.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
-cp CI/kiln CI/automation.py CI/builder.py CI/build_profiles.py CI/builder_setup.py CI/builder-guest.sh CI/builder-setup.sh "$ci_dir/"
+cp CI/kiln CI/automation.py CI/builder.py CI/build_profiles.py CI/buildpacks.py CI/infra.py CI/cluster.py CI/kube_check.py CI/bridge.py CI/platforms.py CI/workflow.py CI/services.py CI/infra-guest.sh CI/builder_setup.py CI/builder-guest.sh CI/builder-setup.sh "$ci_dir/"
 cp skills/kiln-scan/SKILL.md "$ci_dir/scan.md"
 cp skills/kiln/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
@@ -61,8 +61,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.9.1</string>
-  <key>CFBundleVersion</key><string>50</string>
+  <key>CFBundleShortVersionString</key><string>3.0.0</string>
+  <key>CFBundleVersion</key><string>51</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>

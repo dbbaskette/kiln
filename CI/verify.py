@@ -505,7 +505,7 @@ class Verify(ci.Pipeline):
         steps = [] if self.just_review else ci.plan(self.config, "full")
         if not self.just_review:
             if self.options["benchmark"]:
-                first = next((s for s in steps if not s.get("scan") and not s.get("guest") and s.get("platform")!="stack"), None)
+                first = next((s for s in steps if not s.get("scan") and not s.get("guest") and s.get("platform") not in ("stack","kubernetes")), None)
                 ci.check(first, "Benchmark needs a normal pipeline step.")
                 benchmark=dict(first, name="Benchmark", run=self.options["benchmark"])
                 benchmark.pop("secrets",None)

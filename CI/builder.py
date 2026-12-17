@@ -1,5 +1,6 @@
 """Build a local OCI image in a disposable Linux Golden Image clone."""
 
+import contextlib
 import fcntl
 import hashlib
 import os
@@ -37,19 +38,30 @@ def inputs(root, names):
             raise ci.Issue("Use explicitly ignored build inputs.") from exc
 
 
-def stage(root, folder, names):
+def stage(root, folder, names, *, source=None, expected=None):
+    # CI and the build can wait in different queues. Match the bytes of all
+    # tracked files in the CI snapshot before accepting extra ignored inputs.
+    base = source or root
     tracked = ci.git(root, "ls-files", "-z", "--cached").split(b"\0")
     digest = hashlib.sha256()
-    folder.mkdir(mode=0o700)
-    for raw in sorted(set(tracked) - {b""}) + list(map(os.fsencode, names)):
+    if folder is not None:
+        folder.mkdir(mode=0o700)
+    for raw in sorted(set(tracked) - {b""}) + [None] + list(map(os.fsencode, names)):
+        if raw is None:
+            ci.check(
+                expected is None or digest.hexdigest() == expected,
+                "Tracked files changed since testing. Run the build and checks again.",
+            )
+            continue
         name = os.fsdecode(raw)
-        path = root / name
+        path = base / name
         ci.check(
-            path.parent.resolve() == path.parent and root in path.parents,
+            path.parent.resolve() == path.parent and base in path.parents,
             "Linked source directories are not supported.",
         )
-        target = folder / name
-        target.parent.mkdir(exist_ok=True, parents=True)
+        target = folder / name if folder is not None else None
+        if target:
+            target.parent.mkdir(exist_ok=True, parents=True)
         with os.fdopen(
             os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
         ) as src:
@@ -62,11 +74,13 @@ def stage(root, folder, names):
             # config must remain readable by non-root runtime users.
             mode = 0o600 if name in names else 0o755 if meta.st_mode & 0o111 else 0o644
             digest.update(raw + b"\0" + str((mode, meta.st_size)).encode())
-            with target.open("xb") as out:
+            with target.open("xb") if target else contextlib.nullcontext() as out:
                 while chunk := src.read(1024 * 1024):
                     digest.update(chunk)
-                    out.write(chunk)
-            target.chmod(mode)
+                    if out:
+                        out.write(chunk)
+            if target:
+                target.chmod(mode)
     return digest.hexdigest()
 
 
@@ -130,6 +144,11 @@ class Builder(ci.Pipeline):
         # Keep stable progress markers for the history view without persisting recipe output.
         for line in text.splitlines():
             if line in (
+                "Installing verified pack CLI",
+                "Detecting buildpacks",
+                "Restoring buildpack layers",
+                "Building application",
+                "Exporting buildpack image",
                 "Checking guest tools",
                 "Enabling Rosetta in the disposable builder",
                 "Preparing the project layer cache",
@@ -149,11 +168,17 @@ class Builder(ci.Pipeline):
 
     def cache_path(self):
         a = self.args
-        key = hashlib.sha256(
-            json.dumps(
-                [a.profile, a.file, a.arch, a.base, a.tag.split(":")[0]]
-            ).encode()
-        ).hexdigest()
+        identity = [a.profile, a.file, a.arch, a.base, a.tag.split(":")[0]]
+        if a.method == "buildpacks":
+            import buildpacks
+
+            identity += [
+                a.method,
+                buildpacks.resolve(vars(a)),
+                a.environment,
+                a.runImage,
+            ]
+        key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         return ci.ROOT / "cache" / "buildx" / self.record["project"] / (key + ".tar")
 
     def execute(self):
@@ -181,6 +206,10 @@ class Builder(ci.Pipeline):
         self.source.mkdir()
         self.payload = self.source / "payload"
         self.payload.mkdir()
+        if getattr(self.args, "method", "bash") in ("buildpacks", "rebase"):
+            import buildpacks
+
+            buildpacks.prepare(self)
         if getattr(self.args, "method", "bash") == "compose":
             (self.payload / "compose").touch()
         if getattr(self.args, "disk", 0):
@@ -192,7 +221,10 @@ class Builder(ci.Pipeline):
             mode="build",
         )
         self.record["fingerprint"] = stage(
-            self.repo, self.payload / "context", self.args.input
+            self.repo,
+            self.payload / "context",
+            self.args.input,
+            expected=getattr(self.args, "testedSource", None),
         )
         for key, value in (
             ("arch", self.args.arch),
@@ -216,6 +248,10 @@ class Builder(ci.Pipeline):
         self.watch()
         archive = next(exchange.glob("*/image.tar"))
         ci.check(not archive.parent.is_symlink(), "Invalid image output.")
+        if getattr(self.args, "method", "bash") == "buildpacks":
+            import buildpacks
+
+            self.record["sbomReports"] = buildpacks.sbom(archive, output)
         self.log("Importing verified layers\n")
         digest = import_image(
             archive, self.source / "layout", self.reference, self.args.arch
@@ -257,7 +293,10 @@ class Builder(ci.Pipeline):
                     shutil.copyfileobj(src, out)
                 self.watch()
                 os.link(new, target)
-            self.record["oci"] = str(target)
+            if getattr(self.args, "temporaryExport", False):
+                self.temporary_archive = str(target)
+            else:
+                self.record["oci"] = str(target)
         if getattr(self.args, "push", None):
             self.watch()
             ci.check(
@@ -326,6 +365,9 @@ def build(args, recipe):
             plan,
             profile=getattr(args, "profile", ""),
             method=getattr(args, "method", "bash"),
+            builder=getattr(args, "builder", None)
+            if getattr(args, "method", "") == "buildpacks"
+            else None,
             files=args.input,
             secrets=getattr(args, "secrets", []),
             scan=getattr(args, "scan", False),
@@ -371,7 +413,129 @@ def build(args, recipe):
             for sig in (signal.SIGINT, signal.SIGTERM)
         }
         try:
-            return dict(job.run(), directory=str(directory))
+            result = dict(job.run(), directory=str(directory))
+            if hasattr(job, "temporary_archive"):
+                result["oci"] = job.temporary_archive
+            return result
         finally:
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
+
+
+def merge_archives(builds, target):
+    """Combine two verified Kiln outputs into one portable, deduplicated OCI index."""
+    import stacks
+    import tarfile
+    import io
+
+    target = Path(target).absolute()
+    with tempfile.TemporaryDirectory(dir=target.parent) as stage:
+        directory = Path(stage)
+        descriptors = []
+        seen = set()
+        exported = directory / "combined.tar"
+        with tarfile.open(exported, "x") as result:
+            for run in builds:
+                arch = run["architecture"]
+                folder = directory / arch
+                stacks.unpack_layout(run["oci"], folder)
+                index = ci.load(folder / "index.json")
+                ci.check(
+                    len(index["manifests"]) == 1, "Expected one platform manifest."
+                )
+                descriptor = index["manifests"][0]
+                ci.check(
+                    descriptor["digest"] == run["manifest"], "Unexpected OCI manifest."
+                )
+                descriptor["platform"] = dict(os="linux", architecture=arch)
+                descriptor.pop("annotations", None)
+                descriptors.append(descriptor)
+                for file in (folder / "blobs/sha256").iterdir():
+                    if file.name not in seen:
+                        result.add(
+                            file, arcname="blobs/sha256/" + file.name, recursive=False
+                        )
+                        seen.add(file.name)
+                shutil.rmtree(folder)
+            ci.check(
+                {d["platform"]["architecture"] for d in descriptors}
+                == {"amd64", "arm64"},
+                "Incomplete platform index.",
+            )
+            for name, value in (
+                (
+                    "index.json",
+                    dict(
+                        schemaVersion=2,
+                        mediaType="application/vnd.oci.image.index.v1+json",
+                        manifests=descriptors,
+                    ),
+                ),
+                ("oci-layout", {"imageLayoutVersion": "1.0.0"}),
+            ):
+                data = json.dumps(value).encode()
+                row = tarfile.TarInfo(name)
+                row.size = len(data)
+                result.addfile(row, io.BytesIO(data))
+        exported.chmod(0o600)
+        os.link(exported, target)
+
+
+def dispatch(options):
+    import argparse
+    import build_profiles
+
+    if options.arch != "both":
+        return build(options, build_profiles.command(options))
+    ci.check(not options.push, "Choose a single platform for registry publishing.")
+    if options.oci:
+        dest = Path(options.oci).absolute()
+        ci.check(
+            dest.parent.is_dir()
+            and not os.path.lexists(dest)
+            and not dest.resolve().is_relative_to(Path(options.path)),
+            "Choose an unused OCI path outside the checkout.",
+        )
+    results = []
+    with tempfile.TemporaryDirectory(prefix="kiln-architectures-") as scratch:
+        for arch in ("arm64", "amd64"):
+            spec = argparse.Namespace(**vars(options))
+            spec.arch = arch
+            spec.temporaryExport = True
+            spec.oci = str(Path(scratch) / (arch + ".tar")) if options.oci else None
+            result = build(spec, build_profiles.command(spec))
+            if not options.dry_run and (
+                result.get("status") != "Passed" or not result.get("cleaned")
+            ):
+                return dict(result, completed=[r["id"] for r in results])
+            results.append(result)
+        if options.dry_run:
+            return dict(
+                results[0],
+                arch="both",
+                platforms=results,
+                checks=[s for r in results for s in r["checks"]],
+            )
+        ci.check(
+            results[0]["fingerprint"] == results[1]["fingerprint"]
+            and results[0]["commit"] == results[1]["commit"],
+            "Sources changed between builds. Individual images remain in history.",
+        )
+        response = dict(
+            results[0],
+            platforms=[
+                dict(
+                    arch=r["architecture"],
+                    image=r["image"],
+                    manifest=r["manifest"],
+                    id=r["id"],
+                )
+                for r in results
+            ],
+        )
+        if options.scan:
+            response["imageFindings"] = sum(r["imageFindings"] for r in results)
+        if options.oci:
+            merge_archives(results, dest)
+            response["oci"] = str(dest)
+        return response

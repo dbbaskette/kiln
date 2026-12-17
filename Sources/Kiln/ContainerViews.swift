@@ -254,7 +254,7 @@ struct ContainerWorkspace: View {
             HStack(spacing: 12) {
                 if desk.building { ProgressView().controlSize(.small) }
                 else { Image(systemName: "shippingbox.fill").foregroundStyle(LibraryTheme.berry) }
-                Text(desk.buildMessage ?? "Build from a Dockerfile, Compose service or script")
+                Text(desk.buildMessage ?? "Build with Buildpacks, a Dockerfile, Compose or a script")
                     .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 Spacer()
                 Button("Build Image…") { rebuild = nil; showBuilder = true }.disabled(desk.building || preview)
@@ -278,6 +278,7 @@ struct ContainerWorkspace: View {
                 if spec.name.isEmpty { spec.name = String(image.prefix { $0 != ":" }) }
                 desk.new(spec)
             }
+            ImagePlatformCheck(reference:reference)
             PlatformPicker(choice: $platform).padding(15).modifier(LibraryGlassSurface())
             let registryMatches = published.filter {
                 ("registry " + $0.reference + " " + ($0.digest ?? "")).containsSearchTerms(search)
@@ -399,7 +400,7 @@ struct ContainerWorkspace: View {
     private func cover(_ image: String) -> GuestArtwork {
         switch ContainerRecipe.identify(image) {
         case .web: return .harbor
-        case .redis: return .desert
+        case .valkey, .redis: return .desert
         case .shell: return .alpine
         case .custom: return .orbit
         }

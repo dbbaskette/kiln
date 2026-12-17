@@ -38,6 +38,7 @@ struct KitRecipe {
   var image = ""
   var postgres = false
   var redis = false
+  var valkey = false
   var packages = false
   var mcp = false
   var base = ""
@@ -91,11 +92,21 @@ struct KitRecipe {
         ] as [String: Any]
       app["environment"] = ["PGHOST": "db", "PGUSER": "postgres", "PGPASSWORD": "$DB_PASSWORD"]
     }
+    if valkey {
+      services["valkey"] = [
+        "image": "valkey/valkey:9-alpine",
+        "healthcheck": ["test": ["CMD", "valkey-cli", "ping"], "interval": "5s"]
+      ] as [String: Any]
+      var env = app["environment"] as? [String: String] ?? [:]
+      env["VALKEY_URL"] = "redis://valkey:6379"
+      if !redis { env["REDIS_URL"] = env["VALKEY_URL"] }
+      app["environment"] = env
+    }
     if redis { services["redis"] = ["image": "redis:8-alpine"] }
     if !services.isEmpty {
       app["depends_on"] = Dictionary(
         uniqueKeysWithValues: services.keys.map {
-          ($0, ["condition": $0 == "db" ? "service_healthy" : "service_started"])
+          ($0, ["condition": $0 != "redis" ? "service_healthy" : "service_started"])
         })
     }
     var access = [String: Any]()
@@ -206,6 +217,7 @@ struct KitDesk: View {
       }
       HStack {
         Toggle("PostgreSQL", isOn: $model.postgres)
+        Toggle("Valkey · Recommended", isOn: $model.valkey)
         Toggle("Redis", isOn: $model.redis)
       }
       if model.postgres {

@@ -269,7 +269,11 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
     ci.check(isinstance(doc, dict), "Expected a Compose mapping.")
     variables = dotenv(root / ".env") if (root / ".env").exists() else {}
     doc = expand(doc, variables)
-    ci.keys(doc, "services volumes secrets version name x-kiln")
+    ci.keys(doc, "services volumes secrets version name networks x-kiln")
+    ci.check(
+        doc.get("networks", {}) in ({}, {"default": {}}, {"default": None}),
+        "Only the default private network is supported.",
+    )
     kiln = doc.get("x-kiln", {})
     ci.keys(kiln, "machines lifecycle")
     life = kiln.get("lifecycle", {})
@@ -363,7 +367,12 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
             continue
         ci.keys(
             spec,
-            "image command entrypoint working_dir environment env_file ports expose volumes depends_on profiles healthcheck restart mem_limit cpus platform secrets x-kiln build",
+            "networks image command entrypoint working_dir environment env_file ports expose volumes depends_on profiles healthcheck restart mem_limit cpus platform secrets x-kiln build",
+        )
+        ci.check(
+            spec.get("networks", ["default"])
+            in (["default"], {"default": None}, {"default": {}}),
+            "Only the default network is supported.",
         )
         extra = spec.get("x-kiln", {})
         ci.keys(extra, "packages mcp secrets skills")
@@ -371,7 +380,19 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
         if build is not None:
             if isinstance(build, str):
                 build = {"context": build}
-            ci.keys(build, "context dockerfile")
+            ci.keys(build, "context dockerfile args target")
+            import build_profiles
+
+            args = build.get("args", [])
+            if isinstance(args, dict):
+                ci.check(
+                    all(v is not None for v in args.values()),
+                    "Specify build arguments explicitly.",
+                )
+                args = [str(k) + "=" + str(v) for k, v in args.items()]
+            build_profiles.pairs(args)
+            if "target" in build:
+                label(build["target"])
             ctx = directory(root, build.get("context", "."))
             dockerfile = build.get("dockerfile", "Dockerfile")
             label(dockerfile)
@@ -379,6 +400,8 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
             build = dict(
                 context=build.get("context", "."),
                 dockerfile=dockerfile,
+                args=args,
+                target=build.get("target", ""),
                 checksum=hashlib.sha256(text(ctx / dockerfile).encode()).hexdigest(),
             )
         image = ci.string(
@@ -473,6 +496,7 @@ def compile_plan(root, filename="", profiles=(), source=None, branch=""):
         n.update(
             image=image,
             platform=arch.split("/")[1],
+            automatic="platform" not in spec and not build,
             memory=memory(spec.get("mem_limit", "512m")),
             cpus=ci.number(spec.get("cpus", 1), 1, 16),
             environment=env,
@@ -562,11 +586,16 @@ def public(plan):
         "clone",
         "restart",
         "cpus",
-        "build",
+        "automatic",
     )
     nodes = [
         dict(
             {k: n[k] for k in fields if k in n},
+            build=(
+                {k: n["build"][k] for k in ("context", "dockerfile", "target")}
+                if n.get("build")
+                else None
+            ),
             secretNames=[b["reference"] for b in ci.secret_bindings(n)],
             checks=bool(n.get("health")),
             buildRequired=bool(n.get("build")),

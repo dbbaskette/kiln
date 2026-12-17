@@ -5,6 +5,10 @@ struct ImageBuildSettings: Codable, Equatable {
   var tag = "my-app:dev"
   var arch = "arm64"
   var method = "dockerfile"
+  var builder = "paketo"
+  var buildpacks: [String] = []
+  var runImage = ""
+  var previous = ""
   var base = "Docker Buildx"
   var file = "Dockerfile"
   var service = ""
@@ -25,6 +29,7 @@ struct ImageBuildSettings: Codable, Equatable {
   }
   mutating func select(_ value: String) {
     method = value
+    if arch == "both", !["buildpacks", "dockerfile", "compose"].contains(value) { arch = "arm64" }
     file =
       ["compose": "compose.yaml", "script": "build.sh", "dockerfile": "Dockerfile"][value] ?? ""
     service = ""
@@ -33,7 +38,20 @@ struct ImageBuildSettings: Codable, Equatable {
       arguments = []
       cache = "isolated"
     }
-    if value != "dockerfile", cache == "reuse" { cache = "isolated" }
+    if !["dockerfile", "buildpacks"].contains(value), cache == "reuse" { cache = "isolated" }
+    if ["buildpacks", "rebase"].contains(value) {
+      arguments = []
+    } else {
+      buildpacks = []
+      builder = "paketo"
+      runImage = ""
+    }
+    if value != "rebase" { previous = "" }
+    if value == "rebase" {
+      environment = []
+      buildpacks = []
+      builder = "paketo"
+    }
   }
 }
 
@@ -46,11 +64,21 @@ struct ImageBuildRequest {
   var registry = ""
   var publish = false
   var run = false
+  var test = ""
+  var cluster = ""
+  var namespace = "default"
+  var workload = "app"
+  var stack = ""
+  var port = "8080"
 
   var arguments: [String] {
     var args = ["image", "build", "--path", project, "--spec-stdin"]
     if !profile.isEmpty { args += ["--profile", profile] }
     if !archive.isEmpty { args += ["--oci", archive] }
+    if !test.isEmpty { args += ["--test", test] }
+    if !cluster.isEmpty { args += ["--cluster", cluster, "--namespace", namespace] }
+    if !stack.isEmpty { args += ["--stack-out", stack] }
+    if !cluster.isEmpty || !stack.isEmpty { args += ["--workload", workload, "--port", port] }
     if publish { args += ["--push", registry] }
     return args
   }
@@ -70,6 +98,10 @@ struct BuildProfileCatalog: Decodable {
   let suggested: ImageBuildSettings
   let project, path, revision: String
   let `default`: String
+  struct Detection: Decodable {
+    let language, marker, variable: String
+  }
+  var detection: Detection? = nil
 }
 
 struct ImageBuilderSheet: View {
@@ -88,6 +120,8 @@ struct ImageBuilderSheet: View {
   @State private var saveDialog = false
   @State private var profileName = ""
   @State private var makeDefault = false
+  @State private var clusters = [InfraMachine]()
+  @State private var destination = "library"
   @State private var remote = ""
   @State private var showRemote = false
   @State private var message: String?
@@ -177,6 +211,13 @@ struct ImageBuilderSheet: View {
           let data = try await CITool.invoke(["vm", "golden"], cli: true)
           builders = try JSONDecoder().decode([Base].self, from: data).filter { $0.os == "linux" }
             .map(\.name)
+          struct Machines: Decodable { let machines: [InfraMachine] }
+          if let inventory = try? await CITool.invoke(["infra", "list"], cli: true) {
+            clusters =
+              (try? JSONDecoder().decode(Machines.self, from: inventory))?.machines.filter {
+                $0.ready && $0.run == nil && $0.driver != "docker"
+              } ?? []
+          }
           if let previous, let path = previous.path { await inspect(path, previous: previous) }
           if !ready { section = 1 }
         } catch { self.error = error.localizedDescription }
@@ -230,12 +271,21 @@ struct ImageBuilderSheet: View {
     Section {
       TextField("Output tag", text: $request.settings.tag)
       Picker("Build with", selection: method) {
+        Text("Buildpacks").tag("buildpacks")
+        Text("Rebase").tag("rebase")
         Text("Dockerfile").tag("dockerfile")
         Text("Compose").tag("compose")
         Text("Build script").tag("script")
         Text("Bash recipe").tag("bash")
-      }.pickerStyle(.segmented)
-      if settings.method == "bash" {
+      }.pickerStyle(.menu)
+      if settings.method == "buildpacks" {
+        buildpackOptions
+      } else if settings.method == "rebase" {
+        TextField("Local image from Build History", text: $request.settings.previous)
+        TextField("Run image (optional)", text: $request.settings.runImage)
+        Text("Replace the runtime layers in a new copy. The current application stays available.")
+          .font(.caption).foregroundStyle(.secondary)
+      } else if settings.method == "bash" {
         TextEditor(text: $request.settings.recipe).font(.body.monospaced()).frame(height: 88)
       } else {
         TextField("Tracked file", text: $request.settings.file)
@@ -248,6 +298,69 @@ struct ImageBuilderSheet: View {
           : "The build runs inside a fresh Linux clone. Project files stay on this Mac unless the build sends them elsewhere."
       )
     }
+  }
+
+  @ViewBuilder private var buildpackOptions: some View {
+    if let hint = catalog?.detection {
+      HStack {
+        Image(systemName: "wand.and.stars").foregroundStyle(LibraryTheme.berry)
+        Text(hint.language).font(.headline)
+        Spacer()
+        Text(hint.marker).font(.caption.monospaced()).foregroundStyle(.secondary)
+      }
+      if !hint.variable.isEmpty {
+        let prefix = hint.variable + "="
+        TextField(
+          "Runtime version · automatic",
+          text: Binding(
+            get: {
+              String(
+                (settings.environment.first { $0.hasPrefix(prefix) } ?? "").dropFirst(prefix.count))
+            },
+            set: { version in
+              request.settings.environment.removeAll { $0.hasPrefix(prefix) }
+              if !version.isEmpty { request.settings.environment.append(prefix + version) }
+            })
+        ).help(hint.variable)
+      }
+    }
+    let builtins = ["paketo", "paketo-go", "paketo-node"]
+    Picker(
+      "Builder",
+      selection: Binding(
+        get: {
+          builtins.contains(settings.builder) ? settings.builder : "custom"
+        }, set: { value in request.settings.builder = value == "custom" ? "" : value })
+    ) {
+      Text("Paketo · Ubuntu Noble").tag("paketo")
+      Text("Paketo · Go").tag("paketo-go")
+      Text("Paketo · Node.js").tag("paketo-node")
+      Text("Custom OCI builder").tag("custom")
+    }
+    if !builtins.contains(settings.builder) {
+      TextField("Builder image or digest", text: $request.settings.builder)
+    }
+    DisclosureGroup("Buildpack order and run image") {
+      TextField(
+        "Buildpack images, comma separated",
+        text: Binding(
+          get: {
+            settings.buildpacks.joined(separator: ",")
+          },
+          set: { value in
+            request.settings.buildpacks =
+              value.isEmpty
+              ? []
+              : value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+          }))
+      TextField("Run image (optional)", text: $request.settings.runImage)
+      Text("An explicit list replaces the builder’s default detection order.").font(.caption)
+    }
+    Label(
+      "Available software inventories appear in Build History.",
+      systemImage: "list.bullet.rectangle"
+    )
+    .font(.caption).foregroundStyle(.secondary)
   }
 
   @ViewBuilder private var resources: some View {
@@ -266,6 +379,9 @@ struct ImageBuilderSheet: View {
       Picker("Platform", selection: $request.settings.arch) {
         Text("ARM64 · Native").tag("arm64")
         Text("AMD64 · Rosetta").tag("amd64")
+        if ["buildpacks", "dockerfile", "compose"].contains(settings.method) {
+          Text("Both").tag("both")
+        }
       }.pickerStyle(.segmented)
     } footer: {
       Text("Use a dedicated Linux builder with an empty Docker store. Never attach personal data.")
@@ -288,11 +404,12 @@ struct ImageBuilderSheet: View {
       Stepper(
         "Time limit  ·  \(settings.timeout) seconds", value: $request.settings.timeout,
         in: 10...7200, step: 300)
-      if ["dockerfile", "compose"].contains(settings.method) {
+      if ["dockerfile", "compose", "buildpacks"].contains(settings.method) {
         Picker("Layer cache", selection: $request.settings.cache) {
           Text("Isolated").tag("isolated")
           Text("Pull & rebuild").tag("fresh")
-          if settings.method == "dockerfile" && settings.inputs.isEmpty && settings.secrets.isEmpty
+          if ["dockerfile", "buildpacks"].contains(settings.method) && settings.inputs.isEmpty
+            && settings.secrets.isEmpty
           {
             Text("Reuse project layers").tag("reuse")
           }
@@ -306,52 +423,99 @@ struct ImageBuilderSheet: View {
   }
 
   @ViewBuilder private var inputs: some View {
-    Section {
-      ForEach(settings.inputs, id: \.self) { path in
-        HStack {
-          Text(path).lineLimit(1).truncationMode(.middle)
-          Spacer()
-          Button {
-            request.settings.inputs.removeAll { $0 == path }
-          } label: {
-            Image(systemName: "minus.circle")
-          }.accessibilityLabel("Remove " + path)
+    if ["buildpacks", "rebase"].contains(settings.method) {
+      Label(
+        "Only tracked files are available to Buildpacks. Clear private inputs before continuing.",
+        systemImage: "lock.shield"
+      ).font(.callout)
+      if !settings.inputs.isEmpty || !settings.secrets.isEmpty {
+        Button("Clear private files and Keychain bindings") {
+          request.settings.inputs = []
+          request.settings.secrets = []
         }
       }
-      Button("Add private files…", action: chooseInputs).disabled(!hasProject)
-    } header: {
-      Label("Private inputs", systemImage: "lock.fill")
-    } footer: {
-      Text(
-        "Only explicitly selected Git-ignored files join tracked sources. Build code can read and send them. Use trusted projects."
-      )
-    }
-    if let catalog {
+    } else {
       Section {
-        DisclosureGroup("Keychain references · \(settings.secrets.count)", isExpanded: $expanded) {
-          SecretBindingsEditor(
-            bindings: $request.settings.secrets,
-            grant: .init(scope: "build", target: catalog.project, label: projectTitle))
+        ForEach(settings.inputs, id: \.self) { path in
+          HStack {
+            Text(path).lineLimit(1).truncationMode(.middle)
+            Spacer()
+            Button {
+              request.settings.inputs.removeAll { $0 == path }
+            } label: {
+              Image(systemName: "minus.circle")
+            }.accessibilityLabel("Remove " + path)
+          }
+        }
+        Button("Add private files…", action: chooseInputs).disabled(!hasProject)
+      } header: {
+        Label("Private inputs", systemImage: "lock.fill")
+      } footer: {
+        Text(
+          "Only explicitly selected Git-ignored files join tracked sources. Build code can read and send them. Use trusted projects."
+        )
+      }
+      if let catalog {
+        Section {
+          DisclosureGroup("Keychain references · \(settings.secrets.count)", isExpanded: $expanded)
+          {
+            SecretBindingsEditor(
+              bindings: $request.settings.secrets,
+              grant: .init(scope: "build", target: catalog.project, label: projectTitle))
+          }
         }
       }
     }
-    Section {
-      if ["dockerfile", "compose"].contains(settings.method) {
-        BuildPairs(title: "Build arguments", values: $request.settings.arguments)
+    if settings.method != "rebase" {
+      Section {
+        if ["dockerfile", "compose"].contains(settings.method) {
+          BuildPairs(title: "Build arguments", values: $request.settings.arguments)
+        }
+        BuildPairs(title: "Environment", values: $request.settings.environment)
+      } footer: {
+        Text(
+          "Use NAME=value for public settings only. Saved profiles contain these values in plain text."
+        )
       }
-      BuildPairs(title: "Environment", values: $request.settings.environment)
-    } footer: {
-      Text(
-        "Use NAME=value for public settings only. Saved profiles contain these values in plain text."
-      )
     }
+
   }
 
   @ViewBuilder private var output: some View {
     Section {
       Label("Keep a new version in Kiln", systemImage: "shippingbox.fill")
       Toggle("Scan with Trivy", isOn: $request.settings.scan)
-      Toggle("Start a container after a successful build", isOn: $request.run)
+      Picker("Tests before build", selection: $request.test) {
+        Text("None").tag("")
+        Text("Quick CI").tag("quick")
+        Text("Full CI").tag("full")
+      }.pickerStyle(.segmented)
+      Picker("After build", selection: $destination) {
+        Text("Keep image").tag("library")
+        Text("Container").tag("container")
+        Text("Stack file").tag("stack")
+        Text("Kubernetes").tag("cluster")
+      }.pickerStyle(.segmented).onChange(of: destination) { value in
+        request.run = value == "container"
+        request.stack = value == "stack" ? "kiln-preview.yaml" : ""
+        request.cluster = value == "cluster" ? clusters.first?.name ?? "" : ""
+        if ["stack", "cluster"].contains(value) { request.publish = false }
+      }
+      if destination == "cluster" {
+        if clusters.isEmpty {
+          Text("Start a cluster under Stacks → Kubernetes first.")
+        } else {
+          Picker("Cluster", selection: $request.cluster) {
+            ForEach(clusters) { Text($0.name).tag($0.name) }
+          }
+          TextField("Namespace", text: $request.namespace)
+        }
+      }
+      if destination == "stack" { TextField("New Stack file", text: $request.stack) }
+      if ["cluster", "stack"].contains(destination) {
+        TextField("Workload", text: $request.workload)
+        TextField("Application port", text: $request.port)
+      }
       if request.run {
         Text(
           "Uses the image defaults and a fresh disk with no ports, shared folders or credentials. Stop it under Workloads."
@@ -374,7 +538,12 @@ struct ImageBuilderSheet: View {
           if panel.runModal() == .OK, let url = panel.url { request.archive = url.path }
         }
       }
-      Toggle("Publish to a registry", isOn: $request.publish)
+      if settings.arch == "both" {
+        Text("Build two images in sequence. Export one multi-platform OCI archive. Run uses ARM64.")
+          .font(.caption)
+      }
+      Toggle("Publish to a registry", isOn: $request.publish).disabled(
+        settings.arch == "both" && !request.publish)
       if request.publish {
         TextField(
           "Destination", text: $request.registry, prompt: Text("localhost:5001/team/app:dev"))
@@ -417,6 +586,13 @@ struct ImageBuilderSheet: View {
           let disk = settings.disk == 0 ? "Inherited disk" : "\(settings.disk) GB disk"
           Text("\(disk) · Cache: \(settings.cache) · Timeout: \(settings.timeout)s")
             .foregroundStyle(.secondary)
+          if settings.method == "buildpacks" {
+            Text("Buildpacks · \(settings.builder)")
+            ForEach(settings.buildpacks.indices, id: \.self) { i in Text(settings.buildpacks[i]) }
+          } else if settings.method == "rebase" {
+            Text("Rebase · \(settings.previous)")
+          }
+          if !settings.runImage.isEmpty { Text("Runtime · \(settings.runImage)") }
           Text(settings.method == "bash" ? settings.recipe : settings.file + " " + settings.service)
             .font(.body.monospaced()).textSelection(.enabled)
           Divider()
@@ -433,6 +609,13 @@ struct ImageBuilderSheet: View {
           Divider()
           Label("Keep a new local image", systemImage: "internaldrive")
           if settings.scan { Label("Scan with Trivy", systemImage: "shield") }
+          if !request.test.isEmpty { Text("Require " + request.test + " CI before building") }
+          if !request.cluster.isEmpty {
+            Text(
+              "Deploy to " + request.cluster + " / " + request.namespace + " · " + request.workload
+                + " on " + request.port)
+          }
+          if !request.stack.isEmpty { Text("Create " + request.stack + " in this checkout") }
           if request.run { Label("Start a new container", systemImage: "play.fill") }
           if !request.archive.isEmpty { Text("Export OCI · " + request.archive) }
           if request.publish {
@@ -444,7 +627,10 @@ struct ImageBuilderSheet: View {
       HStack {
         Spacer()
         Button("Back") { confirm = false }.keyboardShortcut(.cancelAction)
-        Button(request.publish ? "Build & Publish" : "Build Image") {
+        Button(
+          request.publish
+            ? "Build & Publish" : !request.cluster.isEmpty ? "Build & Deploy" : "Build Image"
+        ) {
           confirm = false
           launch(setup: false)
         }
@@ -454,6 +640,7 @@ struct ImageBuilderSheet: View {
   }
 
   private func apply(_ name: String, _ data: BuildProfileCatalog) {
+    destination = "library"
     request = ImageBuildRequest(
       project: data.path, settings: data.profiles[name] ?? data.suggested, profile: name)
     error = nil
@@ -475,7 +662,12 @@ struct ImageBuilderSheet: View {
           request.settings.tag = previous.tag ?? info.suggested.tag
           request.settings.arch = previous.architecture ?? info.suggested.arch
           request.settings.base = previous.base ?? "Docker Buildx"
-          request.settings.method = previous.method ?? "dockerfile"
+          request.settings.select(previous.method ?? "dockerfile")
+          if previous.method == "buildpacks" {
+            request.settings.builder = previous.builder ?? "paketo"
+            request.settings.buildpacks = previous.buildpacks ?? []
+          }
+          if previous.method == "rebase" { request.settings.previous = previous.previous ?? "" }
           request.settings.file = previous.file ?? info.suggested.file
           request.settings.service = previous.service ?? ""
           request.settings.memory = previous.memory ?? 8192
@@ -549,6 +741,13 @@ struct ImageBuilderSheet: View {
   private func review() {
     working = true
     error = nil
+    if (destination == "cluster" && request.cluster.isEmpty)
+      || (destination == "stack" && request.stack.isEmpty)
+    {
+      working = false
+      error = "Select a running cluster or enter a new Stack filename."
+      return
+    }
     Task {
       defer { working = false }
       do {
@@ -562,7 +761,8 @@ struct ImageBuilderSheet: View {
     let build = request
     let args =
       setup
-      ? ["image", "setup-builder", "--yes"] : build.arguments + (build.publish ? ["--yes"] : [])
+      ? ["image", "setup-builder", "--yes"]
+      : build.arguments + (build.publish || !build.cluster.isEmpty ? ["--yes"] : [])
     desk.buildMessage = setup ? "Preparing Docker Buildx…" : "Building \(settings.tag)"
     desk.building = true
     desk.page = .builds
@@ -578,11 +778,20 @@ struct ImageBuilderSheet: View {
           let result = try JSONDecoder().decode(ImageBuildRecord.self, from: data)
           desk.library()
           desk.buildMessage = "Built \(build.settings.tag)"
+          if !build.cluster.isEmpty || !build.stack.isEmpty {
+            desk.buildMessage =
+              (result.imageFindings ?? 0) > 0
+              ? "Review Trivy findings before deployment."
+              : (!build.cluster.isEmpty
+                ? "Ready · " + build.cluster + " / " + build.workload
+                : "Created " + build.stack + " · Preview it in Stacks")
+          }
           if build.run, let image = result.image {
             if (result.imageFindings ?? 0) > 0 {
               desk.buildMessage = "Review Trivy findings before starting the image."
             } else {
-              try desk.useBuild(image, arch: build.settings.arch, start: true)
+              try desk.useBuild(
+                image, arch: result.architecture ?? build.settings.arch, start: true)
             }
           }
         }

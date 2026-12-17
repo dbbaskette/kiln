@@ -15,6 +15,17 @@ import test_local
 class BuilderTests(unittest.TestCase):
     setUp = test_local.LocalTests.setUp
 
+    def test_build_gate_only_accepts_the_tested_tracked_files(self):
+        job = test_local.LocalTests.pipeline(self)
+        job.dir.mkdir(parents=True, exist_ok=True)
+        job.build_gate = True
+        job.capture()
+        expected = job.record["buildSource"]
+        self.assertEqual(builder.stage(self.repo, ci.HOME / "ok", [], expected=expected), expected)
+        (self.repo / "file").write_text("v2")
+        with self.assertRaisesRegex(ci.Issue,"changed since testing"):
+            builder.stage(self.repo, ci.HOME / "changed", [], expected=expected)
+
     def test_only_named_ignored_files_cross_the_boundary(self):
         (self.repo / ".gitignore").write_text("files/*\n.env\n")
         (self.repo / "files").mkdir()
@@ -146,6 +157,109 @@ class ProfileTests(unittest.TestCase):
         return automation.commands()[0].parse_args(
             ["image", "build", "--path", str(self.repo), *args]
         )
+
+    def test_cloud_native_detection_build_and_cache(self):
+        import build_profiles as profiles
+        import shlex
+
+        (self.repo / "package.json").write_text("{}")
+        self.assertIsNone(profiles.inspect(self.repo)["detection"])
+        ci.git(self.repo, "add", "package.json")
+        config = profiles.inspect(self.repo)
+        self.assertEqual(config["detection"]["language"], "Node.js")
+        self.assertEqual(config["suggested"]["method"], "buildpacks")
+        value = "BP_NODE_VERSION=$(echo unexpected)"
+        options = profiles.resolve(
+            self.args("--cache", "reuse", "--builder", "paketo-node", "--env", value),
+            "",
+        )
+        recipe = profiles.command(options)
+        self.assertIn(value, shlex.split(recipe))
+        self.assertIn("paketobuildpacks/nodejs@sha256:", recipe)
+        self.assertIn("kiln-cnb-cache", recipe)
+        self.assertNotIn("--publish", recipe)
+        self.assertNotIn("--trust-builder", recipe)
+        job = object.__new__(builder.Builder)
+        job.record = {"project": self.id}
+        job.args = options
+        cache = job.cache_path()
+        for attr, v in (("builder", "paketo"), ("arch", "amd64"), ("environment", [])):
+            orig = getattr(options, attr)
+            setattr(options, attr, v)
+            self.assertNotEqual(job.cache_path(), cache)
+            setattr(options, attr, orig)
+        (self.repo / "Dockerfile").write_text("FROM scratch\n")
+        self.assertEqual(profiles.guess(self.repo)["method"], "dockerfile")
+
+    def test_buildpack_profiles_are_reviewable(self):
+        import build_profiles as profiles
+
+        spec = dict(
+            tag="test:dev",
+            method="buildpacks",
+            builder="example.org/org/builder:4",
+            arch="both",
+            buildpacks=["paketobuildpacks/go"],
+            environment=["BP_GO_VERSION=1.24.*"],
+        )
+        profiles.save(self.repo, "dual", spec, "", True)
+        p = profiles.resolve(self.args("--dry-run"), "")
+        self.assertEqual(p.arch, "both")
+        with patch(
+            "builder.build",
+            side_effect=lambda opt, recipe: dict(arch=opt.arch, checks=[opt.arch]),
+        ):
+            self.assertEqual(builder.dispatch(p)["checks"], ["arm64", "amd64"])
+        for extra in (
+            dict(builder="--trust-builder"),
+            dict(builder="evil\nimage"),
+            dict(builder="repo@sha256:foo"),
+            dict(buildpacks=["../go"]),
+            dict(inputs=[".env"]),
+            dict(secrets=[dict(key="X", reference="foo/bar")]),
+            dict(arguments=["X=0"]),
+            dict(runImage="http://localhost:444/x"),
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ci.Issue):
+                profiles.settings(dict(spec, **extra))
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(self.args("--push", "example.org/demo:v2", "--yes"), "")
+
+    def test_rebase_is_scoped_and_inventory_never_follows_links(self):
+        import buildpacks
+        import build_profiles as profiles
+        from types import SimpleNamespace
+
+        uid = "a" * 32
+        ref = "localhost/kiln-build/" + uid + "/demo:v1"
+        old = ci.ROOT / "runs" / uid
+        old.mkdir(parents=True)
+        ci.write(
+            old / "run.json",
+            dict(
+                project="different",
+                method="buildpacks",
+                architecture="arm64",
+                image=ref,
+            ),
+        )
+        options = profiles.resolve(
+            self.args("--method", "rebase", "--previous", ref), ""
+        )
+        self.assertIn("pack rebase", profiles.command(options))
+        self.assertNotIn("--force", profiles.command(options))
+        with self.assertRaises(ci.Issue), patch("buildpacks.sp.check_output") as fetch:
+            buildpacks.prepare(
+                SimpleNamespace(
+                    payload=self.repo, args=options, record={"project": self.id}
+                )
+            )
+        fetch.assert_not_called()
+        root = self.repo / "sbom"
+        root.mkdir()
+        (root / "1.json").symlink_to(self.repo / "file")
+        with self.assertRaises(ci.Issue):
+            buildpacks.sbom(self.repo / "image.tar", self.repo / "out")
 
     def test_profile_round_trip_and_conflict(self):
         import build_profiles as profiles

@@ -284,3 +284,228 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.cli("stack", "list"), [])
         self.assertIsInstance(self.cli("discover", "list"), dict)
         self.assertEqual(self.cli("vm", "golden"), [])
+
+
+class CloudTests(unittest.TestCase):
+    def setUp(self):
+        import infra
+
+        test_local.LocalTests.setUp(self)
+        self.r = dict(
+            name="dev",
+            id="a" * 32,
+            intel=False,
+            driver="kind",
+            version="1.37",
+            memory=4096,
+            phase="ready",
+        )
+        d = infra.machine(self.r)
+        d.mkdir(parents=True)
+        self.r["inode"] = d.stat().st_ino
+        for n in ("disk.img", "config.json", "nvram.bin", ".owner"):
+            (d / n).write_text(self.r["id"])
+        infra.save(self.r)
+        self.step = dict(
+            name="Smoke", platform="kubernetes", job="smoke", manifest="test.yaml"
+        )
+
+    def test_infrastructure_identity_and_ownership(self):
+        import infra
+        from argparse import Namespace
+
+        with patch.object(infra, "stop") as stop:
+            with self.assertRaises(ci.Issue):
+                infra.dispatch("delete", Namespace(name="dev", id="b" * 32))
+            d = infra.machine(self.r)
+            (d.parent / "foreign").mkdir()
+            with self.assertRaises(ci.Issue):
+                infra.remove(self.r)
+            stop.assert_not_called()
+            (d / ".owner").write_text("x")
+            with self.assertRaises(ci.Issue):
+                infra.read("dev")
+            (d / ".owner").write_text(self.r["id"])
+            (d / "disk.img").unlink()
+            (d / "disk.img").symlink_to(self.repo / "file")
+            with self.assertRaises(ci.Issue):
+                infra.read("dev")
+            with self.assertRaises(ci.Issue):
+                infra.read("../dev")
+
+    def test_live_budget_and_occupied_workload(self):
+        import infra
+        import cluster
+
+        with patch.object(
+            infra, "info", side_effect=[{"Running": True}, {"Running": False}]
+        ):
+            self.assertEqual(infra.reserved(), 4096)
+            self.assertEqual(infra.reserved(), 0)
+        with (
+            patch.object(cluster, "kube", return_value='{"metadata":{}}'),
+            patch.object(cluster, "load_image") as load,
+        ):
+            with self.assertRaisesRegex(ci.Issue, "unrelated"):
+                cluster.deploy(self.r, "default", "web", "image", 80, "arm64")
+            load.assert_not_called()
+        for arch in ("amd64", "arm64"):
+            with self.assertRaises(ci.Issue):
+                cluster.load_image(self.r, "untrusted/image", arch)
+
+    def test_namespace_trust_and_recovery(self):
+        import infra
+        import kube_check
+        import cluster
+        from unittest.mock import Mock
+
+        job = Mock(record={"project": self.id}, dir=self.directory)
+        step = dict(self.step, driver="namespace", cluster="dev")
+        with (
+            patch.object(infra, "info", return_value={"Running": True}),
+            patch.object(kube_check, "run_one") as run,
+            patch.object(cluster, "kube", return_value=""),
+        ):
+            with self.assertRaisesRegex(ci.Issue, "Authorize"):
+                kube_check.run(job, step, {}, ci.HOME)
+            run.assert_not_called()
+            kube_check.grant(self.r, self.repo, False)
+            kube_check.run(job, step, {}, ci.HOME)
+            run.assert_called_once()
+            self.assertNotIn("clusterLease", job.record)
+            kube_check.grant(self.r, self.repo, True)
+            self.assertEqual(infra.read("dev")["trustedProjects"], [])
+        with patch.object(cluster, "kube", return_value='{"metadata":{}}') as kube:
+            with self.assertRaisesRegex(ci.Issue, "ownership"):
+                kube_check.clear_namespace(self.r, "test", "id")
+            kube.assert_called_once()
+
+    def test_failed_disposable_job_preserves_lease_if_cleanup_fails(self):
+        import infra
+        import kube_check
+        import cluster
+        from unittest.mock import Mock
+
+        job = Mock(
+            record={"id": self.directory.name, "project": self.id}, dir=self.directory
+        )
+        with (
+            patch.object(
+                infra,
+                "provision",
+                side_effect=lambda name, **kw: dict(self.r, name=name),
+            ),
+            patch.object(infra, "save"),
+            patch.object(kube_check, "run_one", side_effect=ci.Issue("failed")),
+            patch.object(cluster, "kube", return_value=""),
+            patch.object(
+                infra, "remove", side_effect=[ci.Issue("cleanup"), None]
+            ) as remove,
+        ):
+            with self.assertRaisesRegex(ci.Issue, "cleanup"):
+                kube_check.run(job, self.step, {}, ci.HOME)
+            r = remove.call_args.args[0]
+            with patch.object(infra, "read", return_value=dict(r, run="foreign")):
+                with self.assertRaisesRegex(ci.Issue, "another run"):
+                    kube_check.recover(job.record)
+            with patch.object(infra, "read", return_value=r):
+                kube_check.recover(job.record)
+            self.assertNotIn("clusterLease", job.record)
+            self.assertEqual(remove.call_count, 2)
+
+    def test_manifest_matrix_and_symlink_refusal(self):
+        import kube_check
+
+        kube_check.validate(dict(self.step, versions=["1.36", "1.37"]))
+        for extra in [
+            dict(versions=["1.36", "1.36"]),
+            dict(versions=["latest"]),
+            dict(chart="foo"),
+            dict(manifest="../src"),
+            dict(driver="namespace", cluster="dev", memory=6144),
+            dict(job="--help"),
+        ]:
+            with self.assertRaises(ci.Issue):
+                kube_check.validate(dict(self.step, **extra))
+        (self.repo / "pointer").symlink_to(self.repo / "file")
+        with self.assertRaises(ci.Issue):
+            kube_check.stage(self.repo, ci.HOME / "out")
+
+    def test_overview_scoped_topology(self):
+        import cluster
+        import infra
+
+        svc = dict(
+            metadata=dict(name="web", uid="1"),
+            kind="Service",
+            spec=dict(selector=dict(app="web")),
+        )
+        pod = dict(
+            metadata=dict(name="p", uid="2", labels=dict(app="web")),
+            kind="Pod",
+            spec=dict(containers=[{}]),
+            status=dict(
+                containerStatuses=[
+                    dict(
+                        state=dict(waiting=dict(reason="ImagePullBackOff")),
+                        restartCount=0,
+                    )
+                ]
+            ),
+        )
+        with (
+            patch.object(
+                cluster,
+                "kube",
+                side_effect=[json.dumps(dict(items=x)) for x in ([], [], [svc, pod])],
+            ),
+            patch.object(infra, "guest", return_value="[]"),
+        ):
+            items = cluster.overview(self.r, "demo")["objects"]
+        self.assertEqual(items[1]["parents"], ["1"])
+        self.assertEqual(items[1]["state"], "ImagePullBackOff")
+        self.assertNotIn("labels", items[1])
+
+    def test_platform_selection_and_explicit_unsupported(self):
+        import platforms
+
+        with patch.object(
+            sp, "run", return_value=sp.CompletedProcess([], 0, '["amd64","arm64"]')
+        ):
+            self.assertEqual(platforms.check("demo")["selected"], "arm64")
+            self.assertEqual(platforms.check("demo", "amd64")["selected"], "amd64")
+        with patch.object(
+            sp, "run", return_value=sp.CompletedProcess([], 0, '["amd64"]')
+        ):
+            self.assertEqual(platforms.check("demo")["selected"], "amd64")
+            with self.assertRaises(ci.Issue):
+                platforms.check("demo", "arm64")
+
+    def test_scan_blocks_draft_and_returns_nonzero(self):
+        import workflow
+        import builder
+        from argparse import Namespace
+
+        args = Namespace(
+            test=None,
+            stack_out="demo.yml",
+            cluster=None,
+            workload="app",
+            port=80,
+            dry_run=False,
+        )
+        options = Namespace(path=self.repo, push=None)
+        result = dict(
+            status="Passed",
+            cleaned=True,
+            imageFindings=1,
+            image="app:local",
+            architecture="arm64",
+        )
+        with patch.object(builder, "dispatch", return_value=result):
+            self.assertEqual(automation.outcome(workflow.run(args, options)), 1)
+            self.assertFalse((self.repo / "demo.yml").exists())
+            result["imageFindings"] = 0
+            self.assertEqual(automation.outcome(workflow.run(args, options)), 0)
+            with self.assertRaises(ci.Issue):
+                workflow.run(args, options)
