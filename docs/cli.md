@@ -102,6 +102,12 @@ SQL
 CHECK
 ```
 
+For a one-off service use `--service` with a preset or `--service-container api=nginx:alpine,80` with a trusted TCP image. Repeat either flag for up to four services total. The preview lists images, service ports and memory. Each named service provides `NAME_HOST` and `NAME_PORT` in the test guest. Use the injected port because VM connections go through a private relay.
+
+Saved pipelines accept a short list such as `services: [pgvector:16, valkey, nats]` or a mapping of service names to image, port and optional settings. Set `services: false` on a step to omit the connections. Scans, Compose stacks and Kubernetes Jobs use their own environments.
+
+Other presets include `mysql`, `mariadb`, `mongodb`, `rabbitmq`, `memcached`, `nats` and `nginx` (service name `web`). The first four provide `NAME_USER` and `NAME_PASSWORD` using the uppercase service name. Use the injected settings in the guest and keep passwords out of logs. TCP-only checks verify a listening port. Have the test client wait for any additional application-specific initialization.
+
 Choose one PostgreSQL preset. `postgres` and `pgvector` use version 17. `postgres:16` and `pgvector:16` select version 16. Repeat `--service` for `valkey` or `redis`. A one-off job starts only the services you name. The service container has a fresh disk and a generated password. Kiln removes it during cleanup. Existing scripts that install their own database need to use the injected connection settings instead.
 
 PostgreSQL clients read `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. For Spring Boot set the following **inside the guest** before running your tests.

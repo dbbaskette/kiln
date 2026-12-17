@@ -11,11 +11,18 @@ final class LocalCITests: XCTestCase {
         """#
         var run = try JSONDecoder().decode(CIRun.self, from: Data(data.utf8))
         XCTAssertEqual(run.progressLabel, "Starting postgres")
+        XCTAssertEqual(run.networkIndex, 0)
+        XCTAssertEqual(run.serviceStatus("postgres",index:0), "Starting")
         XCTAssertTrue(run.matches("pgvector pg16"))
         run.steps[0].startingService = nil
         run.steps[0].serviceContainers = ["postgres":"12345678-abcd"]
         XCTAssertEqual(run.steps[0].serviceSummary, "postgres · pgvector/pgvector:pg16 · 12345678")
         XCTAssertTrue(run.matches("12345678"))
+        XCTAssertEqual(run.serviceStatus("postgres",index:0), "Ready")
+        run.cleaned = true
+        XCTAssertEqual(run.serviceStatus("postgres",index:0), "Removed")
+        run.steps[0].failedService = "postgres"
+        XCTAssertEqual(run.serviceStatus("postgres",index:0), "Failed")
         XCTAssertEqual(ciServiceSummary(["db"], images:nil), "db")
     }
 
@@ -149,6 +156,29 @@ final class LocalCITests: XCTestCase {
         XCTAssertEqual(data.resources(for: "k8s-network", matching: "").map(\.id), ["a", "c"])
         XCTAssertEqual(data.resources(for: "k8s-topology", matching: "web").map(\.id), ["a", "b"])
         XCTAssertTrue(data.resources(for: "k8s-events", matching: "").isEmpty)
+    }
+
+    func testServiceMapMatchesIngressPortAndDistinguishesPodReadiness() throws {
+        let report = #"""
+        {"nodes":[],"releases":[],"namespaces":["demos"],"objects":[
+          {"id":"s","name":"web","kind":"Service","state":"ClusterIP","detail":"","parents":["i"],
+           "ports":[{"name":"http","port":80,"target":"8080","protocol":"TCP"},
+           {"name":"metrics","port":8888,"target":"metrics","protocol":"TCP"}],"endpoints":{"a":false,"b":true}},
+          {"id":"a","name":"web-1","kind":"Pod","state":"Running","detail":"","parents":["s"],"podReady":false},
+          {"id":"b","name":"web-2","kind":"Pod","state":"Running","detail":"","parents":["s"],"podReady":true},
+          {"id":"c","name":"web-3","kind":"Pod","state":"Running","detail":"","parents":["s"],"podReady":true},
+          {"id":"i","name":"gw","kind":"Ingress","state":"Ingress","detail":"","parents":[],
+           "routes":[{"host":"demo.local","path":"/","service":"web","port":"http"}]}]}
+        """#
+        let data = try JSONDecoder().decode(ClusterReport.self, from: Data(report.utf8))
+        XCTAssertEqual(data.serviceLinks.count, 2)
+        let first = try XCTUnwrap(data.serviceLinks.first)
+        XCTAssertEqual(first.ingress?.name,"gw")
+        XCTAssertEqual(first.port?.label,"TCP 80 → 8080")
+        XCTAssertNil(data.serviceLinks.last?.ingress)
+        let pods = data.pods(first.service)
+        XCTAssertEqual(pods.map(first.state), ["Excluded","In service","No endpoint"])
+        XCTAssertFalse(pods[0].healthy)
     }
 
     func testPrivateImageRequestAndRun() throws {

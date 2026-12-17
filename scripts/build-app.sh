@@ -22,6 +22,8 @@ mkdir -p "$app_dir/Contents/Resources"
 # Do not ship obsolete executables when refreshing an older staging directory.
 rm -f "$app_dir/Contents/MacOS/TartContainers" "$app_dir/Contents/MacOS/TartRegistryRelay" \
     "$app_dir/Contents/Resources/CI/tart-test-vm.sh"
+mkdir -p "$app_dir/Contents/Resources/Maps"
+cp Resources/Maps/* "$app_dir/Contents/Resources/Maps/"
 cp docs/getting-started.md "$app_dir/Contents/Resources/"
 cp "$bin_dir/Kiln" "$app_dir/Contents/MacOS/Kiln"
 cp "$bin_dir/KilnMCPKey" "$app_dir/Contents/MacOS/KilnMCPKey"
@@ -62,8 +64,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.2.1</string>
-  <key>CFBundleVersion</key><string>56</string>
+  <key>CFBundleShortVersionString</key><string>3.3.0</string>
+  <key>CFBundleVersion</key><string>57</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>

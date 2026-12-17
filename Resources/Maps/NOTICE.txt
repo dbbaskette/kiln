@@ -1,0 +1,8 @@
+Kubernetes logo and resource icons (Ingress, Service, Pod)
+Copyright The Kubernetes Authors. Apache License 2.0.
+https://github.com/kubernetes/kubernetes/tree/master/logo
+https://github.com/kubernetes/community/tree/master/icons
+Converted to PNG for the macOS app.
+PostgreSQL elephant logo from https://www.postgresql.org/about/press/
+Valkey icon from https://valkey.io/img/favicon/apple-touch-icon.png
+The marks identify their respective projects. No endorsement is implied.

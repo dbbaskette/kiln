@@ -420,6 +420,8 @@ For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Gold
 
 ## Local CI
 
+**CI → Overview** maps the test guest to its disposable service containers. Select a connection to inspect its image, TCP port, startup state and logs. **Kubernetes → Workloads** shows how Ingress rules and Service ports connect to pods, with readiness, EndpointSlice membership and per-container logs.
+
 For integration tests, use **Add service** in the pipeline editor or [attach a disposable database to a one-off check](docs/cli.md) with `kiln ci exec --service pgvector:16 --image IMAGE`. Kiln starts a separate database container and removes it after the run.
 
 Open **CI → Overview** (⌃⌘3) to see running and queued checks across repositories, including one-off jobs from Terminal and coding agents. Select a job for the checkout, guest, ordered steps, Trivy status and live log. Open **Failures** to review recurring issues, inspect individual logs and track waits of five minutes or more. Open **Pipelines** to check automatic scan settings and preview a run.

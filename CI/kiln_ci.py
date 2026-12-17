@@ -198,6 +198,9 @@ def validate(config):
     check(isinstance(artifacts, list), "List the artifact paths.")
     for path in artifacts:
         relative(string(path).rstrip("/"))
+    if isinstance(config.get("services"), list):
+        from services import ci_services
+        config["services"] = ci_services(config["services"])
     services = config.get("services", {})
     check(isinstance(services, dict) and len(services) <= 4, "Define up to four services.")
     for name, service in services.items():
@@ -704,6 +707,10 @@ def service_images(services):
     return {name: service["image"] for name, service in services.items() if service.get("image")}
 
 
+def service_ports(services):
+    return {name: svc["port"] for name, svc in services.items() if "port" in svc}
+
+
 def step_record(step, config):
     """Publish the ordered guest plan without commands, credentials or environment."""
     platform = step.get("platform", "arm64")
@@ -722,6 +729,7 @@ def step_record(step, config):
     if services:
         row["serviceNames"] = sorted(services)
         row["serviceImages"] = service_images(services)
+        row["servicePorts"] = service_ports(services)
     return row
 
 
@@ -798,6 +806,8 @@ class Pipeline:
         self.source = run / "source"
         self.deadline = None
         self.services = {}
+        self.next_service_log = 0
+        self.service_log_sizes = {}
         self.service_network = None
         self.package_session = None
         self.package_dir = None
@@ -828,8 +838,35 @@ class Pipeline:
             raise Cancelled("Cancelled by user.")
         if self.deadline and time.monotonic() > self.deadline:
             raise Issue("Pipeline timed out.")
+        snapshot = self.services and time.monotonic() >= self.next_service_log
         for name, uid in self.services.items():
-            check(self.children[uid].poll() is None, f"Service {name} exited early. See the service log.")
+            if snapshot:
+                self.service_log(name, uid)
+            if self.children[uid].poll() is not None:
+                for step in self.record["steps"]:
+                    if step.get("status") == "Running" and name in step.get("serviceNames", []):
+                        step["failedService"] = name
+                raise Issue(f"Service {name} exited early. See the service log.")
+        if snapshot:
+            self.next_service_log = time.monotonic() + 3
+
+    def service_log(self, name, uid):
+        # Separate namespace so a service named console cannot overwrite the run log.
+        path = STORE / "machines" / uid / "output.log"
+        try:
+            size = path.lstat().st_size
+            if self.service_log_sizes.get(uid) == size:
+                return
+            text = tail(path)
+            if text:
+                values = self.config.get("services", {}).get(name, {}).get("env", {})
+                for value in self.mask + [v for v in values.values() if v]:
+                    text = text.replace(value, "[hidden]")
+                write(self.dir / ("service-" + name + ".json"), dict(log=redact(text)))
+                self.service_log_sizes[uid] = size
+        except OSError:
+            # An optional log must never prevent removal of the service disk.
+            return
 
     def stream(self, file):
         if not file.exists() or file.is_symlink():
@@ -893,16 +930,22 @@ class Pipeline:
             self.stop_child(process)
         for name, service in self.services.items():
             if service == uid:
-                (self.dir / (name + ".log")).write_text(redact(tail(folder / "output.log").replace(self.secret, "[hidden]")))
+                self.service_log(name, uid)
         remove_owned(uid, self.dir.name)
         self.record["owned"].remove(uid)
         self.save()
 
     def ready(self, name, service):
+        import services
+        password = services.preset_password(name, service)
         env = dict(service.get("env", {}))
         cache = name in ("redis", "valkey") and "command" not in service
         if cache:
             service = dict(service, command=[name + "-server", "--requirepass", self.secret])
+        if password:
+            for key, value in services.CATALOG[name]["environment"].items():
+                env.setdefault(key, value)
+            env.setdefault(password, self.secret)
         if name == "postgres":
             env.setdefault("POSTGRES_PASSWORD", self.secret)
         spec = recipe(service["image"], memory=service.get("memory", 512),
@@ -910,7 +953,6 @@ class Pipeline:
                       environment=[key + "=" + value for key, value in env.items()])
         # Built-in database images can verify readiness inside the container.
         # Requiring TCP avoids PostgreSQL's temporary init-only Unix socket.
-        import services
         probe = services.ci_probe(name, service, cache)
         if probe:
             if cache:
@@ -918,6 +960,10 @@ class Pipeline:
             spec.update(stackHealth=probe, stackInterval=2, stackTimeout=4)
         uid = self.launch(spec, member=name if self.service_network else None)
         self.services[name] = uid
+        for step in self.record["steps"]:
+            if step.get("startingService") == name:
+                step["serviceContainers"] = dict(self.services)
+                self.save()
         folder = STORE / "machines" / uid
         self.log(f"Starting disposable service {name} ({service['image']}, container {uid[:8]})…\n")
         probe_deadline = None
@@ -933,20 +979,29 @@ class Pipeline:
                     check(time.monotonic() < probe_deadline, f"{name} readiness probe timed out. See the service log.")
                     time.sleep(.25)
                     continue
-                try:
-                    with socket.create_connection((ip, service["port"]), timeout=1) as client:
-                        if cache:
-                            client.sendall(f"AUTH {self.secret}\r\nPING\r\n".encode())
-                            with client.makefile("rb") as reply:
-                                check(reply.readline(256) == b"+OK\r\n" and reply.readline(256) == b"+PONG\r\n",
-                                      f"{name} authentication or PING failed.")
-                    break
-                except OSError:
-                    pass
+                # Match the VM relay's network path on macOS. No shell or port publishing.
+                if self.service_network:
+                    import ipaddress
+                    address = str(ipaddress.IPv4Address(ip))
+                    if sp.run(["/usr/bin/nc", "-4", "-n", "-z", "-G", "1", address,
+                               str(service["port"])], stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode == 0:
+                        break
+                else:
+                    try:
+                        with socket.create_connection((ip, service["port"]), timeout=1):
+                            break
+                    except OSError:
+                        pass
+                probe_deadline = probe_deadline or time.monotonic() + 90
+                check(time.monotonic() < probe_deadline, f"{name} TCP readiness timed out.")
             time.sleep(.25)
         self.log(f"{name} accepts TCP connections.\n")
         prefix = name.upper()
         result = {prefix + "_HOST": ip, prefix + "_PORT": str(service["port"])}
+        if password:
+            result[prefix + "_PASSWORD"] = env[password]
+            user = {"mongodb": "MONGO_INITDB_ROOT_USERNAME", "rabbitmq": "RABBITMQ_DEFAULT_USER"}.get(name)
+            result[prefix + "_USER"] = env.get(user, "root")
         if cache:
             result[prefix + "_PASSWORD"] = self.secret
         if name == "postgres":
@@ -1629,6 +1684,8 @@ def windowed_runs(limit, compact=False):
             slots = ["latest"]
             if run["mode"] in ("verify", "environment", "workspace"):
                 slots.append(run["mode"])
+            if any(s.get("serviceNames") for s in run.get("steps", [])):
+                slots.append("services")
             if any(s.get("findings") is not None for s in run.get("steps", [])):
                 slots.append("scan")
             for slot in slots:
@@ -1699,7 +1756,8 @@ def preview(project, mode):
     return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
         dict(name=s["name"], platform=s.get("platform","arm64"), trivy=bool(s.get("scan")), image=s.get("manifest") or s.get("chart") or s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
              services=sorted(step_services(s, project["config"])),
-             serviceImages=service_images(step_services(s, project["config"])), secrets=sorted(s.get("secrets", {})))
+             serviceImages=service_images(step_services(s, project["config"])),
+             servicePorts=service_ports(step_services(s, project["config"])), secrets=sorted(s.get("secrets", {})))
         for s in steps])
 
 
@@ -1806,6 +1864,17 @@ def dispatch(command, value, mode):
             if directory.exists():
                 shutil.rmtree(directory)
         return dict(cleared=True)
+    if command == "service-log":
+        uid, _, name = value.partition("/")
+        directory = ROOT / "runs" / identifier(uid)
+        check(re.fullmatch("[a-z][a-z0-9_]{0,30}", name) and not directory.is_symlink(),
+              "Invalid service.")
+        path = directory / ("service-" + name + ".json")
+        check(not path.is_symlink() and not (directory / "run.json").is_symlink(), "Invalid log.")
+        record = load(directory / "run.json", {})
+        check(record.get("id") == uid and any(name in step.get("serviceNames", [])
+                                               for step in record["steps"]), "Unknown service.")
+        return load(path, dict(log="No service output recorded."))
     if command == "inspect":
         # The log tail refreshes every few seconds. Avoid rescanning unrelated runs.
         if re.fullmatch(r"[a-f0-9]{32}", value):
@@ -1932,7 +2001,7 @@ def main():
     sys.dont_write_bytecode=True
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     args = parser.parse_args()
