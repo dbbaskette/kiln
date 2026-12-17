@@ -17,7 +17,18 @@ if ! verify "$kernel" vmlinux; then
     echo "Fetching Kata 4.3.1 for Linux 6.18.56 ARM64"
     curl --retry 3 --max-time 900 -fsSL https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-arm64.tar.zst -o "$work/kata.zst"
     verify "$archive" "$work/kata.zst" || { echo "Kata archive checksum mismatch" >&2; exit 1; }
-    tar -xOf "$work/kata.zst" ./opt/kata/share/kata-containers/vmlinux-6.18.56-208 > "$work/kernel"
+    # macOS tar may delegate .zst decoding to an unavailable external tool.
+    # Build only the CLI in the temporary directory on clean Xcode guests.
+    if ! command -v zstd >/dev/null; then
+        echo "Building temporary Zstandard 1.6.0 for kernel extraction"
+        curl --retry 3 --max-time 180 -fsSL https://github.com/meta/zstd/archive/refs/tags/v1.6.0.tar.gz -o "$work/zstd.tar.gz"
+        verify 289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e "$work/zstd.tar.gz" ||
+            { echo "Zstandard archive checksum mismatch" >&2; exit 1; }
+        tar -xzf "$work/zstd.tar.gz" -C "$work"
+        make -C "$work/zstd-1.6.0/programs" -j4 zstd
+        export PATH="$work/zstd-1.6.0/programs:$PATH"
+    fi
+    zstd -dc "$work/kata.zst" | tar -xOf - ./opt/kata/share/kata-containers/vmlinux-6.18.56-208 > "$work/kernel"
     verify "$kernel" "$work/kernel" || { echo "Kernel checksum mismatch" >&2; exit 1; }
     mv "$work/kernel" vmlinux
 fi

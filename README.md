@@ -191,7 +191,7 @@ cd kiln
 open dist
 ```
 
-Move **Kiln.app** into **Applications** and open it. The first build downloads Swift dependencies and [verifies the bundled Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources). The VM interface targets macOS 13+. Containers and the built-in registry require macOS 26+.
+Move **Kiln.app** into **Applications** and open it. The first build downloads Swift dependencies and [verifies the bundled Linux kernel and guest runtime](docs/containers.md#build-and-runtime-sources). If the kernel is missing from the cache and the Mac lacks `zstd`, Kiln verifies the Zstandard source archive, builds a temporary decoder and removes it after extraction. The VM interface targets macOS 13+. Containers and the built-in registry require macOS 26+.
 
 ### Signing local builds
 
