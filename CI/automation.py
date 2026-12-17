@@ -93,6 +93,8 @@ def commands():
     p.add_argument("--cpus", type=int, help="Linux container CPU count")
     p.add_argument("--service", action="append", choices=tuple(services.CI_PRESETS), default=[],
                    help="Start a disposable service container for this job. Repeat for additional services.")
+    p.add_argument("--service-container", action="append", default=[], metavar="NAME=IMAGE,PORT",
+                   help="Run an additional disposable TCP service, for example api=nginx:alpine,80.")
     p.add_argument("--postgres-db", help="Initial disposable database name (default is the PostgreSQL user)")
     p.add_argument("--postgres-user", help="Initial disposable PostgreSQL user (default postgres)")
     p.add_argument("--artifact", action="append", default=[], help="Relative output path")
@@ -503,7 +505,7 @@ def summary(record, *, include_steps=False):
     row = {k: record[k] for k in fields if k in record}
     if include_steps:
         allowed = ("name", "platform", "image", "base", "status", "vm", "container",
-                   "driver", "cluster", "versions", "serviceNames", "serviceImages", "startingService",
+                   "driver", "cluster", "versions", "serviceNames", "serviceImages", "servicePorts", "startingService", "failedService",
                    "serviceContainers", "trivy", "findings", "imageFindings")
         row["steps"] = [{k: s[k] for k in allowed if k in s} for s in record.get("steps", [])]
     if record.get("oneOff") and record.get("steps"):
@@ -685,8 +687,14 @@ def one_off(args):
     root = ci.project_root(args.path)
     ci.check(not os.environ.get("TART_WORKER"), "Nested jobs are disabled.")
     config = dict(cache=False, timeout=args.timeout, artifacts=args.artifact)
-    if args.service or args.postgres_db is not None or args.postgres_user is not None:
+    if args.service or args.service_container or args.postgres_db is not None or args.postgres_user is not None:
         config["services"] = services.ci_services(args.service, args.postgres_db, args.postgres_user)
+        for spec in args.service_container:
+            match = re.fullmatch(r"([a-z][a-z0-9_]{0,30})=([a-zA-Z0-9][a-zA-Z0-9._:/@-]*),([0-9]{1,5})", spec)
+            ci.check(match, "Use NAME=IMAGE,PORT for a service container.")
+            name, image, port = match.groups()
+            ci.check(name not in config["services"], "Choose unique service names.")
+            config["services"][name] = dict(image=image, port=int(port))
     step = dict(name=args.name, run=stdin_text(65536))
     if args.base is not None:
         ci.check(args.arch is None and args.memory is None and args.cpus is None,

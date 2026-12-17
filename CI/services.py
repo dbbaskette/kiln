@@ -141,8 +141,8 @@ def catalog():
     return [dict(name=k, **v) for k, v in CATALOG.items()]
 
 
-# Only presets for which Pipeline.ready supplies fresh credentials and a
-# guest-only connection. Compose templates use a different grant model.
+# CI provides private connections and generates credentials for authenticated presets.
+# Compose templates use a different grant model.
 CI_PRESETS = {
     "postgres": ("postgres", CATALOG["postgres"]["image"]),
     "postgres:16": ("postgres", "postgres:16"),
@@ -150,6 +150,9 @@ CI_PRESETS = {
     "pgvector:16": ("postgres", "pgvector/pgvector:pg16"),
     "valkey": ("valkey", CATALOG["valkey"]["image"]),
     "redis": ("redis", CATALOG["redis"]["image"]),
+    **{name: (name, CATALOG[name]["image"])
+       for name in ("mysql", "mariadb", "rabbitmq", "mongodb", "nats", "memcached")},
+    "nginx": ("web", "nginx:alpine"),
 }
 
 
@@ -164,6 +167,21 @@ def ci_probe(name, service, cache):
                 "-d", env.get("POSTGRES_DB", user)]
     if cache and image.startswith(("redis:", "valkey/valkey:")):
         return ["/bin/sh", "-ec", f'test "$({name}-cli -p {port} ping)" = PONG']
+    if name in ("mysql", "mariadb", "rabbitmq", "mongodb") and image == CATALOG[name]["image"]:
+        return {
+            "mysql": ["mysqladmin", "ping", "-h", "127.0.0.1", "-P", port],
+            "mariadb": ["healthcheck.sh", "--connect", "--innodb_initialized"],
+            "rabbitmq": ["rabbitmq-diagnostics", "-q", "check_port_connectivity"],
+            "mongodb": ["mongosh", "--quiet", "--host", "127.0.0.1", "--eval", "db.adminCommand('ping')"],
+        }[name]
+    return None
+
+
+def preset_password(name, service):
+    if name in ("mysql", "mariadb", "rabbitmq", "mongodb"):
+        row = CATALOG[name]
+        if service["image"] == row["image"]:
+            return row["secret"]
     return None
 
 
@@ -173,10 +191,16 @@ def ci_services(presets, database=None, user=None):
 
     result = {}
     for preset in presets:
+        ci.check(isinstance(preset, str) and preset in CI_PRESETS, "Unknown CI service preset.")
         name, image = CI_PRESETS[preset]
         ci.check(name not in result, f"Choose only one {name} service.")
+        if name == "web":
+            result[name] = dict(image=image, port=80)
+            continue
         row = CATALOG[name]
         result[name] = dict(image=image, port=row["port"], memory=row["memory"])
+        if row["environment"]:
+            result[name]["env"] = row["environment"].copy()
     for key, value in (("POSTGRES_DB", database), ("POSTGRES_USER", user)):
         if value is not None:
             ci.check("postgres" in result, "Choose a PostgreSQL or pgvector service first.")

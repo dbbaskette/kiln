@@ -210,12 +210,28 @@ struct CIOverview: View {
       Button("Failures") { desk.select("failures") }.buttonStyle(.link)
       Button("All runs") { desk.select("runs") }.buttonStyle(.link)
     }.font(.headline)
-    ForEach(active) { item in liveRow(item) }
+    ForEach(active) { item in
+      liveRow(item)
+      if item.networkIndex != nil {
+        CIConnections(run: item) { desk.openRun(item.id) }.id(item.id)
+      }
+    }
     if !waiting.isEmpty {
       Text("Queued · oldest request first").font(.headline).padding(.top, 4)
       Text("Jobs compete for the local runner when it becomes available. Start order can change.")
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       ForEach(waiting) { item in liveRow(item) }
+    }
+    if active.isEmpty && waiting.isEmpty, let recent = history.first(where: { $0.networkIndex != nil }) {
+      HStack {
+        Text("Last run with services").font(.title3.bold())
+        RunMark(status: recent.status)
+        Text(recent.status).foregroundStyle(statusColor(recent.status))
+        Spacer()
+        Text(Date(timeIntervalSince1970: recent.started), style: .relative).foregroundStyle(.secondary)
+      }
+      CIConnections(run: recent) { desk.openRun(recent.id) }.id(recent.id)
+      Divider()
     }
     if !history.isEmpty {
       summary(history)
@@ -265,7 +281,7 @@ struct CIOverview: View {
           Spacer()
           scan(row)
         }.font(.callout)
-        if let index = row.currentIndex, !row.steps[index].serviceSummary.isEmpty {
+        if queued, let index = row.networkIndex {
           Label(row.steps[index].serviceSummary, systemImage: "server.rack")
             .font(.callout).foregroundStyle(.secondary).lineLimit(2)
         }

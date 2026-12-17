@@ -5,6 +5,7 @@ struct RunPreview: Decodable, Identifiable {
         let name, platform, image: String
         let services, secrets: [String]
         var serviceImages: [String: String]?
+        var servicePorts: [String: Int]?
         var trivy: Bool?
     }
     let memory: Int
@@ -36,7 +37,11 @@ struct RunPreviewSheet: View {
                         Text("\(i + 1). \(check.name)").font(.headline)
                         Text(check.platform + " · " + check.image).foregroundStyle(.secondary)
                         if !check.services.isEmpty {
-                            Label(ciServiceSummary(check.services, images: check.serviceImages), systemImage: "server.rack")
+                            Label("Disposable service containers", systemImage: "shippingbox").fontWeight(.medium)
+                            ForEach(check.services, id: \.self) { name in
+                                Text([name, check.serviceImages?[name], check.servicePorts?[name].map { "TCP " + String($0) }]
+                                    .compactMap { $0 }.joined(separator: " · ")).font(.callout)
+                            }
                         }
                         if !check.secrets.isEmpty { Label(check.secrets.joined(separator: ", "), systemImage: "key") }
                     }.padding().frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())

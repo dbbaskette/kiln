@@ -49,6 +49,7 @@ struct CIWorkspace: View {
     @State private var configure = false
     @State private var remove = false
     @State private var clearCache = false
+    @State private var showConnections = false
     @State private var logSearch = ""
     @State private var follow = true
     private var agent: CIRunner { desk.snapshot.agent }
@@ -340,6 +341,20 @@ struct CIWorkspace: View {
             }
             if let detail = run.detail, run.oneOff != true {
                 Text(detail).foregroundStyle(.secondary).font(.callout).lineLimit(2)
+            }
+            if run.networkIndex != nil {
+                Button { showConnections = true } label: {
+                    Label("Service connections", systemImage: "point.3.connected.trianglepath.dotted")
+                }.sheet(isPresented: $showConnections) {
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Service connections").font(.title2.bold())
+                            Spacer()
+                            Button("Done") { showConnections = false }.keyboardShortcut(.cancelAction)
+                        }
+                        ScrollView { CIConnections(run: run, openRun: nil).id(run.id).padding(2) }
+                    }.padding(18).frame(width: 700, height: 580)
+                }
             }
             CIRunPlan(run: run)
             HStack {

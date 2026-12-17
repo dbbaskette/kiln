@@ -7,9 +7,9 @@ For local CI use the Kiln CLI with JSON output. For managed tasks use the offici
 
 For a standalone security check, use `$kiln-scan` in Codex or `/kiln-scan` in Claude Code. This runs Trivy only. Report HIGH and CRITICAL totals even when the scan passes. Never share raw matches.
 
-## Disposable CI databases
+## Disposable CI services
 
-When a check needs a database, prefer a separate, run-owned service container. Check the test configuration and project CI for the required engine, version, extensions and connection settings. Preserve saved pipelines. For new pipelines declare a `postgres` service in `.kiln-ci.yml` and put `services: false` on steps that do not use it.
+Default to a separate disposable container for every external CI service, including databases, caches, message brokers and test APIs. Do this even when the test guest is a VM. Do not install servers in the test guest or connect to existing services unless the user explicitly requests it. Use the installed schema to choose supported presets, including mysql, mariadb, mongodb, rabbitmq, nats, memcached and nginx. For another trusted TCP image use `--service-container api=nginx:alpine,80` and connect with API_HOST and API_PORT. Preview images, ports and memory before the run. Check each service and the cleanup result on failure. Check the test configuration and project CI for the required engine, version, extensions and connection settings. Preserve saved pipelines. For new pipelines declare a `postgres` service in `.kiln-ci.yml` and put `services: false` on steps that do not use it.
 
 For one-off checks use `kiln --json ci exec --image IMAGE --service postgres` with the reviewed script on stdin. Preview first with `--dry-run`. Use `--service pgvector:16` for PostgreSQL 16 with vector support, `pgvector` for 17, or `postgres:16` for plain 16. Add `--postgres-db NAME` and `--postgres-user NAME` when tests expect specific names. Repeat `--service` for Valkey or Redis. Use the installed CLI schema to check support.
 

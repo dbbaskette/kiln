@@ -246,7 +246,8 @@ Run Kubernetes on your Mac without changing the default kubectl context. K3s sui
 2. Select a namespace and choose **Deploy Image** to load a local build. Match the application port and wait for readiness. Kiln creates a Deployment and Service.
 3. Expand a workload and a pod to inspect one container. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
 4. Open **kubectl access** to copy a read-only command for this Mac. Kiln registers interactive clusters automatically unless you turn it off in **Advanced**. Choose **Make Current** only to change the default for clients using that file. Use **Restore** to switch back.
-5. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
+5. Follow the **Service map** from an Ingress through a Service to individual pods. Use the connection picker for another rule or port. A dashed line marks an excluded or missing endpoint. Select a pod to see its readiness, latest warning and logs. Click a container to inspect it. **System** opens `kube-system` and **Applications** returns to the previous app namespace. Refresh to load the latest snapshot.
+6. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
 
 **Check** The workload shows ready replicas. The forwarded address responds until the foreground process ends. [CLI examples, cluster lifecycle and troubleshooting](cloud-native.md#inspect-and-operate-a-cluster).
 
@@ -332,6 +333,12 @@ Test your working copy before pushing. A local run uses a disposable copy of tra
 **Check** Look for the test outcome and **Cleaned**. On failure, open the first failed step and its log. If cleanup failed, check the workload owner before **Retry cleanup**. A local pass does not change GitHub checks.
 
 ![Selected repository, test actions and console](images/local-ci.png)
+
+#### Check service connections
+
+**CI → Overview** shows the test guest, service containers and TCP ports of a running job. When the queue clears, Kiln keeps the last run with services in view. Select a step to see its network or a service to read its log. For any recorded run, use **Runs → Service connections**. Older jobs can lack port numbers or logs.
+
+Add external dependencies through **Pipelines → Edit → Add service**. Each gets a disposable container, even if the test runs in a VM. Turn off **Connect disposable services** for steps that do not need them. Kiln starts the services at the first connected step and removes them after the run, including failures and cancellations. Check the cleanup result before retrying.
 
 #### Run tests with a disposable database
 

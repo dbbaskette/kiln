@@ -21,6 +21,7 @@ KINDS = (
     "statefulsets",
     "daemonsets",
     "replicasets",
+    "endpointslices.discovery.k8s.io",
 )
 
 
@@ -111,6 +112,48 @@ fi"""
     return dict(image=ref, architecture=arch, digest=digest)
 
 
+def route_details(item):
+    """Only project routing and readiness fields, never return pod specs or env."""
+    spec = item.get("spec", {})
+    if item["kind"] == "Service":
+        return dict(ports=[
+            dict(port=p["port"], target=str(p.get("targetPort", p["port"])),
+                 protocol=p.get("protocol", "TCP"), name=p.get("name", ""))
+            for p in spec.get("ports", [])
+        ], clusterIP=spec.get("clusterIP"), endpoints={})
+    if item["kind"] == "Ingress":
+        routes = []
+        def add(host, path, backend):
+            svc = backend.get("service")
+            if svc:
+                port = svc["port"]
+                routes.append(dict(host=host, path=path, service=svc["name"],
+                                   port=str(port.get("name") or port.get("number"))))
+        add("*", "/", spec.get("defaultBackend", {}))
+        for rule in spec.get("rules", []):
+            for path in rule.get("http", {}).get("paths", []):
+                add(rule.get("host", "*"), path.get("path", "/"), path["backend"])
+        return dict(routes=routes)
+    if item["kind"] != "Pod":
+        return {}
+    status = item.get("status", {})
+    ready = any(c["type"] == "Ready" and c["status"] == "True"
+                for c in status.get("conditions", []))
+    containers = []
+    for field in ("containers", "initContainers", "ephemeralContainers"):
+        states = {c.get("name"): c for c in status.get(field[:-1] + "Statuses", [])}
+        for c in spec.get(field, []):
+            if not c.get("name"):
+                continue
+            cs = states.get(c["name"], {})
+            state = cs.get("state", {})
+            reason = (state.get("waiting") or state.get("terminated") or {}).get("reason")
+            containers.append(dict(name=c["name"], image=c.get("image", ""),
+                                   ready=bool(cs.get("ready")), restarts=cs.get("restartCount", 0),
+                                   state=reason or ("Running" if "running" in state else "Pending")))
+    return dict(podReady=ready, members=containers, podIP=status.get("podIP"))
+
+
 def describe(item):
     meta = item["metadata"]
     kind = item["kind"]
@@ -135,7 +178,7 @@ def describe(item):
     elif kind == "Service":
         state = spec.get("type", "ClusterIP")
         detail = ", ".join(
-            str(p["port"]) + "/" + p["protocol"] for p in spec.get("ports", [])
+            str(p["port"]) + "/" + p.get("protocol", "TCP") for p in spec.get("ports", [])
         )
     elif kind == "Event":
         state = item.get("type", "")
@@ -176,6 +219,7 @@ def describe(item):
         else [],
         labels=meta.get("labels", {}),
         selector=spec.get("selector", {}) if kind == "Service" else {},
+        **route_details(item),
     )
 
 
@@ -185,7 +229,7 @@ def overview(r, ns):
     entries = json.loads(kube(r, "get", ",".join(KINDS), "-n", ns, "-o", "json"))[
         "items"
     ]
-    rows = [describe(e) for e in entries if e["kind"] != "Event"] + [
+    rows = [describe(e) for e in entries if e["kind"] not in ("Event", "EndpointSlice")] + [
         describe(e)
         for e in sorted(
             (e for e in entries if e["kind"] == "Event"),
@@ -193,14 +237,41 @@ def overview(r, ns):
             reverse=True,
         )[:80]
     ]
-    for service in rows:
-        if service["selector"]:
-            for pod in rows:
-                if pod["kind"] == "Pod" and all(
-                    pod["labels"].get(k) == v for k, v in service["selector"].items()
-                ):
-                    pod["parents"].append(service["id"])
-        del service["selector"]
+    services = {o["name"]: o for o in rows if o["kind"] == "Service"}
+    pods = {o["id"]: o for o in rows if o["kind"] == "Pod"}
+    for obj in entries:
+        if obj["kind"] == "EndpointSlice":
+            meta = obj["metadata"]
+            svc = services.get(meta.get("labels", {}).get("kubernetes.io/service-name"))
+            if not svc or any(o["kind"] == "Service" and o["uid"] != svc["id"]
+                              for o in meta.get("ownerReferences", [])):
+                continue
+            for ep in obj.get("endpoints", []):
+                ref = ep.get("targetRef", {})
+                uid = ref.get("uid")
+                if ref.get("kind") == "Pod" and uid in pods:
+                    # A dual-stack pod can occur in multiple slices. Unspecified
+                    # readiness is accepted by Kubernetes consumers.
+                    ready = ep.get("conditions", {}).get("ready") is not False
+                    svc["endpoints"][uid] = ready or svc["endpoints"].get(uid, False)
+        elif obj["kind"] == "Event":
+            pod = pods.get(obj.get("involvedObject", {}).get("uid"))
+            if pod and obj.get("type") == "Warning":
+                at = obj.get("lastTimestamp") or obj.get("eventTime") or obj["metadata"]["creationTimestamp"]
+                if at >= pod.get("warningAt", ""):
+                    pod.update(warningAt=at, warning=ci.redact(obj.get("message", "")[:300]))
+    for svc in services.values():
+        selector = svc["selector"]
+        for pod in pods.values():
+            if pod["id"] in svc["endpoints"] or (selector and all(
+                pod["labels"].get(k) == v for k, v in selector.items()
+            )):
+                pod["parents"].append(svc["id"])
+    for ingress in (o for o in rows if o["kind"] == "Ingress"):
+        for route in ingress["routes"]:
+            service = services.get(route["service"])
+            if service and ingress["id"] not in service["parents"]:
+                service["parents"].append(ingress["id"])
     for row in rows:
         del row["labels"]
     releases = json.loads(infra.guest(r, "helm", "list", "-n", ns, "-o", "json"))

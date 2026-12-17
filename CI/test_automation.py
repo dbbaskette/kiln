@@ -299,6 +299,13 @@ class CommandTests(unittest.TestCase):
                       ["--service", "postgres", "--postgres-user", "bad name"]):
             self.invoke(*args, *extra, stdin="true", code=2)
 
+    def test_one_off_custom_api_and_broker(self):
+        args = ["ci", "exec", "--path", str(self.repo), "--image", "alpine", "--dry-run", "--service", "nats"]
+        check = self.invoke(*args, "--service-container", "api=nginx:alpine,80", stdin="true")["checks"][0]
+        self.assertEqual(check["servicePorts"], {"nats":4222, "api":80})
+        for bad in ("nats=x,80", "api=x,65536", "../foo=x,80", "foo=x,0", "foo=-x,80"):
+            self.invoke(*args, "--service-container", bad, stdin="true", code=2)
+
     def test_one_off_is_guest_only_without_grants_or_registration(self):
         args = ["ci", "exec", "--path", str(self.repo)]
         self.invoke(*args, code=2, stdin="test")
@@ -660,6 +667,31 @@ class CloudTests(unittest.TestCase):
         self.assertEqual(items[1]["parents"], ["1"])
         self.assertEqual(items[1]["state"], "ImagePullBackOff")
         self.assertNotIn("labels", items[1])
+
+    def test_ingress_routes_and_endpoint_uid_not_just_selectors(self):
+        import cluster
+        import infra
+
+        svc = dict(kind="Service",metadata=dict(name="web",uid="s"),
+                   spec=dict(selector=dict(app="web"), ports=[dict(port=80,targetPort="http")]))
+        pod = dict(kind="Pod", metadata=dict(name="pod",uid="p",labels=dict(app="web")),
+                   spec=dict(containers=[dict(name="app",image="web:1",env=["do-not-display"])]),
+                   status=dict(phase="Running",conditions=[dict(type="Ready",status="False")]))
+        ingress = dict(kind="Ingress",metadata=dict(name="external",uid="i"),
+                       spec=dict(defaultBackend=dict(service=dict(name="web",port=dict(number=80)))))
+        endpoints = dict(kind="EndpointSlice",metadata=dict(labels={"kubernetes.io/service-name":"web"}),
+                         endpoints=[dict(targetRef=dict(kind="Pod",uid=k),conditions=dict(ready=v))
+                                    for k,v in (("p",False),("stale",True))])
+        with patch.object(cluster, "kube", side_effect=[json.dumps(dict(items=x))
+                          for x in ([], [], [svc, pod, ingress, endpoints])]), patch.object(infra, "guest", return_value="[]"):
+            result = cluster.overview(self.r, "demos")["objects"]
+        self.assertEqual(result[0]["endpoints"], {"p":False})
+        self.assertEqual(result[0]["parents"], ["i"])
+        self.assertEqual(result[0]["ports"][0]["target"], "http")
+        self.assertFalse(result[1]["podReady"])
+        self.assertEqual(result[2]["routes"][0]["port"], "80")
+        self.assertNotIn("do-not-display", json.dumps(result))
+        self.assertEqual(len(result), 3)
 
     def test_platform_selection_and_explicit_unsupported(self):
         import platforms

@@ -153,6 +153,18 @@ struct PipelineEditor: View {
                                 Text("Grant Agent CI separately in Kiln Secrets for managed tasks.").font(.caption)
                             }
                         }
+                        if !stack && !kubernetes, let services = config?["services"] as? [String: Any], !services.isEmpty {
+                            Toggle("Connect disposable services", isOn: Binding(get: {
+                                steps.indices.contains(i) && (steps[i]["services"] as? Bool ?? true)
+                            }, set: { enabled in
+                                update { settings in
+                                    var array = steps
+                                    guard array.indices.contains(i) else { return }
+                                    array[i]["services"] = enabled
+                                    settings["steps"] = array
+                                }
+                            })).frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         if !stack && !kubernetes { TextField(guest ? "Relative guest script" : "Command in guest",
                                   text: field(i, guest ? "guest" : "run"), axis: .vertical)
                             .lineLimit(1...5).font(.system(.callout, design: .monospaced)) }
@@ -228,10 +240,18 @@ struct PipelineEditor: View {
                         Button("PostgreSQL 16 with pgvector") { service("postgres", "pgvector/pgvector:pg16", 5432) }
                     }.disabled((config?["services"] as? [String: Any])?["postgres"] != nil)
                     Button("Valkey") { service("valkey", "valkey/valkey:9-alpine", 6379) }
-                    Button("Redis") { service("redis", "redis:8", 6379) }
+                    Button("Redis") { service("redis", "redis:8-alpine", 6379) }
+                    Button("MySQL") { service("mysql", "mysql:8.4", 3306, memory: 1024) }
+                    Button("MariaDB") { service("mariadb", "mariadb:11", 3306, memory: 1024) }
+                    Button("MongoDB") { service("mongodb", "mongo:8", 27017, memory: 1024, userKey: "MONGO_INITDB_ROOT_USERNAME") }
+                    Button("RabbitMQ") { service("rabbitmq", "rabbitmq:4-management", 5672, memory: 1024, userKey: "RABBITMQ_DEFAULT_USER") }
+                    Button("NATS") { service("nats", "nats:2-alpine", 4222) }
+                    Button("Memcached") { service("memcached", "memcached:1.6-alpine", 11211) }
                     Button("Nginx") { service("web", "nginx:alpine", 80) }
-                }.fixedSize()
+                }.fixedSize().disabled(advanced || ((config?["services"] as? [String: Any])?.count ?? 0) >= 4)
             }
+            Label("External services run in disposable containers. Add up to four or define custom images in Advanced.", systemImage: "shippingbox")
+                .font(.callout).foregroundStyle(.secondary)
             if advanced || config == nil {
                 TextEditor(text: $text).font(.system(size: 12, design: .monospaced)).disableAutocorrection(true)
                 .padding(8).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
@@ -280,10 +300,13 @@ struct PipelineEditor: View {
         }
     }
 
-    private func service(_ name: String, _ image: String, _ port: Int) {
+    private func service(_ name: String, _ image: String, _ port: Int, memory: Int = 512, userKey: String? = nil) {
         update { config in
             var services = config["services"] as? [String: Any] ?? [:]
-            if services[name] == nil { services[name] = ["image": image, "port": port] }
+            guard services[name] == nil else { desk.editingError = "Remove the existing \(name) service first."; return }
+            var entry: [String: Any] = ["image": image, "port": port, "memory": memory]
+            if let userKey { entry["env"] = [userKey: "kiln"] }
+            services[name] = entry
             config["services"] = services
         }
     }

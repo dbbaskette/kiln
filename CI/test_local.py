@@ -219,6 +219,25 @@ class LocalTests(unittest.TestCase):
         with self.assertRaises(ci.Issue):
             ci.dispatch("cancel", "../", "quick")
 
+    def test_external_service_defaults_and_safe_logs(self):
+        self.config = ci.validate(dict(self.config, services=["rabbitmq", "mysql", "memcached", "nginx"]))
+        job = self.pipeline()
+        state = job.record["steps"][0]
+        self.assertEqual(state["servicePorts"], {"rabbitmq":5672, "mysql":3306, "memcached":11211, "web":80})
+        self.assertNotIn("RABBITMQ_DEFAULT_USER", json.dumps(state))
+        folder = ci.STORE/"machines"/"example"
+        folder.mkdir(parents=True)
+        (folder/"output.log").write_text("starting " + job.secret + " token=unpublished")
+        job.service_log("web","example")
+        key = job.dir.name+"/web"
+        self.assertEqual(ci.dispatch("service-log", key, "quick")["log"], "starting [hidden] token=[hidden]")
+        for suffix in ("/unknown","/../web","/../../console.log"):
+            with self.assertRaises(ci.Issue):
+                ci.dispatch("service-log",job.dir.name+suffix,"quick")
+        for invalid in (["invalid"], ["postgres", "pgvector"], [None]):
+            with self.assertRaises(ci.Issue):
+                ci.validate(dict(self.config, services=invalid))
+
     def test_disposable_database_shared_only_by_steps_that_request_it(self):
         import services
         self.config.update(services=services.ci_services(["pgvector:16"], "app", "owner"), cache=False)

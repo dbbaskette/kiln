@@ -22,7 +22,8 @@ struct CIStep: Decodable {
     var driver, cluster: String?
     var versions, serviceNames: [String]?
     var serviceImages, serviceContainers: [String: String]?
-    var startingService: String?
+    var servicePorts: [String: Int]?
+    var startingService, failedService: String?
     var trivy: Bool?
     struct Cluster: Decodable { let driver, version, namespace: String }
     var clusters: [Cluster]?

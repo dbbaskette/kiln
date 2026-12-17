@@ -40,9 +40,16 @@ struct ClusterReport: Decodable {
     let id, name, kind, state, detail: String
     let parents: [String]
     var containers: [String]?
+    var routes: [Route]?
+    var ports: [ServicePort]?
+    var members: [Member]?
+    var endpoints: [String: Bool]?
+    var podReady: Bool?
+    var warning, podIP, clusterIP: String?
     var resource: String { kind == "Ingress" ? "ingresses" : kind.lowercased() + "s" }
     var healthy: Bool {
-      ["Ready", "Running", "Normal", "Complete", "Bound", "ClusterIP"].contains(state)
+      if let podReady { return podReady }
+      return ["Ready", "Running", "Normal", "Complete", "Bound", "ClusterIP"].contains(state)
     }
   }
   struct Node: Decodable { let name, arch, version: String }
@@ -58,7 +65,7 @@ struct ClusterReport: Decodable {
     case "k8s-network": kinds = ["Ingress", "Service"]
     case "k8s-volumes": kinds = ["PersistentVolumeClaim"]
     case "k8s-events": kinds = ["Event"]
-    case "k8s-topology": kinds = ["Service", "Deployment", "ReplicaSet", "Pod"]
+    case "k8s-topology": kinds = ["Ingress", "Service", "Deployment", "ReplicaSet", "Pod"]
     default: return []
     }
     return objects.filter {
@@ -89,6 +96,7 @@ struct CloudDesk: View {
   var open: (String) -> Void
   @State private var machines = [InfraMachine]()
   @State private var namespace = "default"
+  @State private var appNamespace = "default"
   @State private var access: KubeAccess?
   @State private var focus: PodFocus?
   @State private var containerRefresh = 0
@@ -120,6 +128,7 @@ struct CloudDesk: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
+          if !manage { MapSymbol(asset:"kube", fallback:"helm", size:44).foregroundStyle(.blue) }
           VStack(alignment: .leading, spacing: 4) {
             Text(manage ? "Infrastructure" : "Kubernetes").font(
               .system(size: 27, weight: .bold, design: .rounded))
@@ -169,6 +178,7 @@ struct CloudDesk: View {
     .onChange(of: selected) { _ in
       if !preview { access = nil }
       focus = nil
+      appNamespace = "default"
       expandedWorkloads.removeAll()
     }
     .onChange(of: route) { page in
@@ -353,16 +363,29 @@ struct CloudDesk: View {
     if let active {
       machineCard(active)
       if let report, route != "k8s-containers" {
+        HStack {
         Picker(
           "Namespace",
           selection: Binding(
             get: { namespace },
             set: {
               namespace = $0
-              refresh()
+              if $0 != "kube-system" { appNamespace = $0 }
+              refreshNamespace()
             })
         ) {
           ForEach(report.namespaces, id: \.self) { Text($0).tag($0) }
+        }.frame(maxWidth: 320)
+        Spacer()
+        if report.namespaces.contains("kube-system") {
+          Picker("Namespace group",selection: Binding(get: { namespace == "kube-system" },set:{ system in
+            namespace = system ? "kube-system" : (report.namespaces.contains(appNamespace) ? appNamespace : "default")
+            refreshNamespace()
+          })) {
+            Text("Applications").tag(false)
+            Text("System").tag(true)
+          }.labelsHidden().pickerStyle(.segmented).fixedSize().help("Switch between the application namespace and kube-system")
+        }
         }
       }
       KubeAccessBar(machine: active, refresh: containerRefresh, preview: preview, access: Binding(
@@ -371,6 +394,19 @@ struct CloudDesk: View {
       )).id(active.id)
     }
     if let active, active.ready {
+      if let report, search.isEmpty, ["kubernetes","k8s-topology","k8s-network"].contains(route) {
+        KubeServiceMap(report:report,namespace:namespace,inspect:{ object,container in
+          if let container {
+            run(["k8s","logs","--id",active.id,"--pod-uid",object.id,"-c",container,"-n",namespace,selected,object.name],
+                title:"Logs · "+object.name+" / "+container)
+          } else {
+            run(["k8s","yaml",selected,object.resource,object.name,"-n",namespace],title:object.name)
+          }
+        }, focus:{ pod,container in
+          focus = PodFocus(cluster:active.id,namespace:namespace,podUID:pod.id,name:container)
+          open("k8s-containers")
+        }).id(active.id+"/"+namespace)
+      }
       Divider()
       HStack {
         // The menu remains available when the sidebar is hidden.
@@ -555,6 +591,10 @@ struct CloudDesk: View {
         + (revoke ? ["--revoke"] : []))
   }
 
+  private func refreshNamespace() {
+    report = nil
+    refresh()
+  }
   private func refresh() { run([]) }
   private func run(_ args: [String], title: String? = nil) {
     guard busy.isEmpty else { return }
@@ -571,14 +611,15 @@ struct CloudDesk: View {
           if let title, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             output = value["output"] as? String ?? ""
             inspect = title
+            return
           }
         } catch { self.error = error.localizedDescription }
       }
       do {
-        report = nil
         machines = try await InfraMachine.inventory()
         containerRefresh += 1
         if !manage && active == nil {
+          report = nil
           selected = (clusters.first(where: \.ready) ?? clusters.first)?.name ?? ""
           namespace = "default"
         }
@@ -586,8 +627,11 @@ struct CloudDesk: View {
           let data = try await CITool.invoke(
             ["k8s", "overview", selected, "-n", namespace], cli: true)
           report = try JSONDecoder().decode(ClusterReport.self, from: data)
-        }
-      } catch { self.error = error.localizedDescription }
+        } else { report = nil }
+      } catch {
+        report = nil
+        self.error = error.localizedDescription
+      }
     }
   }
   private func loadBuilds() {
