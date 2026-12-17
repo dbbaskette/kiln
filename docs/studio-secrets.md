@@ -36,7 +36,7 @@ File delivery uses standard input during startup. The file belongs to the initia
 
 Choose **Manage** to grant access for each purpose. **Development** covers the project’s environment application. **Local CI** covers its ordinary Linux checks. **Agent CI** covers managed agent checks, including Hybrid. Giving an agent permission to run a check with a credential means the code it runs can access that credential. The host agent does not receive it directly from the vault. These grants apply to the project path and purpose across future code and configuration changes. Use only trusted projects, images and branches.
 
-The Linux pipeline editor offers **Secrets** per step. Or use a mapping under a Linux step in `.kiln-ci.yml`. Save or refresh the registered pipeline after changing it.
+The Linux pipeline editor offers **Secrets** per step. Or use a mapping under a Linux step in `.kiln-ci.yml`. Preview the changed pipeline before running it.
 
 ```yaml
 steps:

@@ -35,7 +35,7 @@ Use the current client's explicit shortcuts. Claude Code uses `/kiln-hybrid`, `/
 
 For a direct request for a managed Kiln workspace use the tart-workspaces MCP tools. Call workspace_plan with the absolute project root and the requested mode (default hybrid). Only on explicit user request call workspace_start with project, request_id from the preview, and the task as prompt. Return the ID and poll workspace_status with project, run_id and wait=15 until finished. Use workspace_cancel only on request. Inspect any proposal with workspace_patch. Summarize actual checks, errors and cleanup. Do not run a second copy or do the edits yourself. If the MCP server is unavailable, tell the user to connect the client once and restart. Never downgrade managed work to ordinary local editing.
 
-Use `.kiln-ci.yml` for new repository pipelines. Keep saved plans intact. Kiln also recognizes the older pipeline filename when the new file is absent. Do not create duplicate pipelines or overwrite a failed import.
+Use `.kiln-ci.yml` for new repository pipelines. Kiln reads the file for each new run. Without it, the legacy filename and local settings remain available. Use `kiln --json ci generate` for a read-only proposal. Only write a reviewed proposal when asked, with `kiln ci generate --write --expect DIGEST`. Do not create duplicate pipelines or overwrite a failed import.
 
 An explicit task shortcut authorizes local registration for the current trusted Git root. For registration=on_start continue directly to workspace_start without a confirmation or separate add. Preview alone saves nothing. Leave a saved plan unchanged. Never register other projects or enable GitHub monitoring.
 

@@ -22,6 +22,21 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(library.pendingAccess?["test"]?.credentialID, "fixture")
     }
 
+    func testPipelineReviewAndInvalidFile() throws {
+        let payload = #"{"id":"repo","name":"Demo","path":"/tmp/Demo","text":"{}","pipelineFile":".kiln-ci.yml","revision":"123"}"#
+        var project = try JSONDecoder().decode(CIProject.self, from: Data(payload.utf8))
+        XCTAssertEqual(project.source, ".kiln-ci.yml")
+        XCTAssertTrue(project.needsWriteConfirmation)
+        project.pipelineFile = nil
+        project.generated = true
+        XCTAssertFalse(project.needsWriteConfirmation)
+        project.hasLocalPlan = true
+        XCTAssertTrue(project.needsWriteConfirmation)
+        project.pipelineError = "Fix the file"
+        XCTAssertFalse(project.supports("scan"))
+        XCTAssertEqual(project.source, "Fix the file")
+    }
+
     func testReleaseOnlyPlan() {
         let project = CIProject(id: "fixture", name: "fixture", path: "", text: #"{"steps":[{"when":"release"}]}"#)
         XCTAssertFalse(project.supports("full"))

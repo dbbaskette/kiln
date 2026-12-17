@@ -35,7 +35,8 @@ def project_for(pid):
     repo = Path(p["path"])
     ci.check(repo.resolve() == repo and ci.project_id(repo) == pid and repo.is_dir(),
              "Project moved. Register it again.")
-    return p
+    import pipelines
+    return pipelines.effective(p)
 
 
 def skill_profile(client, project_id, mode):

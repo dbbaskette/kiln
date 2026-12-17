@@ -28,7 +28,9 @@ kiln ci latest
 kiln ci artifacts
 ```
 
-A saved pipeline takes priority. Otherwise Kiln checks [pipeline files in priority order](local-ci.md#pipeline-files-and-upgrades), starting with `.kiln-ci.yml`, then detects supported layouts if neither exists. A new project is registered on its first normal run. No tests detected means supply a real pipeline or use a one-off check. Import changed settings explicitly in Local CI to replace a saved pipeline. `project add` preserves an existing plan. Scans do not require registration.
+Run `kiln --json ci generate` to review a proposed pipeline. Only `kiln ci generate --write --expect DIGEST` writes the reviewed proposal and registers it. This replaces existing checks. Use the digest from generation, then review the Git diff. Use **CI → Pipeline** in Kiln to edit existing checks.
+
+Kiln reads the [repository pipeline](local-ci.md#pipeline-files-and-upgrades) for each new job. Without a file it uses local checks or detects a supported layout. A first normal run registers the project without creating YAML. Scans do not require registration.
 
 The default mode is **full**. Quick runs the fast checks. Full adds integration checks. Release adds reviewed release steps, which may publish if the pipeline says so. Scan runs Trivy alone. The source includes tracked changes and non-ignored untracked files. A run records the source commit and working-tree fingerprint.
 

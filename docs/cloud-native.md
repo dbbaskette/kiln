@@ -137,7 +137,7 @@ Use the provided VALKEY_URL in the test process. Kiln also fills REDIS_URL for c
 
 ## A cluster per CI check
 
-Save this step in `.kiln-ci.yml`. If Kiln already has a saved plan, update that plan in Local CI as well. Preview it before execution.
+Save this step in `.kiln-ci.yml`. Preview it before execution.
 
 ```yaml
 steps:

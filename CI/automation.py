@@ -72,6 +72,10 @@ def commands():
     path(command(projects, "add", "Register detected checks once, preserving existing settings"))
     path(command(projects, "show", "Show the saved or detected project and configuration digest"))
     jobs = group("ci", "Plan and run disposable checks")
+    p = command(jobs, "generate", "Review a proposed .kiln-ci.yml without executing any checks")
+    path(p)
+    p.add_argument("--write", action="store_true", help="Write the reviewed draft and register this project")
+    p.add_argument("--expect", help="Required digest from the generation preview when writing")
     for action, desc in (
         ("plan", "Preview platforms, services and memory without registration"),
         ("run", "Run the saved or detected plan and verify cleanup"),
@@ -673,7 +677,12 @@ def start(p, args, digest):
                 if not folder.exists():
                     raise
                 result = existing(uid, digest)
-    if result["status"] in ACTIVE and args.detach:
+    return observe(result, args.detach)
+
+
+def observe(result, detach):
+    uid = result["id"]
+    if result["status"] in ACTIVE and detach:
         return dict(summary(result), accepted=True), 0
     # A foreground retry waits for its original job. It owns no guest and must
     # never cancel the running worker just because this observer disconnected.
@@ -723,6 +732,18 @@ def pipeline(args):
     import studio
 
     cmd = args.operation
+    if cmd == "ci generate":
+        import pipelines
+        import hashlib
+        draft = pipelines.draft(args.path, generate=True)
+        config = json.loads(draft["text"])
+        digest = hashlib.sha256((draft["revision"] + draft["text"]).encode()).hexdigest()
+        if args.write:
+            ci.check(args.expect == digest, "Review kiln ci generate first and supply its current --expect digest.")
+            pipelines.save(args.path, draft["revision"], config)
+        return dict(path=draft["path"], existing=draft["pipelineFile"], written=args.write,
+                    digest=digest, notes=draft["notes"],
+                    pipeline={k: v for k, v in config.items() if k not in pipelines.LOCAL}), 0
     if cmd == "ci exec":
         return one_off(args)
     if cmd == "project list":
@@ -736,6 +757,14 @@ def pipeline(args):
     if cmd == "ci artifacts":
         return studio.dispatch("artifacts", dict(project=ci.project_id(Path(args.path)))), 0
     mode = getattr(args, "mode", "full")
+    # A retry is a lookup of the original request, even after a branch change.
+    if cmd == "ci run" and args.request_id and args.expect:
+        uid = ci.identifier(args.request_id)
+        if (ci.ROOT / "runs" / uid / "run.json").is_file():
+            run = existing(uid, args.expect)
+            ci.check(run["project"] == ci.project_id(ci.project_root(args.path)) and run["mode"] == mode,
+                     "Request ID belongs to another project or mode.")
+            return observe(run, args.detach)
     p = project(args.path, mode)
     if cmd.startswith("project "):
         new = p.get("registration") == "automatic"
@@ -753,6 +782,7 @@ def pipeline(args):
     if cmd == "ci plan":
         return dict(
             ci.preview(p, mode),
+            source=p.get("pipelineFile") or ("detected" if p.get("registration") else "local"),
             project=p["id"],
             path=p["path"],
             mode=mode,

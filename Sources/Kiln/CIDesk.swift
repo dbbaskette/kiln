@@ -3,12 +3,24 @@ import SwiftUI
 
 struct CIProject: Decodable, Identifiable {
     let id, name, path, text: String
+    var pipelineFile: String?
+    var revision: String?
+    var generated: Bool?
+    var hasLocalPlan: Bool?
+    var kafkaEnvironment: [String: String]?
+    var needsWriteConfirmation: Bool {
+        pipelineFile == ".kiln-ci.yml" || (hasLocalPlan == true && generated == true)
+    }
+    var notes: [String]?
+    var pipelineError: String?
+    var source: String { pipelineError ?? pipelineFile ?? "Local only" }
     var settings: [String: Any] {
         (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
     }
     var steps: [[String: Any]] { settings["steps"] as? [[String: Any]] ?? [] }
     var scan: String { settings["security"] as? String ?? "off" }
     func supports(_ mode: String) -> Bool {
+        if pipelineError != nil { return false }
         if mode == "scan" { return true }
         if mode == "full" { return steps.contains { ($0["when"] as? String ?? "quick") != "release" } }
         return steps.contains { ($0["when"] as? String ?? "quick") == mode }
@@ -184,6 +196,7 @@ final class CIDesk: ObservableObject {
     @Published var reviewing: CIRun?
     @Published var launchPlan: RunPreview?
     @Published var editing: CIProject?
+    @Published var pipelineOpenError: String?
     @Published var editingError: String?
     @Published var saving = false
     @Published var managing = false
@@ -308,22 +321,29 @@ final class CIDesk: ObservableObject {
         panel.canChooseFiles = false
         panel.prompt = "Review checks"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        editPipeline(url.path)
+    }
+
+    func editPipeline(_ path: String, generate: Bool = false) {
         Task {
             do {
-                let data = try await CITool.invoke(["detect", url.path])
+                let data = try await CITool.invoke([generate ? "generate-pipeline" : "edit-pipeline", path])
                 editingError = nil
                 editing = try JSONDecoder().decode(CIProject.self, from: data)
-            } catch { self.error = error.localizedDescription }
+            } catch { pipelineOpenError = error.localizedDescription }
         }
     }
 
-    func save(_ path: String, text: String) {
+    func save(_ project: CIProject, config: [String: Any]) {
         guard !saving else { return }
         saving = true
         Task {
             defer { saving = false }
             do {
-                let data = try await CITool.invoke(["add", path, "stdin"], input: text)
+                guard let revision = project.revision else { throw ContainerIssue("Reopen the pipeline editor.") }
+                let request: [String: Any] = ["revision": revision, "config": config]
+                let input = try JSONSerialization.data(withJSONObject: request)
+                let data = try await CITool.invoke(["save-pipeline", project.path], input: String(decoding: input, as: UTF8.self))
                 let saved = try JSONDecoder().decode(CIProject.self, from: data)
                 editing = nil
                 await refresh()
@@ -338,7 +358,7 @@ final class CIDesk: ObservableObject {
                 do {
                     let data = try await CITool.invoke(["preview",args[1],args[2]])
                     var plan = try JSONDecoder().decode(RunPreview.self, from: data)
-                    plan.args = args
+                    plan.args = args + ["--expect", plan.digest]
                     launchPlan = plan
                 } catch { self.error = error.localizedDescription }
             }

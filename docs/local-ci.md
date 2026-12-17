@@ -2,7 +2,7 @@
 
 New to Kiln? [Run a first check and find its output](getting-started.md#runs). Use **CI → Overview** to see all jobs. Select a repository to edit its pipeline and start checks.
 
-Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **CI → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
+Choose **CI → Add Project** to review a trusted Git checkout. An existing project also offers **Generate Pipeline** in CI. Kiln reads manifests and proposes checks without running them. Saving writes `.kiln-ci.yml` in the working tree. You decide when to commit. A first [agent task](agent-workspaces.md) can still register a checkout without writing a file.
 
 ![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
 
@@ -36,17 +36,23 @@ Desktop requests run in submission order. An installation with first boot enable
 
 Use `.kiln-ci.yml` at the Git root for checks. The separate `.kiln.yml` describes a development environment, and `kiln.build.yaml` stores image build profiles. A project can use all three. [See Kiln’s own pipeline](../.kiln-ci.yml).
 
-- Normal runs use the saved pipeline on this Mac first. Renaming a file leaves that plan, its history and its grants intact.
-- For discovery or an explicit import, Kiln reads `.kiln-ci.yml` first. Older checkouts can keep `.tart-ci.yml` until all clients support the new name. With neither file present, Kiln tries project detection. A standalone scan uses only explicit policy and never registers a project.
-- If both files exist, only the Kiln file applies. A broken file, directory or symlink at the selected path stops the import. Fix the error before retrying. Kiln does not silently choose a different policy.
+- CI, Verify and agent workspaces read the current `.kiln-ci.yml` before each new run. Review changes on a new branch before granting access to secrets. History, Keychain grants and the selected Mac and Linux VM bases stay local.
+- Kiln reads `.tart-ci.yml` when the current file is absent. Saving an older pipeline creates `.kiln-ci.yml` and leaves the original untouched. Remove the legacy file from Git when all clients support the new name.
+- A project without either file can use an existing local plan or basic automatic detection. Use **Pipeline** to keep those checks and save them to the repository. **Generate Pipeline** proposes replacements from scratch.
+- A broken file, symlink or missing file after registration with a repository pipeline stops execution. Repair or restore the file. If the editor reports a concurrent change, reopen it before saving. Changed settings can reformat YAML and remove comments.
 
-Once everyone has upgraded, rename the tracked file with `git mv .tart-ci.yml .kiln-ci.yml` if the new path is free. The contents need no conversion. In **CI**, select the repository, choose **… → Import current settings from disk** and review before saving if you want to replace your local plan. Run `kiln --json ci plan --mode full` to confirm the effective checks.
+### Generate and review
+
+1. Review the stage counts and commands. Quick runs portable checks when available. Full adds tests and service integrations. Release adds local build or package commands when detected. Inspect project scripts for side effects.
+2. Check the proposed images, ports and connection variables. Kiln looks for dependencies in common manifests, Compose files and Spring test settings. A dependency can be optional. Remove unused services and add missing ones. Kafka uses private container DNS and requires a Linux container for the test step.
+3. Review Trivy (Report by default) and dependency caching. For Swift and custom VM scripts choose a clean stopped VM on this Mac. Keep literal credentials out of service settings.
+4. Choose **Create .kiln-ci.yml** or confirm **Save Changes**. Preview the result with `kiln --json ci plan --mode full`.
 
 For automation use `kiln ci`. The low-level command is now `CI/kiln_ci.py`. The former `CI/tart_ci.py` forwards to it. Use `KILN_CI_HOME` to override the local job store, `KILN_CI_BASE` for the default Mac base and `KILN_CI_SUITE` for a compatible VM runner. Nonempty Kiln variables take priority over their old `TART_CI_*` equivalents. Leave these unset for the standard installation. Tart’s own `TART_HOME` and VM disks are unchanged.
 
 ## Define a pipeline
 
-Kiln recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.kiln-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
+Kiln recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.kiln-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to reveal the file in Finder. JSON copied from the menu includes your local VM settings.
 
 ```yaml
 base: Golden Gate

@@ -215,6 +215,9 @@ def validate(config):
         check(isinstance(env, dict) and all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k)
               and isinstance(v, str) for k, v in env.items()), "Use string environment values.")
     for step in steps:
+        check(isinstance(step, dict), "Each step needs a mapping.")
+        if step.get("platform") in VM_PLATFORMS and step.get("services", True) and "kafka" in services and services["kafka"]["image"] == "apache/kafka:3.9.1":
+            raise Issue("Use a Linux container for Kafka tests. The broker advertises a private container hostname.")
         if step.get("platform") == "kubernetes":
             import kube_check
             kube_check.validate(step)
@@ -299,11 +302,11 @@ def pipeline_file(repo):
 
 
 def read_pipeline(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8") as source:
-        try:
-            return validate(parse(source.read(65537)))
-        except (Issue, UnicodeError) as error:
-            raise Issue(f"{path.name}: {error}") from error
+    import pipelines
+    try:
+        return validate(parse(pipelines.contents(path).decode()))
+    except (Issue, UnicodeError, TypeError, AttributeError, ValueError) as error:
+        raise Issue(f"{path.name}: {error}") from error
 
 
 def scan_config(repo):
@@ -316,6 +319,10 @@ def detect(repo):
     config = pipeline_file(repo)
     if config:
         return read_pipeline(config)
+    return infer(repo)
+
+
+def infer(repo):
     steps = []
     def add(name, image, run):
         steps.append(dict(name=name, image=image, run=run, platform="arm64"))
@@ -326,7 +333,8 @@ def detect(repo):
             "apt-get update -qq && apt-get install -y nodejs && pip install -r requirements-dev.txt && "
             "bash scripts/ci/check.sh \"$(command -v python3)\" /results/checks")
     else:
-        if has("package.json") and load(repo / "package.json").get("scripts", {}).get("test"):
+        import pipelines
+        if has("package.json") and json.loads(pipelines.manifest(repo, "package.json") or "{}").get("scripts", {}).get("test"):
             add("Node tests", "node:22-bookworm", ("npm ci" if has("package-lock.json") else "npm install") + " && npm test")
         if any(has(p) for p in ("pyproject.toml", "requirements.txt", "setup.py")) or (repo / "tests").is_dir() and any((repo/"tests").glob("test*.py")):
             add("Python tests", "python:3.13-bookworm",
@@ -1799,7 +1807,13 @@ def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_dig
         return result
 
 
-def dispatch(command, value, mode):
+def dispatch(command, value, mode, expected=None):
+    if command in ("edit-pipeline", "generate-pipeline", "save-pipeline"):
+        import pipelines
+        if command == "save-pipeline":
+            request = json.load(sys.stdin)
+            return pipelines.save(value, request["revision"], request["config"])
+        return pipelines.draft(value, generate=command == "generate-pipeline")
     if command == "ci-ready":
         return check_readiness(value)
     if command in ("stack", "discover"):
@@ -1899,9 +1913,8 @@ def dispatch(command, value, mode):
     if command == "status":
         if value == "activity":
             return activity_page()
-        projects = [load(p) for p in (ROOT / "projects").glob("*.json")]
-        for project in projects:
-            project["text"] = json.dumps(project["config"], indent=2, ensure_ascii=False)
+        import pipelines
+        projects = [pipelines.status(load(p)) for p in (ROOT / "projects").glob("*.json")]
         if value.isdigit():
             runs, more = windowed_runs(max(1,int(value)))
             for run in runs:
@@ -1926,10 +1939,14 @@ def dispatch(command, value, mode):
             return dict(id=project_id(repo), name=repo.name, path=str(repo), text=json.dumps(dict(steps=[dict(name="Your first test", image="alpine:3.22", run="")])))
         return project_for(repo, config)
     if command == "add":
-        repo = Path(value).resolve()
-        config = parse(sys.stdin.read()) if mode == "stdin" else detect(repo)
-        project = project_for(repo, config)
-        write(project_file(project["id"]), project)
+        import pipelines
+        repo = project_root(value)
+        if mode == "stdin":
+            check(not pipeline_file(repo), "Edit the repository pipeline instead of saving a local override.")
+            project = project_for(repo, parse(sys.stdin.read()))
+        else:
+            project = pipelines.discovered(repo)
+        write(project_file(project["id"]), pipelines.registration(project))
         return project
     if command in ("logs", "cancel", "recover", "artifacts"):
         directory = ROOT / "runs" / identifier(value)
@@ -1954,6 +1971,9 @@ def dispatch(command, value, mode):
         root = Path(value).resolve()
         value = project_id(root)
     project = dict(path=str(ROOT), config={}) if cache_scan else load(project_file(value))
+    if project and not cache_scan and command in ("run", "plan", "preview"):
+        import pipelines
+        project = pipelines.effective(project)
     if command in ("run", "plan") and mode == "scan" and root is not None:
         project_root(root)
         if not project:
@@ -1990,9 +2010,11 @@ def dispatch(command, value, mode):
         return max(items, key=lambda r: r["started"])
     if command == "plan":
         return plan(project["config"], mode)
-    if command == "preview":
-        return preview(project, mode)
-    if command == "run":
+    if command in ("preview", "run"):
+        digest = hashlib.sha256(json.dumps([value, mode, project["config"], BASE], sort_keys=True).encode()).hexdigest()
+        if command == "preview":
+            return dict(preview(project, mode), digest=digest)
+        check(not expected or expected == digest, "Pipeline changed. Preview the run again.")
         return run_project(project, value, mode, cache_scan)
     raise Issue("Unknown action.")
 
@@ -2001,14 +2023,15 @@ def main():
     sys.dont_write_bytecode=True
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="edit-pipeline generate-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
+    parser.add_argument("--expect")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         check(args.mode != "stdin" or args.command == "add", "Use stdin only with add.")
-        result = dispatch(args.command, args.value, args.mode)
+        result = dispatch(args.command, args.value, args.mode, args.expect)
         print(json.dumps(result, ensure_ascii=False))
         return int(args.command in ("workspace", "run", "scan-cache", "verify", "merge-check") and result["status"] != "Passed")
     except Exception as exc:

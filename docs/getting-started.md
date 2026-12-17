@@ -324,8 +324,8 @@ For Kubernetes tests choose the Kubernetes step, provide a relative manifest or 
 
 Test your working copy before pushing. A local run uses a disposable copy of tracked and non-ignored files. Its commands can reach the network and use explicitly granted credentials. You can leave the GitHub runner off.
 
-1. Choose **CI → Add Project**. Select the root of a trusted Git repository with at least one commit. Check the detected commands, file paths and images. Choose **Save pipeline** to keep the plan on this Mac.
-2. Under **Repositories**, choose the project. **Runs** shows history across repositories. The repository row opens its own tests and **Pipeline** settings. New projects can define checks in `.kiln-ci.yml` at the Git root.
+1. Choose **CI → Add Project**. Select the root of a trusted Git repository with at least one commit. Check the detected commands, file paths and images. Review the generated proposal and choose **Create .kiln-ci.yml**. VM base choices stay on this Mac.
+2. Under **Repositories**, choose the project. **Runs** shows history across repositories. The repository row opens its own tests and **Pipeline** settings. Use **Generate Pipeline** for a fresh proposal or **Pipeline** to edit the repository file.
 3. Use a Linux container for portable unit tests. Use a Linux VM for system services or a macOS VM for Xcode. For a VM step, select a clean, stopped base that passed **Check CI readiness**.
 4. Choose **Quick Test**. Check the guest, services and secret names in the preview, then select **Start run**. Select the run to follow the console and inspect each step.
 5. Use **Full CI** before a push. It adds the Full steps. **Release Test** adds configured release commands, which may have side effects. Read them before running. **Scan** runs Trivy separately.
@@ -348,7 +348,7 @@ For a one-off check from Terminal or a coding agent, use [ci exec with a service
 
 #### Try a pipeline that produces a report
 
-In a scratch Git repository containing a committed README.md, save this as `.kiln-ci.yml` at the root before adding the folder. If the folder is already registered, use **… → Import current settings from disk** and review before saving. Keep existing project settings unless you mean to replace them.
+In a scratch Git repository containing a committed README.md, save this as `.kiln-ci.yml` at the root before adding the folder. Kiln reads this file again for each new run. Keep existing project settings unless you mean to replace them.
 
 ```yaml
 steps:

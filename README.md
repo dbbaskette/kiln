@@ -455,7 +455,7 @@ Choose a Linux container for fast checks, a Linux VM for system services, or a m
 <details>
 <summary><strong>Try a two-step pipeline for a Node project</strong></summary>
 
-Save this as <code>.kiln-ci.yml</code> in a project with a lockfile, a test script and a build script. Review it when you add the project. For a project you already registered, reimport the configuration from its menu.
+Save this as <code>.kiln-ci.yml</code> in a project with a lockfile, a test script and a build script. Or choose **CI → Generate Pipeline** to review a suggested file and save it visually. Kiln reads the current file for each new run.
 
 ```yaml
 steps:
@@ -519,7 +519,7 @@ $kiln-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 
 1. [Install Kiln](#get-started), then sign in to [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://developers.openai.com/codex/cli/) with `claude auth login` or `codex login`.
 2. In **Agents → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
-3. Start a fresh chat in a trusted Git checkout with at least one commit. Kiln reads `.kiln-ci.yml` or detects tests on the first run. Existing projects keep their saved settings. Include the details in your command because the worker receives the task text only.
+3. Start a fresh chat in a trusted Git checkout with at least one commit. Kiln reads `.kiln-ci.yml` first. Without a file it uses local settings or detects tests. Include the details in your command because the worker receives the task text only.
 
 Ask your assistant to check or cancel a run by ID, even after reopening the chat in the same client and project. For an isolated change, open **Workspace activity → Review changes** to apply or discard the patch.
 

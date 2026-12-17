@@ -151,7 +151,7 @@ CI_PRESETS = {
     "valkey": ("valkey", CATALOG["valkey"]["image"]),
     "redis": ("redis", CATALOG["redis"]["image"]),
     **{name: (name, CATALOG[name]["image"])
-       for name in ("mysql", "mariadb", "rabbitmq", "mongodb", "nats", "memcached")},
+       for name in ("mysql", "mariadb", "rabbitmq", "mongodb", "nats", "memcached", "kafka")},
     "nginx": ("web", "nginx:alpine"),
 }
 

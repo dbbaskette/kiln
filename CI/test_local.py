@@ -143,8 +143,11 @@ class LocalTests(unittest.TestCase):
         config = self.repo / ".kiln-ci.yml"
         config.write_text("steps:\n  - name: Verify\n    image: alpine:3.22\n    run: echo test\n")
         ci.dispatch("add", str(self.repo), "quick")
+        config.write_text(config.read_text().replace("Verify", "Updated"))
+        self.assertEqual(ci.dispatch("plan", str(self.repo), "quick")[0]["name"], "Updated")
         config.write_text("steps: []")
-        self.assertEqual(ci.dispatch("plan", str(self.repo), "quick")[0]["name"], "Verify")
+        with self.assertRaises(ci.Issue):
+            ci.dispatch("plan", str(self.repo), "quick")
         with self.assertRaises(ci.Issue):
             ci.detect(self.repo)
 

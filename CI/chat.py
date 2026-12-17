@@ -65,7 +65,8 @@ def project_at(root, *, discover=False):
             ci.git(path, "rev-parse", "--verify", "HEAD^{commit}")
         except sp.CalledProcessError as exc:
             raise ci.Issue("Choose the root of a trusted Git checkout with at least one commit.") from exc
-        project = ci.project_for(path, ci.detect(path))
+        import pipelines
+        project = pipelines.discovered(path)
         project["registration"] = "automatic"
         return project
     project = work.project_for(pid)
@@ -78,12 +79,15 @@ def register_new(project):
     target = ci.project_file(project["id"])
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=target.parent, mode="w") as f:
-        json.dump({k: v for k, v in project.items() if k != "registration"}, f)
+        import pipelines
+        json.dump(pipelines.registration(project), f)
         f.flush()
         try:
             os.link(f.name, target)
         except FileExistsError:
-            current = work.project_for(project["id"])
+            current = ci.load(target)
+            if current.get("pipelineFile"):
+                current = pipelines.effective(current)
             ci.check(fingerprint(current) == fingerprint(project), "Project changed. Preview again before starting.")
 
 

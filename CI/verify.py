@@ -721,7 +721,10 @@ def dispatch(command, value, *, request=None):
     if command == "verify-settings":
         return settings(pid, json.load(os.sys.stdin))
     project = ci.load(ci.project_file(pid))
-    if not project:
+    if project:
+        import pipelines
+        project = pipelines.effective(project)
+    else:
         ci.check(value and path.is_dir(), "Choose a trusted Git checkout.")
         try:
             config = ci.detect(path)
