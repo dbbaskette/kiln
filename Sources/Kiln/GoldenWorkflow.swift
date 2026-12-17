@@ -311,7 +311,9 @@ extension GoldenVault {
                   let steps = config["steps"] as? [[String: Any]] else {
                 throw PCError("Cannot verify dependencies in \(path.lastPathComponent).")
             }
-            let mac = config["base"] as? String ?? ProcessInfo.processInfo.environment["TART_CI_BASE"] ?? fallback
+            let env = ProcessInfo.processInfo.environment
+            let mac = config["base"] as? String ?? [env["KILN_CI_BASE"], env["TART_CI_BASE"]]
+                .compactMap { $0 }.first { !$0.isEmpty } ?? fallback
             let linux = config["linuxBase"] as? String ?? "Ubuntu Server"
             let dependent = steps.contains { step in
                 switch step["platform"] as? String {

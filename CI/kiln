@@ -9,9 +9,12 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
 # A source checkout can use the installed signed helper until an app is built.
 if (here.parent / "Package.swift").is_file():
-    helper = Path("/Applications/Kiln.app/Contents/MacOS/TartContainers")
-    if helper.is_file():
-        os.environ.setdefault("TART_CONTAINER_HELPER", str(helper))
+    binaries = Path("/Applications/Kiln.app/Contents/MacOS")
+    if not (os.environ.get("KILN_CONTAINER_HELPER") or os.environ.get("TART_CONTAINER_HELPER")):
+        for name in ("KilnContainers", "TartContainers"):
+            if (binaries / name).is_file():
+                os.environ["KILN_CONTAINER_HELPER"] = str(binaries / name)
+                break
 os.umask(0o077)
 from automation import main
 

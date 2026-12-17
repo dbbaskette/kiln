@@ -95,6 +95,16 @@ struct SecretUse: Codable {
     }
 }
 
+// New builds use Kiln names. Permit existing workers only with the same
+// run-specific prefix and strict Tart runner suffix.
+enum BuildWorker {
+    static func matches(_ vm: String, run: String) -> Bool {
+        guard run.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil else { return false }
+        let pattern = #"\A(?:kiln|tart)-ci-\#(run.prefix(10))-test-[0-9]+-[0-9]+-[a-f0-9]{8}\z"#
+        return vm.range(of: pattern, options: .regularExpression) != nil
+    }
+}
+
 // ACLs are stored with the Keychain item. A project may request a reference, never grant one.
 struct SecretVault {
     var service = "dev.local.tartstudio.workload-secret"
@@ -250,7 +260,7 @@ extension ContainerSpec {
             as? [String: Any]
         guard let record, record["id"] as? String == context.run, record["project"] as? String == context.project,
             let path = record["path"] as? String,
-            // tart_ci.project_id uses the first 32 hexadecimal characters.
+            // kiln_ci.project_id uses the first 32 hexadecimal characters.
             SHA256.hash(data: Data(path.utf8)).prefix(16).map({ String(format: "%02x", $0) }).joined()
                 == context.project,
             (record["owned"] as? [String])?.contains(id.uuidString) == true,

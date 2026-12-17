@@ -52,7 +52,7 @@ The registry reuses `~/TartRegistry/data`. Stop any older registry using that fo
 
 ## Build and runtime sources
 
-The macOS 13 library target launches a separate signed executable built for macOS 26. [TartContainers](../ContainerEngine/Package.swift) links [Apple Containerization 0.60.0](https://github.com/apple/containerization/tree/0.60.0) directly. Only this helper gets the virtualization entitlement. Each workload has a separate helper process. A lock protects its disk and a second lock serializes changes to the image store.
+The macOS 13 library target launches a separate signed executable built for macOS 26. [KilnContainers](../ContainerEngine/Package.swift) links [Apple Containerization 0.60.0](https://github.com/apple/containerization/tree/0.60.0) directly. Only this helper gets the virtualization entitlement. Each workload has a separate helper process. A lock protects its disk and a second lock serializes changes to the image store.
 
 [The resource script](../scripts/container-resources.sh) checks SHA-256 hashes before packaging the following runtime files.
 
@@ -70,10 +70,10 @@ Build the app before the live tests. The Intel probe requires Rosetta on the hos
 ```sh
 test_root="$(mktemp -d /private/tmp/tart-live.XXXXXX)"
 TART_TEST_CONTAINERS=1 TART_CONTAINER_HOME="$test_root" \
-  TART_CONTAINER_HELPER="$PWD/dist/Kiln.app/Contents/MacOS/TartContainers" \
+  KILN_CONTAINER_HELPER="$PWD/dist/Kiln.app/Contents/MacOS/KilnContainers" \
   swift test --filter ContainerTests
 ```
 
-To test LAN access on a trusted network, add `KILN_TEST_LAN=1` to the environment above and select `--filter ContainerTests.testLiveNetworkAccess`. This briefly publishes two ports serving a fixed response from a Python container. A second container checks those ports and verifies that a third, private port stays local. macOS may ask to allow incoming connections for TartContainers.
+To test LAN access on a trusted network, add `KILN_TEST_LAN=1` to the environment above and select `--filter ContainerTests.testLiveNetworkAccess`. This briefly publishes two ports serving a fixed response from a Python container. A second container checks those ports and verifies that a third, private port stays local. macOS may ask to allow incoming connections for KilnContainers.
 
 The tests stop their workloads and leave the disposable image store and registry at `$test_root` for inspection. Remove that test directory when finished.

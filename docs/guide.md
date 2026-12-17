@@ -1,6 +1,8 @@
 # Kiln illustrated manual
 
-[Open the 55-page PDF](../output/pdf/Kiln-User-Guide.pdf) · [Download the PDF](https://raw.githubusercontent.com/dbbaskette/kiln/main/output/pdf/Kiln-User-Guide.pdf)
+**[Getting started with Kiln](getting-started.md)** walks you through each tool and tells you what to check when you finish. The PDF groups complete workflows by capability, starting with VMs, containers and local CI.
+
+[Open the 38-page user manual](../output/pdf/Kiln-User-Guide.pdf) · [Download the PDF](https://raw.githubusercontent.com/dbbaskette/kiln/main/output/pdf/Kiln-User-Guide.pdf)
 
 **Start with the task you want to do.** The pictures show Kiln’s native views with example data. The VM names, job results and package findings are examples. Some older screenshots use previous labels.
 
@@ -100,6 +102,10 @@ Create a container from the image. Set its name, command, CPU, memory, mounts an
 
 Kiln can manage the local OCI registry. Quitting Kiln can stop its process. Published images persist in its data directory. A local pulled image, a registry tag and a running container have different lifetimes. [Container runtime and registry guide](containers.md)
 
+### Build your own image
+
+In **Containers → Builds**, choose **Build Image**. Select a Git checkout and set the source, builder, private inputs and output. Save a profile to reuse it from Terminal. Build history shows versions, elapsed time, cleanup and scan findings. [Build a local image and share settings with the CLI](image-builder.md).
+
 ## Stacks
 
 Open **Stacks → Templates** for an example or **Open project** for a trusted Compose file. Review the plan before starting it. Check each image, VM base, published port, writable directory and resource estimate. Resolve unsupported Compose options instead of assuming Docker behavior. Kiln extensions can include VMs alongside containers.
@@ -110,15 +116,17 @@ Start the stack, inspect its nodes, run the test and stop it as a unit. For CI, 
 
 ## Projects and Local CI
 
+**[Follow a first run from a Git folder to a report in Finder](getting-started.md#local-ci)**. Open **Help → Kiln Guide** for the same steps in Kiln. For repository checks, use [`.kiln-ci.yml`](local-ci.md#pipeline-files-and-upgrades).
+
 Choose **Projects** and add a Git folder. Check the detected pipeline before saving. The Dashboard summarizes activity and offers shortcuts. Select the repository before using its project-specific pages.
 
 ![Project dashboard](images/dashboard.png)
 
-Use **Local CI → Edit pipeline** to choose the environment per step. Quick runs fast checks. Full includes quick steps plus integration checks. Release includes the earlier levels and explicit packaging steps. Set Trivy policy, add services, review the plan and start. Tests use a snapshot of tracked and non-ignored files. Changes made to the guest copy do not edit the checkout.
+Select the repository under **Projects → Repositories**, then choose **Pipeline** to choose the environment per step. Quick runs fast checks. Full includes quick steps plus integration checks. Release includes the earlier levels and explicit packaging steps. Set Trivy policy, add services, review the plan and start. Tests use a snapshot of tracked and non-ignored files. Changes made to the guest copy do not edit the checkout.
 
 ![Edit a pipeline with separate Linux and macOS bases](images/pipeline.png)
 
-To drive checks from Terminal or a coding agent, use **Local CI → … → Copy CLI Command**. Preview the plan, run it and use the returned ID to wait for cleanup or collect artifacts. [Automate Kiln](cli.md).
+To drive checks from Terminal or a coding agent, use **Projects → your repository → … → Copy CLI Command**. Preview the plan, run it and use the returned ID to wait for cleanup or collect artifacts. [Automate Kiln](cli.md).
 
 Select a run to follow step status, logs, timing and cleanup. **Cancel** requests cleanup. A failed check and a failed cleanup are different problems. Handle a leftover worker before retrying. Use **Reproduce failure** when a saved source snapshot is available. **Checkpoints** stores project state, separately from VM checkpoints.
 

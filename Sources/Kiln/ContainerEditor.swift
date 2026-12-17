@@ -175,7 +175,7 @@ struct ContainerEditor: View {
             }
             ForwardEditor(ports: $spec.ports, enabled: spec.network)
             if spec.ports.contains(where: { $0.scope != .mac }) {
-                Text("macOS may ask to allow incoming connections for TartContainers. Sharing continues after Kiln quits until you stop this container.")
+                Text("macOS may ask to allow incoming connections for KilnContainers. Sharing continues after Kiln quits until you stop this container.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.padding(16).modifier(LibraryGlassSurface())

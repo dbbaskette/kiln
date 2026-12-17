@@ -8,7 +8,7 @@ import subprocess as sp
 import uuid
 import time
 
-import tart_ci as ci
+import kiln_ci as ci
 import lab
 import workspace
 

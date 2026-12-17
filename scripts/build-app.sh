@@ -19,21 +19,25 @@ bin_dir="$(swift build --disable-sandbox --scratch-path .build -c release --show
 app_dir="$project_dir/dist/Kiln.app"
 mkdir -p "$app_dir/Contents/MacOS"
 mkdir -p "$app_dir/Contents/Resources"
+# Do not ship obsolete executables when refreshing an older staging directory.
+rm -f "$app_dir/Contents/MacOS/TartContainers" "$app_dir/Contents/MacOS/TartRegistryRelay" \
+    "$app_dir/Contents/Resources/CI/tart-test-vm.sh"
+cp docs/getting-started.md "$app_dir/Contents/Resources/"
 cp "$bin_dir/Kiln" "$app_dir/Contents/MacOS/Kiln"
 cp "$bin_dir/KilnMCPKey" "$app_dir/Contents/MacOS/KilnMCPKey"
-cp "$bin_dir/TartRegistryRelay" "$app_dir/Contents/MacOS/TartRegistryRelay"
+cp "$bin_dir/KilnRegistryRelay" "$app_dir/Contents/MacOS/KilnRegistryRelay"
 bash scripts/container-resources.sh "$app_dir/Contents/Resources/Linux"
-cp "$engine_bin/TartContainers" "$app_dir/Contents/MacOS/TartContainers"
+cp "$engine_bin/KilnContainers" "$app_dir/Contents/MacOS/KilnContainers"
 ci_dir="$app_dir/Contents/Resources/CI"
 mkdir -p "$ci_dir/Runner"
-cp CI/tart-test-vm.sh CI/ubuntu_quick.py CI/storage.py CI/guest_storage.py CI/discovery.py CI/kit.py CI/compose.py CI/stacks.py CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/connect.sh CI/relay.sh CI/mcp_remote.py CI/tart_ci.py CI/packages.py CI/shared.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
+cp CI/kiln-test-vm.sh CI/ubuntu_quick.py CI/storage.py CI/guest_storage.py CI/discovery.py CI/kit.py CI/compose.py CI/stacks.py CI/investigate.py CI/hub.py CI/lab.py CI/guest.py CI/guesthost.py CI/connect.sh CI/relay.sh CI/mcp_remote.py CI/kiln_ci.py CI/tart_ci.py CI/packages.py CI/shared.py CI/security.py CI/verify.py CI/studio.py CI/network.py CI/workspace.py CI/chat.py CI/connect.py skills/command.md skills/verify.md "$ci_dir/"
 cp CI/kiln CI/automation.py CI/builder.py CI/build_profiles.py CI/builder_setup.py CI/builder-guest.sh CI/builder-setup.sh "$ci_dir/"
 cp skills/kiln-scan/SKILL.md "$ci_dir/scan.md"
 cp skills/kiln/SKILL.md "$ci_dir/"
 cp CI/Runner/*.py "$ci_dir/Runner/"
 cp -R CI/Runner/profiles "$ci_dir/Runner/"
 # Icon Composer provides layered appearances plus an .icns fallback for older macOS.
-icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/tart-icon.XXXXXX")"
+icon_build_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/kiln-icon.XXXXXX")"
 trap 'rm -rf "$icon_build_dir"' EXIT
 (cd / && xcrun actool --compile "$icon_build_dir" --platform macosx \
   --minimum-deployment-target 13.0 --app-icon KilnIcon \
@@ -57,8 +61,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.9.0</string>
-  <key>CFBundleVersion</key><string>49</string>
+  <key>CFBundleShortVersionString</key><string>2.9.1</string>
+  <key>CFBundleVersion</key><string>50</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>

@@ -68,8 +68,8 @@ enum SkillMount {
         guard let resources else { throw ContainerIssue("Missing skill verifier.") }
         let task = Process(), input = Pipe(), output = Pipe()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        task.arguments = ["-I", "-B", resources.appendingPathComponent("CI/tart_ci.py").path, "discover", "mount"]
-        task.environment = ["PATH": "/usr/bin:/bin", "TART_CI_HOME": root.path]
+        task.arguments = ["-I", "-B", resources.appendingPathComponent("CI/kiln_ci.py").path, "discover", "mount"]
+        task.environment = ["PATH": "/usr/bin:/bin", "KILN_CI_HOME": root.path]
         task.standardInput = input
         task.standardOutput = output
         task.standardError = output
@@ -173,7 +173,7 @@ final class ToolBridge: @unchecked Sendable {
                     let output = Pipe()
                     p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
                     p.arguments = ["-I", "-B", broker.path, "serve"]
-                    p.environment = ["TART_CI_HOME": root.path, "PATH": "/usr/bin:/bin"]
+                    p.environment = ["KILN_CI_HOME": root.path, "PATH": "/usr/bin:/bin"]
                     p.standardInput = input
                     p.standardOutput = output
                     p.standardError = FileHandle.nullDevice
@@ -250,7 +250,7 @@ final class ToolBridge: @unchecked Sendable {
         let output = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         p.arguments = ["-I", "-B", broker.path]
-        p.environment = ["TART_CI_HOME": root.path, "PATH": "/usr/bin:/bin"]
+        p.environment = ["KILN_CI_HOME": root.path, "PATH": "/usr/bin:/bin"]
         p.standardInput = input
         p.standardOutput = output
         p.standardError = FileHandle.nullDevice

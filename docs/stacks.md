@@ -101,7 +101,7 @@ kiln stack restore --path "$PWD" --snapshot SNAPSHOT_ID
 
 ### Run from a saved pipeline
 
-Choose **Pipeline → Add step → Compose integration check** or add a step in .tart-ci.yml.
+Choose **Pipeline → Add step → Compose integration check** or add a step in `.kiln-ci.yml`.
 
 ~~~yaml
 steps:

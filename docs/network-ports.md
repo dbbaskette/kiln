@@ -34,5 +34,5 @@ The Mac port must be unique. Kiln reserves `5001` for the private OCI registry. 
 
 - Test the localhost link on the Mac first. The service inside the guest must listen on its network address or `0.0.0.0`. A server bound only to the guest’s own `127.0.0.1` cannot receive forwarded requests.
 - Use the shared IP on the other device. The lock marks a Mac-only address. **Shared only** filters out private addresses. The list shows configured listeners, so a link can appear before the app finishes starting.
-- Check for a macOS incoming-connections prompt for the process serving the port, such as **TartContainers**. Keep the firewall enabled. Guest Wi-Fi client isolation or a VPN can also prevent device-to-device access.
+- Check for a macOS incoming-connections prompt for the process serving the port, such as **KilnContainers**. Keep the firewall enabled. Guest Wi-Fi client isolation or a VPN can also prevent device-to-device access.
 - After an address change, check the selected network and restart the workload. Kiln resolves the chosen interfaces at launch. A missing interface causes a startup error. A bridged VM may also be reachable at its own IP independently of Kiln’s port list.

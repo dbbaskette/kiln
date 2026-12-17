@@ -652,7 +652,7 @@ KILN_GRADLE"""]
 
 
 def start(root, peer, directory, kinds):
-    import tart_ci as ci
+    import kiln_ci as ci
     gateway = Gateway(root, ci.Relay.bridge(peer), peer)
     try:
         tmp = directory/"setup.tmp"

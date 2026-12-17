@@ -76,6 +76,7 @@ struct StudioProjectPicker: View {
                     get: { desk.studioProject?.id ?? "" },
                     set: {
                         desk.studioID = $0
+                        desk.artifactRunID = nil
                         desk.reportID = nil
                         desk.error = nil
                     })

@@ -1,5 +1,7 @@
 # Local CI in Kiln
 
+New to Kiln? [Run a first check and find its output](getting-started.md#local-ci). Use **Projects → Local CI** to see all jobs. Select a repository to edit its pipeline and start checks.
+
 Your first [agent task](agent-workspaces.md) automatically registers its trusted Git checkout and saves the detected pipeline. To configure a project manually, use **Projects → Add Project**. Review the detected commands, choose a clean stopped base for Mac checks, and save. The app keeps the plan on this Mac. It never commits your settings, registers the repository with GitHub or starts a job just because you opened a folder.
 
 ![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
@@ -30,9 +32,21 @@ Desktop requests run in submission order. An installation with first boot enable
 
 [Kiln Verify](studio-verify.md) adds a full run with a Trivy report, optional independent review and visual or performance checks. Ordinary Quick, Full and Release runs retain eligible failed source snapshots locally for seven days by default. Review **Resources** to disable retention before testing sensitive projects. Explicit checkpoints persist separately. **Reproduce** tests the saved inputs. A new ordinary run captures current files. Long-running development environments have a separate lease and count against the Linux memory budget.
 
+## Pipeline files and upgrades
+
+Use `.kiln-ci.yml` at the Git root for checks. The separate `.kiln.yml` describes a development environment, and `kiln.build.yaml` stores image build profiles. A project can use all three. [See Kiln’s own pipeline](../.kiln-ci.yml).
+
+- Normal runs use the saved pipeline on this Mac first. Renaming a file leaves that plan, its history and its grants intact.
+- For discovery or an explicit import, Kiln reads `.kiln-ci.yml` first. Older checkouts can keep `.tart-ci.yml` until all clients support the new name. With neither file present, Kiln tries project detection. A standalone scan uses only explicit policy and never registers a project.
+- If both files exist, only the Kiln file applies. A broken file, directory or symlink at the selected path stops the import. Fix the error before retrying. Kiln does not silently choose a different policy.
+
+Once everyone has upgraded, rename the tracked file with `git mv .tart-ci.yml .kiln-ci.yml` if the new path is free. The contents need no conversion. In **Projects**, select the repository, choose **… → Import current settings from disk** and review before saving if you want to replace your local plan. Run `kiln --json ci plan --mode full` to confirm the effective checks.
+
+For automation use `kiln ci`. The low-level command is now `CI/kiln_ci.py`. The former `CI/tart_ci.py` forwards to it. Use `KILN_CI_HOME` to override the local job store, `KILN_CI_BASE` for the default Mac base and `KILN_CI_SUITE` for a compatible VM runner. Nonempty Kiln variables take priority over their old `TART_CI_*` equivalents. Leave these unset for the standard installation. Tart’s own `TART_HOME` and VM disks are unchanged.
+
 ## Define a pipeline
 
-Kiln recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.tart-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
+Kiln recognizes common Node, Python, Go, Rust, Gradle, Maven, SwiftPM and guest-script layouts. Review any suggested commands. A repository can supply a `.kiln-ci.yml` file. JSON works too. Use **Pipeline** to edit checks, service presets, scanning and caching. **Advanced** exposes commands, image tags, memory, CPU and artifact paths. The base, security policy and cache switch are controlled by the fields above the editor. Use the project menu to copy the complete JSON or reimport after changing the file. Local edits to the stored plan survive a branch switch.
 
 ```yaml
 base: Golden Gate
@@ -75,7 +89,7 @@ artifacts:
 Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 applications via Rosetta. A VM step accepts either a shell command in `run` or a path in `guest`. A guest script uses the shared suite's read-only source and writable results mounts and writes PASS to `result.txt` on success. Mac resources come from the base. Each step gets a fresh guest and a fresh copy of source, so install dependencies in each step. For a build and test that need the same directory, use a single multiline shell command. Standard shell exit status applies. Use explicit checks for pipelines and background processes.
 
 - Linux container checks require the bundled engine on Apple silicon, macOS 26+, an image with `/bin/sh`, and common shell utilities. Each has a disposable 4 GiB sparse disk. Use `$CI_RESULTS` for reports and large outputs. The sidebar hides CI-owned containers to prevent accidental edits.
-- VM checks use the bundled runner adapted from macos-test-suite. They require Tart, Node.js and a stopped base with a working guest agent. Set TART_CI_SUITE only for a compatible custom runner. See [guest setup and clone lifecycle](ci-images.md).
+- VM checks use the bundled runner adapted from macos-test-suite. They require Tart, Node.js and a stopped base with a working guest agent. Set KILN_CI_SUITE only for a compatible custom runner. See [guest setup and clone lifecycle](ci-images.md).
 - Jobs have network access. Use trusted repositories and images, synthetic data, and bases without personal sign-ins. Services start on first use, persist through the run and stop during cleanup. Put `services: false` on steps that do not need them. A TCP listener must respond before the step starts. Check application-level readiness in your test if necessary.
 - Use `WEB_HOST` and `WEB_PORT` for a service named web, or the corresponding uppercase name for any other service. Each client gets a temporary port bound to its VM network bridge. The relay accepts traffic from that guest IP. No LAN port is published. This does not isolate a guest from the rest of your network.
 - The postgres preset supplies `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and a generated `PGPASSWORD`. Redis uses `REDIS_HOST`, `REDIS_PORT` and a generated `REDIS_PASSWORD` with the default command. Service `env` accepts a string map and `command` accepts an argument array. Never save production credentials in pipeline files.
@@ -169,7 +183,7 @@ kiln --json run list
 
 A preview saves nothing. A normal run saves newly detected checks without overwriting existing settings. Local plans, logs and results live in `~/Library/Application Support/Tart Library/CI`. These actions do not require GitHub credentials.
 
-Existing scripts can still set `ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"` to use the lower-level commands referenced above.
+For lower-level scripts, set `ci="/Applications/Kiln.app/Contents/Resources/CI/kiln_ci.py"` before using the examples above.
 
 ## Optional GitHub runner service
 

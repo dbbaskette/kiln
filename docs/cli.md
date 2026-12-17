@@ -4,7 +4,7 @@ Run Kiln from a terminal, Codex, Claude Code or a harness that can launch a subp
 
 ## Get the command
 
-In **Projects → Local CI → … → Copy CLI Command**, select a command for the current checkout. The copied command includes the full path to the bundled CLI. For shorter commands in a terminal with this build installed, use
+In **Projects → your repository → … → Copy CLI Command**, select a command for the current checkout. The copied command includes the full path to the bundled CLI. For shorter commands in a terminal with this build installed, use
 
 ```sh
 export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
@@ -13,7 +13,7 @@ kiln --json schema
 kiln ci run --help
 ```
 
-From the source tree use `./CI/kiln`. The CLI uses macOS system Python 3.9 or newer and Git. For Linux containers the signed TartContainers helper must be available. Source builds can use the installed helper or set `TART_CONTAINER_HELPER` to its absolute path. VM jobs need Tart, Node.js, a stopped test base and a working guest agent. See [CI-ready images](ci-images.md). The bundled CLI resolves symlinks to find its resources.
+From the source tree use `./CI/kiln`. The CLI uses macOS system Python 3.9 or newer and Git. For Linux containers the signed KilnContainers helper must be available. Source builds can use the installed helper or set `KILN_CONTAINER_HELPER` to its absolute path. VM jobs need Tart, Node.js, a stopped test base and a working guest agent. See [CI-ready images](ci-images.md). The bundled CLI resolves symlinks to find its resources.
 
 ## Run a pipeline
 
@@ -26,7 +26,7 @@ kiln ci latest
 kiln ci artifacts
 ```
 
-A saved pipeline takes priority. Otherwise Kiln reads `.tart-ci.yml` or detects supported test layouts. A new project is registered on its first normal run. No tests detected means supply a real pipeline or use a one-off check. Import changed settings explicitly in Local CI to replace a saved pipeline. `project add` preserves an existing plan. Scans do not require registration.
+A saved pipeline takes priority. Otherwise Kiln checks [pipeline files in priority order](local-ci.md#pipeline-files-and-upgrades), starting with `.kiln-ci.yml`, then detects supported layouts if neither exists. A new project is registered on its first normal run. No tests detected means supply a real pipeline or use a one-off check. Import changed settings explicitly in Local CI to replace a saved pipeline. `project add` preserves an existing plan. Scans do not require registration.
 
 The default mode is **full**. Quick runs the fast checks. Full adds integration checks. Release adds reviewed release steps, which may publish if the pipeline says so. Scan runs Trivy alone. The source includes tracked changes and non-ignored untracked files. A run records the source commit and working-tree fingerprint.
 

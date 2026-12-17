@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-import tart_ci as ci
+import kiln_ci as ci
 import test_local
 import workspace as w
 

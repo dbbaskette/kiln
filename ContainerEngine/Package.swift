@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "TartContainers",
+    name: "KilnContainers",
     platforms: [.macOS(.v26)],
     dependencies: [
         .package(url: "https://github.com/apple/containerization.git", exact: "0.60.0")
     ],
     targets: [
-        .executableTarget(name: "TartContainers", dependencies: [
+        .executableTarget(name: "KilnContainers", dependencies: [
             .product(name: "Containerization", package: "containerization"),
             .product(name: "ContainerizationExtras", package: "containerization"),
             .product(name: "ContainerizationOS", package: "containerization"),

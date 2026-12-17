@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import test_local
 import studio
-import tart_ci as ci
+import kiln_ci as ci
 
 
 class StudioTests(unittest.TestCase):

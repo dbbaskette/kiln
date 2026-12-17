@@ -226,7 +226,21 @@ struct StackDesk: View {
                         if !path.isEmpty {
                             settings
                             if let plan { preview(plan) }
-                        } else { templates }
+                        } else if active.isEmpty {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Text("Start a stack").font(.title2.bold())
+                                Text("Use Open project for an existing Compose file. Preview services, ports and shared folders before starting.")
+                                Divider()
+                                Text("No Compose file yet?").font(.headline)
+                                Text("Try Integration check to run a web server and a test client. The stack stops when the check finishes.")
+                                    .foregroundStyle(.secondary)
+                                HStack {
+                                    Button("Browse templates") { desk.select("templates") }.buttonStyle(CIActionStyle())
+                                    Button("Build visually…") { choose(.web, visual: true) }
+                                    Button("Analyze project…") { desk.select("kits") }
+                                }
+                            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         let previous = desk.snapshot.runs.filter { !$0.active && $0.mode == "stack" }
                         if !previous.isEmpty {
                             Text("Recent stacks").font(.headline)
@@ -255,6 +269,9 @@ struct StackDesk: View {
                 invalidate()
             }
             if !path.isEmpty && !templatePage && !desk.preview { refresh() }
+        }
+        .onChange(of: templatePage) { showingTemplates in
+            if !showingTemplates && !editing && !path.isEmpty && plan == nil && !busy && !desk.preview { refresh() }
         }
         .onChange(of: active.flatMap { $0.steps.compactMap(\.vm) }) { _ in store.refreshLocalState() }
         .sheet(isPresented: $editing) { editor }

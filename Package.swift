@@ -7,11 +7,11 @@ let package = Package(
     products: [
         .executable(name: "Kiln", targets: ["Kiln"]),
         .executable(name: "KilnMCPKey", targets: ["KilnMCPKey"]),
-        .executable(name: "TartRegistryRelay", targets: ["TartRegistryRelay"])
+        .executable(name: "KilnRegistryRelay", targets: ["KilnRegistryRelay"])
     ],
     targets: [
         .executableTarget(name: "Kiln"),
-        .executableTarget(name: "TartRegistryRelay"),
+        .executableTarget(name: "KilnRegistryRelay"),
         .executableTarget(name: "KilnMCPKey"),
         .testTarget(name: "KilnTests", dependencies: ["Kiln"])
     ]

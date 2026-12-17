@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import packages
-import tart_ci as ci
+import kiln_ci as ci
 
 
 class PackageTests(unittest.TestCase):

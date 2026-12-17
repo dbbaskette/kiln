@@ -20,7 +20,7 @@ struct ContainerSidebar: View {
         let visible = desk.matches(desk.page != .workloads ? "" : search)
         VStack(spacing: 0) {
             if visible.isEmpty {
-                Text(search.isEmpty ? "Choose a starter to create a container." : "No matching containers.")
+                Text(desk.page != .workloads ? "No saved containers." : search.isEmpty ? "Choose a starter to create a container." : "No matching containers.")
                     .font(.callout).foregroundStyle(.secondary).padding()
                 Spacer()
             } else {
@@ -62,7 +62,7 @@ struct ContainerSidebar: View {
                     Spacer()
                     if desk.building { ProgressView().controlSize(.small) }
                 }.padding(10).background(desk.page == .builds ? LibraryTheme.berry.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-            }.buttonStyle(.plain).padding(.horizontal, 8).disabled(preview)
+            }.buttonStyle(.plain).padding(.horizontal, 8).accessibilityAddTraits(desk.page == .builds ? .isSelected : [])
             Button { desk.showImages = true } label: {
                 HStack {
                     Label("Container images", systemImage: "square.stack.3d.up")
@@ -70,7 +70,7 @@ struct ContainerSidebar: View {
                     Text("\(desk.images.count)").monospacedDigit()
                 }.padding(10).background(desk.showImages ? LibraryTheme.berry.opacity(0.12) : Color.clear,
                                           in: RoundedRectangle(cornerRadius: 10))
-            }.buttonStyle(.plain).padding(8)
+            }.buttonStyle(.plain).padding(8).accessibilityAddTraits(desk.showImages ? .isSelected : [])
         }
     }
 }
@@ -118,8 +118,8 @@ struct ContainerWorkspace: View {
                     if let operation = desk.operation {
                         HStack { ProgressView().controlSize(.small); Text(operation).lineLimit(1) }
                     }
-                    if desk.page == .builds, !preview {
-                        ImageBuildHistory(desk: desk, query: search) { previous in
+                    if desk.page == .builds {
+                        ImageBuildHistory(desk: desk, query: search, preview: preview) { previous in
                             rebuild = previous
                             showBuilder = true
                         }
@@ -145,6 +145,7 @@ struct ContainerWorkspace: View {
         .onChange(of: desk.matches(search).map(\.id)) { _ in desk.reconcileSelection(search) }
         .onChange(of: desk.selection) { _ in desk.reconcileSelection(search) }
         .onChange(of: search) { _ in desk.reconcileSelection(search) }
+        .onChange(of: desk.page) { _ in desk.reconcileSelection("") }
         .task(id: desk.selection) {
             guard !preview, let id = desk.selection else { log = sampleLog; return }
             log = ""
@@ -179,6 +180,11 @@ struct ContainerWorkspace: View {
             Text(change.current == change.latest ? "Your pinned image is current." :
                  "Current \(change.current)\nDownloaded \(change.latest)\nReview a new disk without copying ports, secrets, environment or mounts. Keep the original for rollback.")
         }
+        .onChange(of: desk.buildRequest) { _ in
+            guard desk.page == .builds, !preview else { return }
+            rebuild = nil
+            showBuilder = true
+        }
         .sheet(isPresented: $showBuilder) { ImageBuilderSheet(desk: desk, previous: rebuild) }
         .sheet(item: $desk.editor) { spec in ContainerEditor(desk: desk, initial: spec) }
         .alert("Container operation failed", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
@@ -207,7 +213,7 @@ struct ContainerWorkspace: View {
             Picker("View", selection: $desk.page) {
                 Label("Workloads", systemImage: "cube").tag(ContainerDesk.Page.workloads)
                 Label("Images", systemImage: "shippingbox").tag(ContainerDesk.Page.images)
-                if !preview { Label("Builds", systemImage: "hammer").tag(ContainerDesk.Page.builds) }
+                Label("Builds", systemImage: "hammer").tag(ContainerDesk.Page.builds)
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
         }
     }
@@ -248,7 +254,7 @@ struct ContainerWorkspace: View {
             HStack(spacing: 12) {
                 if desk.building { ProgressView().controlSize(.small) }
                 else { Image(systemName: "shippingbox.fill").foregroundStyle(LibraryTheme.berry) }
-                Text(desk.buildMessage ?? "Build locally from a Dockerfile or recipe")
+                Text(desk.buildMessage ?? "Build from a Dockerfile, Compose service or script")
                     .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 Spacer()
                 Button("Build Image…") { rebuild = nil; showBuilder = true }.disabled(desk.building || preview)

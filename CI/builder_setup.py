@@ -8,7 +8,7 @@ import subprocess as sp
 import tempfile
 import uuid
 
-import tart_ci as ci
+import kiln_ci as ci
 import ubuntu_quick
 from studio import digest
 

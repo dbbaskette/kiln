@@ -3,7 +3,7 @@ from unittest.mock import patch
 import test_local
 import chat
 import studio
-import tart_ci as ci
+import kiln_ci as ci
 
 
 class SecretPlanTests(unittest.TestCase):

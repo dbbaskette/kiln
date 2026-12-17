@@ -48,8 +48,8 @@ final class ContainerTests: XCTestCase {
         var spec = ContainerRecipe.shell.spec
         spec.command = ["tart", "exec", "hello world", "", "\"", "a\\b", "a'b", "$HOME"]
         XCTAssertEqual(try ArgumentTokenizer.parse(spec.commandText, stripTart: false), spec.command)
-        let helper = URL(fileURLWithPath: "/Applications/Pat's Apps/TartContainers")
-        XCTAssertTrue(ContainerRuntime.terminalScript(spec.id, helper: helper).contains("exec '/Applications/Pat'\\''s Apps/TartContainers' shell '"))
+        let helper = URL(fileURLWithPath: "/Applications/Pat's Apps/KilnContainers")
+        XCTAssertTrue(ContainerRuntime.terminalScript(spec.id, helper: helper).contains("exec '/Applications/Pat'\\''s Apps/KilnContainers' shell '"))
     }
 
     func testDiskIdentityAndStaleState() throws {

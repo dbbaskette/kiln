@@ -116,7 +116,7 @@ enum CITool {
 
     static func invoke(_ args: [String], input: String? = nil, cli: Bool = false) async throws -> Data {
         try await Task.detached(priority: .utility) {
-            guard let script = Bundle.main.url(forResource: cli ? "kiln" : "tart_ci", withExtension: cli ? nil : "py", subdirectory: "CI")
+            guard let script = Bundle.main.url(forResource: cli ? "kiln" : "kiln_ci", withExtension: cli ? nil : "py", subdirectory: "CI")
             else { throw ContainerIssue("Build the application bundle to include Local CI.") }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -210,6 +210,10 @@ final class CIDesk: ObservableObject {
     }
     var project: CIProject? { snapshot.projects.first { $0.id == selection } }
     var agentSelected: Bool { selection == "github" }
+    var guideTopic: String {
+        if selection == "lab" { return labTab }
+        return StudioTool.find(selection)?.id ?? "runs"
+    }
 
     func runs(_ search: String = "") -> [CIRun] {
         snapshot.runs.filter { run in

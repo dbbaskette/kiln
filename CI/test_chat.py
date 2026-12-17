@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import chat
 import connect
-import tart_ci as ci
+import kiln_ci as ci
 import test_local
 
 
@@ -84,7 +84,7 @@ class ChatTests(unittest.TestCase):
             self.call("cancel", run_id=self.directory.name)
 
     def test_stdio_and_missing_client(self):
-        env = dict(os.environ, TART_CI_HOME=str(ci.ROOT), HOME=str(ci.HOME))
+        env = dict(os.environ, KILN_CI_HOME=str(ci.ROOT), HOME=str(ci.HOME))
         env.pop("TART_WORKER", None)
         requests = [dict(id=1, method="initialize"), dict(id=2, method="tools/list"),
                     dict(id=3, method="tools/call", params=dict(name="workspace_plan", arguments=dict(project=str(self.repo))))]
@@ -110,12 +110,12 @@ class ChatTests(unittest.TestCase):
         fixture.chmod(0o700)
         # Test a private copy with a fixed executable path, independent of host Homebrew.
         root = Path(__file__).resolve().parent
-        for name in ("chat.py", "workspace.py", "discovery.py", "tart_ci.py", "packages.py", "security.py", "verify.py", "studio.py", "network.py", "lab.py", "hub.py", "mcp_remote.py", "shared.py"):
+        for name in ("chat.py", "workspace.py", "discovery.py", "kiln_ci.py", "packages.py", "security.py", "verify.py", "studio.py", "network.py", "lab.py", "hub.py", "mcp_remote.py", "shared.py"):
             source = (root / name).read_text()
             if name == "workspace.py":
                 source = source.replace('path = shutil.which(client, path=client_env()["PATH"])', 'path = ' + repr(str(fixture)))
             (home / name).write_text(source)
-        with patch.dict(os.environ, HOME=str(home), TART_CI_HOME=str(ci.ROOT)), \
+        with patch.dict(os.environ, HOME=str(home), KILN_CI_HOME=str(ci.ROOT)), \
                 patch.object(chat, "SCRIPT", home / "chat.py"), patch.object(chat.work, "verify_login"):
             uid = self.call("plan", mode="local")["request_id"]
             self.call("start", request_id=uid, prompt="test")
@@ -143,7 +143,10 @@ class ChatTests(unittest.TestCase):
                     text = entries[ci.HOME / ("." + client) / f"skills/kiln-{skill}/SKILL.md"].decode()
                     self.assertIn(f"kiln --json verify {command} --author {client}", text)
                     self.assertNotIn("@subcommand@", text)
-                self.assertIn("ci run --mode full --expect", entries[ci.HOME / ("." + client) / "skills/kiln/SKILL.md"].decode())
+                skill_text = entries[ci.HOME / ("." + client) / "skills/kiln/SKILL.md"].decode()
+                self.assertIn("ci run --mode full --expect", skill_text)
+                self.assertIn(".kiln-ci.yml", skill_text)
+                self.assertIn("/CI/kiln_ci.py", skill_text)
                 self.assertNotIn('workspace_start', scan)
                 self.assertEqual("disable-model-invocation" in scan, client == "claude")
                 connect.install(entries)
@@ -285,9 +288,9 @@ class ChatTests(unittest.TestCase):
         saved.unlink()
         with self.assertRaisesRegex(ci.Issue, "No tests detected"):
             self.call("plan")
-        ci.write(self.repo / ".tart-ci.yml", self.config)
+        ci.write(self.repo / ".kiln-ci.yml", self.config)
         uid = self.call("plan")["request_id"]
-        ci.write(self.repo / ".tart-ci.yml", dict(steps=[dict(self.step, run="changed")]))
+        ci.write(self.repo / ".kiln-ci.yml", dict(steps=[dict(self.step, run="changed")]))
         with self.assertRaisesRegex(ci.Issue, "Preview"):
             self.call("start", request_id=uid, prompt="hello")
         self.assertFalse(saved.exists())

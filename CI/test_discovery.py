@@ -6,7 +6,7 @@ import chat
 import discovery as d
 import kit
 import stacks
-import tart_ci as ci
+import kiln_ci as ci
 import test_local
 import workspace
 

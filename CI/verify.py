@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-import tart_ci as ci
+import kiln_ci as ci
 import workspace as work
 
 FOCUS = ["correctness", "security", "performance", "quality", "requirements", "ui", "architecture", "dependencies"]

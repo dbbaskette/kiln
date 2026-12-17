@@ -76,14 +76,14 @@ struct StudioTool: Identifiable {
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",
             "logs terminal ports"),
         .init(
-            .containers, "builds", "Builds", "hammer.fill", "Build images and inspect history", "buildx dockerfile profiles recipe compose"),
+            .containers, "builds", "Builds", "hammer.fill", "Build images and inspect history", "image builder buildx dockerfile profiles recipe compose"),
         .init(
             .containers, "catalog", "Container images", "square.stack.3d.up", "Pull and browse images", "discover docker hub chainguard ghcr oci registry"),
         .init(
             .projects, "Dashboard", "Dashboard", "rectangle.3.group", "Project activity and shortcuts", "overview home"),
         .init(
             .projects, "runs", "Local CI", "clock.arrow.circlepath", "All runs and logs",
-            "test history results build quick pipeline"),
+            "test history results build quick pipeline continuous integration add project repository"),
         .init(
             .projects, "Checkpoints", "Checkpoints", "clock.arrow.2.circlepath", "Save or restore source",
             "backup snapshot"),
@@ -218,7 +218,7 @@ struct StudioSidebar: View {
         }
     }
     private func row(_ tool: StudioTool) -> some View {
-        let current = (desk.selection ?? "runs") == tool.id
+        let current = tool.id != "lab" && (desk.selection ?? "runs") == tool.id
         return Button {
             open(tool.id)
         } label: {

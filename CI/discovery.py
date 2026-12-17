@@ -16,7 +16,7 @@ import tempfile
 import urllib.request
 import uuid
 
-import tart_ci as ci
+import kiln_ci as ci
 
 HASH = r"[0-9a-f]{64}"
 NAME = r"[a-z0-9][a-z0-9_-]{0,63}"

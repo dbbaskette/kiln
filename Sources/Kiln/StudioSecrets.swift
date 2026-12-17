@@ -259,7 +259,7 @@ struct StudioSecrets: View {
             }
             Text("Use in a project").font(.headline)
             Text(
-                "Add this mapping under a Linux step in .tart-ci.yml or application in .kiln.yml. Replace NAME with your app’s variable."
+                "Add this mapping under a Linux step in .kiln-ci.yml or application in .kiln.yml. Replace NAME with your app’s variable."
             ).font(.callout).foregroundStyle(.secondary)
             let snippet = "secrets:\n  NAME: {ref: '\(item.reference)', delivery: file}"
             HStack {
@@ -280,7 +280,7 @@ struct StudioSecrets: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Label("Unattended runs", systemImage: "lock.badge.clock").font(.headline)
                         Text(
-                            "Check that TartContainers can read this item. If macOS asks, choose Always Allow only if you trust this helper."
+                            "Check that KilnContainers can read this item. If macOS asks, choose Always Allow only if you trust this helper."
                         ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         HStack {
                             Button("Check Keychain access…") { check(item) }.disabled(checking != nil || desk.preview)

@@ -1,5 +1,7 @@
 # Kiln UX audit
 
+[Read the 2.9 review of all 37 screens](ux-review-2.9.md) · [Try the walkthroughs](getting-started.md)
+
 ## Cross-app review · December 2026
 
 | Friction | Change |

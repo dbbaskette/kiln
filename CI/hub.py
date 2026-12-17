@@ -15,7 +15,7 @@ import tempfile
 import time
 import uuid
 
-import tart_ci as ci
+import kiln_ci as ci
 import mcp_remote
 from mcp_remote import VERSIONS
 

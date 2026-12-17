@@ -10,7 +10,7 @@ import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import tart_ci as ci
+import kiln_ci as ci
 
 
 def location(pid):

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 guard CommandLine.arguments.count == 2 else {
-    fputs("Usage: TartRegistryRelay <registry-unix-socket>\n", stderr)
+    fputs("Usage: KilnRegistryRelay <registry-unix-socket>\n", stderr)
     exit(2)
 }
 

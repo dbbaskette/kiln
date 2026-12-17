@@ -64,8 +64,14 @@ struct KilnApp: App {
                 Button("Kiln Guide…") { libraryActions?.guide() }
                     .disabled(libraryActions == nil)
             }
+            CommandGroup(replacing: .help) {
+                Button("Kiln Guide…") { libraryActions?.guide() }
+                    .keyboardShortcut("?", modifiers: .command)
+                    .disabled(libraryActions == nil)
+                Link("Getting started online", destination: GuideTopic.manual)
+            }
             CommandGroup(replacing: .newItem) {
-                Button(libraryActions?.ci == true ? "Add Project…" : libraryActions?.containers == true ? "New Container…" : "New Virtual Machine…") { libraryActions?.create() }
+                Button(libraryActions?.createTitle ?? "New Virtual Machine…") { libraryActions?.create() }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(libraryActions?.canCreate != true || store.isBusy)
                 Button("Import Virtual Machine…") { libraryActions?.importVM() }
@@ -89,8 +95,7 @@ struct KilnApp: App {
 
 private struct LibraryActions {
     let canCreate: Bool
-    let ci: Bool
-    let containers: Bool
+    let createTitle: String
     let refresh: () -> Void
     let create: () -> Void
     let importVM: () -> Void
@@ -196,6 +201,7 @@ struct LibraryView: View {
     @State private var renameVM: VM?
     @State private var showAdvanced = false
     @State private var showGuide = false
+    @State private var guideRoute: String?
     @State private var palette = false
     @State private var pendingPage: String?
     @State private var showActivity = false
@@ -321,6 +327,25 @@ struct LibraryView: View {
         }
     }
 
+    private var guideTopic: String {
+        switch filter {
+        case .ci: return ci.guideTopic
+        case .containers: return containers.page.route
+        case .images: return "images"
+        case .storage: return "storage"
+        default:
+            if !showGallery { return "VM settings and sharing" }
+            if filter == .all && filteredMachines.isEmpty { return "Choose a first task" }
+            return filter == .all ? "vms" : filter.rawValue.lowercased()
+        }
+    }
+
+    private var createTitle: String {
+        if filter == .ci { return "Add Project…" }
+        if filter == .containers { return containers.page == .builds ? "Build Image…" : "New Container…" }
+        return "New Virtual Machine…"
+    }
+
     private var searchLabel: String? {
         switch filter {
         case .containers: return containers.page == .builds ? "Search builds" : containers.showImages ? "Search images" : "Search containers"
@@ -328,6 +353,8 @@ struct LibraryView: View {
         case .ci:
             switch ci.selection {
             case "stacks", "templates", "kits": return nil
+            case "github": return "Search runner jobs"
+            case "Dashboard": return "Search recent runs"
             case "skill-library": return "Search skills"
             case "live": return "Search workloads"
             case "network": return "Search services or ports"
@@ -409,14 +436,17 @@ struct LibraryView: View {
         .sheet(isPresented: $palette, onDismiss: { if filter != .ci { ci.releaseHistory() } }) { StudioPalette(desk: ci, workloads: paletteWorkloads, select: openPage)
             .task { if !previewContainers { await containers.refresh(); containers.library() } } }
         .focusedSceneValue(\.libraryActions, LibraryActions(
-            canCreate: ci.unsaved == nil, ci: filter == .ci, containers: filter == .containers, refresh: refreshLibrary,
+            canCreate: ci.unsaved == nil && (filter != .ci || area == .projects)
+                && (filter != .containers || (ContainerRuntime.problem == nil && (containers.page != .builds || !containers.building))),
+            createTitle: createTitle, refresh: refreshLibrary,
             create: {
                 if filter == .ci {
                     if ci.unsaved == nil { ci.add() }
                 }
+                else if filter == .containers && containers.page == .builds { containers.requestBuild() }
                 else if filter == .containers { containers.new(ContainerRecipe.custom.spec) }
                 else { showCreate = true }
-            }, importVM: importVM, search: { if searchLabel == nil { palette = true } else { searchFocused = true } },
+            }, importVM: importVM, search: { if searchLabel == nil { palette = true } else { sidebarVisible = true; searchFocused = true } },
             navigate: navigate, guide: { showGuide = true }, palette: { palette = true }
         ))
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -466,13 +496,18 @@ struct LibraryView: View {
                     }
                 }.help("Activity and operation progress (⌘⇧A)").keyboardShortcut("a",modifiers:[.command,.shift])
 
-                Button(action: refreshLibrary) { Image(systemName: "arrow.clockwise") }
+                Button { showGuide = true } label: {
+                    Label("Kiln Guide", systemImage: "questionmark.circle")
+                }.help("Help for this screen")
+                Button(action: refreshLibrary) { Label("Refresh", systemImage: "arrow.clockwise") }
                     .help("Refresh library")
                 if filter == .ci {
                     if ci.area == .projects { Button { ci.add() } label: { Label("Add Project", systemImage: "folder.badge.plus") }.labelStyle(.titleAndIcon) }
                 } else if filter == .containers {
-                    Button { containers.new(ContainerRecipe.custom.spec) } label: { Label("New Container", systemImage: "plus") }
-                        .labelStyle(.titleAndIcon).disabled(!previewContainers && ContainerRuntime.problem != nil)
+                    if containers.page != .builds {
+                        Button { containers.new(ContainerRecipe.custom.spec) } label: { Label("New Container", systemImage: "plus") }
+                            .labelStyle(.titleAndIcon).disabled(!previewContainers && ContainerRuntime.problem != nil)
+                    }
                 } else {
                     Button { importVM() } label: { Label("Import", systemImage: "square.and.arrow.down") }
                         .help("Import a .tvm file")
@@ -485,9 +520,11 @@ struct LibraryView: View {
         }
         .task { if !previewContainers { await containers.refresh() } }
         .onChange(of: filter) { _ in selectVisibleItem() }
-        .onChange(of: containers.page) { _ in if filter == .containers { search = "" } }
+        .onChange(of: containers.page) { page in
+            if filter == .containers { search = containers.consumeSearch(for: page) }
+        }
         .onChange(of: search) { value in
-            if filter == .images { selectedImageID = "overview" }
+            if filter == .images && !value.isEmpty { selectedImageID = "overview" }
             if !value.isEmpty && filter != .images && filter != .containers && filter != .ci { showGallery = true }
             selectVisibleItem()
         }
@@ -547,10 +584,15 @@ struct LibraryView: View {
             .environmentObject(store)
         }
         .sheet(isPresented: $showAdvanced) { AdvancedSheet().environmentObject(store) }
-        .sheet(isPresented: $showGuide) {
-            StudioGuide(resources: resources) { destination in
+        .sheet(isPresented: $showGuide, onDismiss: {
+            if let route = guideRoute {
+                guideRoute = nil
+                openPage(route)
+            }
+        }) {
+            StudioGuide(resources: resources, initial: guideTopic) { route in
+                guideRoute = route
                 showGuide = false
-                navigate(destination)
             }
         }
         .sheet(isPresented: $showActivity) { OperationPanel().environmentObject(store) }
@@ -656,8 +698,12 @@ struct LibraryView: View {
                         Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
                     }
                 } else if filter == .containers {
-                    Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
-                        .disabled(!previewContainers && ContainerRuntime.problem != nil)
+                    if containers.page == .builds {
+                        Button("Workloads") { containers.page = .workloads }.font(.caption)
+                    } else {
+                        Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
+                            .disabled(!previewContainers && ContainerRuntime.problem != nil)
+                    }
                 } else if filter == .images {
                     Button("Image tools…") { showImageTools = true }.font(.caption)
                 } else if !collapsedFamilies.isEmpty {
@@ -882,9 +928,8 @@ struct LibraryView: View {
         }
         if page.hasPrefix("oci:") {
             guard let item = containers.images.first(where: { "oci:" + $0.id == page }) else { return }
-            containers.showImages = true
+            search = containers.revealImage(digest: item.digest)
             filter = .containers
-            search = item.digest
             return
         }
         if page.hasPrefix("base:") {
@@ -929,7 +974,12 @@ struct LibraryView: View {
             }
             Task { await ci.refresh() }
         }
-        else if filter == .containers { containers.library(); store.refreshRegistryRuntime(); Task { await containers.refresh() } }
+        else if filter == .containers {
+            if containers.page == .builds { containers.historyRevision += 1 }
+            containers.library()
+            store.refreshRegistryRuntime()
+            Task { await containers.refresh() }
+        }
         else { store.refresh() }
     }
 

@@ -59,11 +59,11 @@ sign_component() {
 }
 
 sign_component "$app/Contents/MacOS/KilnMCPKey"
-sign_component "$app/Contents/MacOS/TartRegistryRelay"
-sign_component "$app/Contents/MacOS/TartContainers" --entitlements ContainerEngine/virtualization.entitlements
-/usr/bin/codesign -d --entitlements - --xml "$app/Contents/MacOS/TartContainers" 2>/dev/null |
+sign_component "$app/Contents/MacOS/KilnRegistryRelay"
+sign_component "$app/Contents/MacOS/KilnContainers" --entitlements ContainerEngine/virtualization.entitlements
+/usr/bin/codesign -d --entitlements - --xml "$app/Contents/MacOS/KilnContainers" 2>/dev/null |
     /usr/bin/python3 -c 'import plistlib,sys
 if plistlib.loads(sys.stdin.buffer.read()).get("com.apple.security.virtualization") is not True:
-    sys.exit("Missing virtualization entitlement on TartContainers")'
+    sys.exit("Missing virtualization entitlement on KilnContainers")'
 sign_component "$app"
 /usr/bin/codesign --verify --deep --strict "$app"

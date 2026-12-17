@@ -16,7 +16,7 @@ import time
 import uuid
 from xml.etree import ElementTree
 
-import tart_ci as ci
+import kiln_ci as ci
 from network import Gateway, shared_addresses
 import lab
 import workspace as work

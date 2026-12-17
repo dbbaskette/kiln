@@ -11,7 +11,7 @@ import uuid
 import discovery
 import stacks
 import studio
-import tart_ci as ci
+import kiln_ci as ci
 
 FORMULAE = {
     "git": "git",

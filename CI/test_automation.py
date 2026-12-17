@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import automation
-import tart_ci as ci
+import kiln_ci as ci
 import test_local
 import verify
 import workspace
@@ -23,17 +23,17 @@ class CommandTests(unittest.TestCase):
     def setUp(self):
         test_local.LocalTests.setUp(self)
         self.config["cache"] = False
-        self.file = self.repo / ".tart-ci.yml"
+        self.file = self.repo / ".kiln-ci.yml"
         self.file.write_text(json.dumps(self.config))
         for sig in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))
         self.env = dict(
             os.environ,
-            TART_CI_HOME=str(ci.ROOT),
+            KILN_CI_HOME=str(ci.ROOT),
             HOME=str(ci.HOME),
             TART_HOME=str(ci.HOME / ".tart"),
             TART_CONTAINER_HOME=str(ci.STORE),
-            TART_CONTAINER_HELPER=str(ci.HOME / "missing-engine"),
+            KILN_CONTAINER_HELPER=str(ci.HOME / "missing-engine"),
         )
 
     def invoke(self, *args, code=0, stdin=""):
@@ -82,6 +82,74 @@ class CommandTests(unittest.TestCase):
         self.assertIn("No tests", self.cli("ci", "run", code=2)["error"])
         self.assertFalse(ci.project_file(self.id).exists())
         self.assertFalse(self.cli("ci", "plan", "--mode", "scan")["checks"][0]["services"])
+
+    def test_pipeline_migration_preserves_saved_plans_and_scan_policy(self):
+        old = self.file.with_name(".tart-ci.yml")
+        self.file.rename(old)
+        legacy = dict(self.config, security="block")
+        old.write_text(json.dumps(legacy))
+        checks = self.cli("ci", "plan")["checks"]
+        self.assertEqual([c["name"] for c in checks], ["Trivy security scan", self.step["name"]])
+        self.assertEqual(automation.project(self.repo, "scan")["config"]["security"], "block")
+        self.assertFalse(ci.project_file(self.id).exists())
+        current = dict(steps=[dict(self.step, name="Kiln only")], security="report")
+        self.file.write_text(json.dumps(current))
+        self.assertEqual(self.cli("ci", "plan", "--mode", "quick")["checks"][0]["name"], "Kiln only")
+        self.assertEqual(automation.project(self.repo, "scan")["config"]["security"], "report")
+        self.assertEqual(self.cli("workspace", "plan")["environments"][0]["name"], "Kiln only")
+        self.assertEqual(ci.scan_config(self.repo), current)
+        self.assertEqual(ci.dispatch("detect", str(self.repo), "quick")["config"], current)
+        self.assertFalse(ci.project_file(self.id).exists())
+        ci.dispatch("add", str(self.repo), "quick")
+        self.file.unlink()
+        self.assertEqual(self.cli("ci", "plan", "--mode", "quick")["checks"][0]["name"], "Kiln only")
+        self.assertEqual(ci.detect(self.repo)["security"], "block")
+
+    def test_invalid_new_pipeline_cannot_fall_back_to_old_or_inferred_checks(self):
+        old = self.file.with_name(".tart-ci.yml")
+        old.write_text(self.file.read_text())
+        self.file.write_text("steps: []")
+        for mode in ("quick", "scan"):
+            with self.assertRaises(ci.Issue):
+                automation.project(self.repo, mode)
+        self.file.unlink()
+        self.file.symlink_to(old)
+        for mode in ("full", "scan"):
+            self.assertIn(".kiln-ci.yml", self.cli("ci", "plan", "--mode", mode, code=2)["error"])
+        old.unlink()
+        with self.assertRaisesRegex(ci.Issue, "regular"):
+            ci.detect(self.repo)
+        self.assertFalse(ci.project_file(self.id).exists())
+
+    def test_legacy_cli_alias_uses_same_home_and_module(self):
+        import tart_ci
+        self.assertIs(tart_ci, ci)
+        home = self.env.pop("KILN_CI_HOME")
+        self.env["TART_CI_HOME"] = home
+        ci.dispatch("add", str(self.repo), "quick")
+        self.file.unlink()
+        self.assertEqual(self.cli("ci", "plan")["registration"], "saved")
+        self.env["KILN_CI_HOME"] = home
+        self.env["TART_CI_HOME"] = str(self.repo / "unused")
+        for name in ("kiln_ci.py", "tart_ci.py"):
+            data = sp.check_output([sys.executable, "-I", "-B", Path(__file__).with_name(name).resolve(),
+                                    "plan", self.repo, "quick"], cwd=self.repo, env=self.env, timeout=10)
+            self.assertEqual(json.loads(data)[0]["name"], self.step["name"])
+        self.assertFalse((self.repo / "unused").exists())
+
+    def test_recovery_refuses_live_looking_clones_across_rename(self):
+        job = self.pipeline()
+        root = ci.HOME / ".tart"
+        self.assertEqual(ci.vm_suite(job.dir.name), "kiln-ci-" + job.dir.name[:10])
+        with patch.dict(os.environ, TART_HOME=str(root)):
+            for prefix in ("kiln-ci-", "tart-ci-"):
+                guest = root / "vms" / (prefix + job.dir.name[:10] + "-test-20261216123000-42-1234abcd")
+                guest.mkdir(parents=True)
+                with self.assertRaisesRegex(ci.Issue, "No VMs were deleted"):
+                    ci.recover(job.dir)
+                self.assertTrue(guest.is_dir())
+                guest.rmdir()
+            self.assertTrue(ci.recover(job.dir)["cleaned"])
 
     def test_saved_configuration_and_retry_identity(self):
         args = ["--path", str(self.repo)]

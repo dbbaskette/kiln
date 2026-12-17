@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 
-import tart_ci as ci
+import kiln_ci as ci
 
 MODES = (*ci.SLOTS, "scan")
 ACTIVE = ("Queued", "Running", "Cleaning")
@@ -412,7 +412,7 @@ def project(path, mode):
 
     root = ci.project_root(path)
     if mode == "scan" and not ci.project_file(ci.project_id(root)).exists():
-        config = ci.detect(root) if (root / ".tart-ci.yml").is_file() else {}
+        config = ci.scan_config(root)
         return dict(
             id=ci.project_id(root), name=root.name, path=str(root), config=config, registration="none"
         )

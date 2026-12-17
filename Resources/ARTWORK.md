@@ -12,7 +12,7 @@ must not override `NSApplication.applicationIconImage`, which would flatten the
 layered appearance. Open `KilnIcon.icon` in Icon Composer to edit or preview it.
 The build requires Xcode 26 or later (verified with the macOS 27 SDK).
 
-The original sidebar mascot (TartMascot.png) was generated with the built-in image generation tool on October 2, 2026.
+The original sidebar mascot (KilnMascot.png) was generated with the built-in image generation tool on October 2, 2026.
 
 ## Generation prompt
 
