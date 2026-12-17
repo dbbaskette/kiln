@@ -74,6 +74,89 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
+    def test_generate_review_write_and_edit_end_to_end(self):
+        import pipelines
+        self.file.unlink()
+        (self.repo / "pom.xml").write_text("<spring-boot>postgresql pgvector spring-kafka redis</spring-boot>")
+        proposal = self.cli("ci", "generate")
+        self.assertFalse(self.file.exists())
+        self.assertFalse(ci.project_file(self.id).exists())
+        expected = proposal["pipeline"]
+        self.assertEqual(set(expected["services"]), {"postgres", "redis", "kafka"})
+        self.assertEqual(expected["services"]["postgres"]["image"], "pgvector/pgvector:pg17")
+        self.assertIn("SPRING_DATASOURCE_URL", expected["steps"][1]["run"])
+        self.assertTrue(expected["cache"])
+        self.assertEqual(expected["security"], "report")
+        self.cli("ci", "generate", "--write", "--expect", "stale", code=2)
+        self.assertFalse(self.file.exists())
+        self.cli("ci", "generate", "--write", "--expect", proposal["digest"])
+        self.assertEqual(ci.detect(self.repo), expected)
+        self.assertNotIn("config", ci.load(ci.project_file(self.id)))
+        quick = self.cli("ci", "plan", "--mode", "quick")
+        self.assertEqual(quick["checks"][0]["services"], [])
+        full = self.cli("ci", "plan")
+        self.assertTrue(full["checks"][0]["trivy"])
+        self.assertEqual(full["checks"][-1]["services"], ["kafka", "postgres", "redis"])
+        self.assertEqual(self.cli("ci", "plan", "--mode", "release")["checks"][-1]["name"], "Maven package")
+        draft = ci.dispatch("edit-pipeline", str(self.repo), "quick")
+        change = dict(json.loads(draft["text"]), base="My Private Mac", linuxBase="Private Linux")
+        change["steps"][0]["name"] = "Updated in editor"
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(dict(revision=draft["revision"], config=change)))):
+            ci.dispatch("save-pipeline", str(self.repo), "quick")
+        self.assertNotIn("Private", self.file.read_text())
+        self.assertEqual(workspace.project_for(self.id)["config"], change)
+        self.assertIn("Updated in editor", self.file.read_text())
+        approved = ci.dispatch("preview", self.id, "quick")
+        self.file.write_text(self.file.read_text().replace("Updated in editor", "New branch"))
+        self.assertEqual(self.cli("ci", "plan", "--mode", "quick")["checks"][0]["name"], "New branch")
+        self.assertEqual(self.cli("workspace", "plan")["environments"][0]["name"], "New branch")
+        with self.assertRaisesRegex(ci.Issue, "changed"):
+            ci.dispatch("run", self.id, "quick", approved["digest"])
+        with self.assertRaisesRegex(ci.Issue, "changed"):
+            pipelines.save(self.repo, draft["revision"], change)
+        self.assertIn("New branch", self.file.read_text())
+
+    def test_pipeline_draft_preserves_existing_files_and_local_settings(self):
+        import pipelines
+        self.file.unlink()
+        ci.write(ci.project_file(self.id), ci.project_for(self.repo, dict(self.config, base="Local Mac")))
+        before = ci.project_file(self.id).read_bytes()
+        proposal = pipelines.draft(self.repo, generate=True)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(ci.project_file(self.id).read_bytes(), before)
+        with self.assertRaises(ci.Issue):
+            pipelines.save(self.repo, proposal["revision"], json.loads(proposal["text"]))
+        local = pipelines.draft(self.repo)
+        self.assertEqual(json.loads(local["text"])["base"], "Local Mac")
+        original = self.repo / "original"
+        original.write_text(json.dumps(self.config))
+        self.file.symlink_to(original)
+        with self.assertRaisesRegex(ci.Issue, "regular"):
+            pipelines.save(self.repo, local["revision"], self.config)
+        self.assertEqual(original.read_text(), json.dumps(self.config))
+        self.file.unlink()
+        self.file.write_text("steps: []")
+        with self.assertRaises(ci.Issue):
+            pipelines.draft(self.repo, generate=True)
+        self.assertTrue(pipelines.status(ci.load(ci.project_file(self.id)))["pipelineError"])
+        self.file.write_text("# preserved comment\nsteps:\n- name: branch\n  image: alpine\n  run: echo ok\n")
+        draft = pipelines.draft(self.repo)
+        self.assertEqual(json.loads(draft["text"])["steps"][0]["name"], "branch")
+        pipelines.save(self.repo, draft["revision"], json.loads(draft["text"]))
+        self.assertIn("# preserved comment", self.file.read_text())
+
+    def test_generate_node_and_vm_placement(self):
+        self.file.unlink()
+        ci.write(self.repo / "package.json", dict(scripts=dict(test="test", build="build"),
+                                                 dependencies={"pg": "8", "ioredis": "1"}))
+        (self.repo / "Package.swift").touch()
+        checks = self.cli("ci", "generate")["pipeline"]
+        self.assertEqual(set(checks["services"]), {"postgres", "redis"})
+        self.assertEqual({step["when"] for step in checks["steps"]}, {"quick", "full", "release"})
+        self.assertTrue(all(step["platform"] == ("macos" if "Swift" in step["name"] or "Mac" in step["name"]
+                                                 else "arm64") for step in checks["steps"]))
+        self.assertNotIn("publish", str(checks))
+
     def test_schema_matches_commands_and_usage_errors(self):
         data = self.cli("schema")
         rows = {r["command"]: r for r in data["commands"]}
@@ -119,7 +202,7 @@ class CommandTests(unittest.TestCase):
         self.assertFalse(ci.project_file(self.id).exists())
         ci.dispatch("add", str(self.repo), "quick")
         self.file.unlink()
-        self.assertEqual(self.cli("ci", "plan", "--mode", "quick")["checks"][0]["name"], "Kiln only")
+        self.assertIn("Restore .kiln-ci.yml", self.cli("ci", "plan", "--mode", "quick", code=2)["error"])
         self.assertEqual(ci.detect(self.repo)["security"], "block")
 
     def test_invalid_new_pipeline_cannot_fall_back_to_old_or_inferred_checks(self):
@@ -144,7 +227,6 @@ class CommandTests(unittest.TestCase):
         home = self.env.pop("KILN_CI_HOME")
         self.env["TART_CI_HOME"] = home
         ci.dispatch("add", str(self.repo), "quick")
-        self.file.unlink()
         self.assertEqual(self.cli("ci", "plan")["registration"], "saved")
         self.env["KILN_CI_HOME"] = home
         self.env["TART_CI_HOME"] = str(self.repo / "unused")
@@ -180,7 +262,7 @@ class CommandTests(unittest.TestCase):
             self.file.write_text("invalid incoming project settings")
             self.assertEqual(self.invoke(*run)["id"], uid)
             guest.assert_called_once()
-            self.assertEqual(self.invoke("project", "add", *args)["steps"], ["Test"])
+            self.assertIn(".kiln-ci.yml", self.invoke("project", "add", *args, code=2)["error"])
             self.assertEqual(self.invoke("ci", "latest", *args)["id"], uid)
             self.assertEqual(self.invoke("run", "wait", uid)["commit"], result["commit"])
             self.assertEqual(len(self.invoke("run", "list", *args)), 1)

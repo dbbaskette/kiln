@@ -132,6 +132,11 @@ struct CIWorkspace: View {
                 try? await Task.sleep(nanoseconds: delay)
             }
         }
+        .alert("Cannot open pipeline", isPresented: Binding(
+            get: { desk.pipelineOpenError != nil },
+            set: { if !$0 { desk.pipelineOpenError = nil } }
+        )) { Button("OK") { desk.pipelineOpenError = nil } }
+        message: { Text(desk.pipelineOpenError ?? "") }
         .sheet(isPresented: $configure) { RunnerSetup(desk: desk) }
         .sheet(item: $desk.launchPlan) { RunPreviewSheet(plan: $0, desk: desk) }
         .sheet(item: $desk.reviewing) { PatchReview(desk: desk, run: $0) }
@@ -171,7 +176,7 @@ struct CIWorkspace: View {
                 Button { desk.select("skills") } label: {
                     Label("Agent workspaces", systemImage: "sparkles")
                 }
-                Button { desk.editingError = nil; desk.editing = project } label: {
+                Button { desk.editPipeline(project.path) } label: {
                     Label("Pipeline", systemImage: "slider.horizontal.3")
                 }
             } else if !desk.agentSelected, !desk.snapshot.projects.isEmpty {
@@ -196,7 +201,8 @@ struct CIWorkspace: View {
         if desk.agentSelected { return "GitHub queues the job. Your Mac runs it in a one-job VM." }
         if let project = desk.project {
             let n = project.steps.count
-            return "\(n) configured check\(n == 1 ? "" : "s")  •  Trivy \(project.scan)  •  Includes uncommitted files"
+            if let error = project.pipelineError { return error }
+            return "\(project.source)  •  \(n) configured check\(n == 1 ? "" : "s")  •  Trivy \(project.scan)  •  Includes uncommitted files"
         }
         let active = desk.snapshot.runs.filter { $0.inProgress }.count
         return active > 0 ? "\(active) in progress  •  GitHub runner \(agent.status.lowercased())" :
@@ -218,19 +224,18 @@ struct CIWorkspace: View {
                 Label("Scan", systemImage: "shield.lefthalf.filled")
             }.disabled(desk.scanning).help("Run Trivy and review changes in Security.")
             Spacer()
+            Button { desk.editPipeline(project.path, generate: true) } label: {
+                Label("Generate Pipeline…", systemImage: "wand.and.stars")
+            }.help("Review suggested checks and services before writing .kiln-ci.yml")
             Menu {
                 Button("Kiln Verify") { desk.visit("verify",project:project.id) }
                 Button("CI Overview") { desk.visit("Dashboard",project:project.id) }
                 Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
-                Button("Import current settings from disk…") {
-                    Task {
-                        do {
-                            let data = try await CITool.invoke(["detect", project.path])
-                            desk.editingError = nil
-                            desk.editing = try JSONDecoder().decode(CIProject.self, from: data)
-                        } catch { desk.error = error.localizedDescription }
+                Button("Show pipeline in Finder") {
+                    if let file = project.pipelineFile {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.path).appendingPathComponent(file)])
                     }
-                }
+                }.disabled(project.pipelineFile == nil)
                 Button("Clear dependency cache…") { clearCache = true }
                 Menu("Copy CLI Command") {
                     Button("Preview Full CI") { copy(CITool.cli("ci plan --mode full", project: project.path)) }

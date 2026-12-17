@@ -146,7 +146,7 @@ struct SecurityCenter: View {
                     Text("Package Library").tag(CIDesk.cacheProject)
                 }.frame(maxWidth: 310, alignment: .leading)
                 if let project {
-                    Button { desk.editingError = nil; desk.editing = project } label: {
+                    Button { desk.editPipeline(project.path) } label: {
                         Label("Policy", systemImage: "slider.horizontal.3")
                     }.help("Edit the Trivy policy in Pipeline")
                 }

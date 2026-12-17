@@ -8,11 +8,12 @@ struct RunPreview: Decodable, Identifiable {
         var servicePorts: [String: Int]?
         var trivy: Bool?
     }
+    let digest: String
     let memory: Int
     let checks: [Check]
     var args = [String]()
     var id: String { args.joined(separator: "/") }
-    enum CodingKeys: CodingKey { case memory, checks }
+    enum CodingKeys: CodingKey { case memory, checks, digest }
 }
 
 struct RunPreviewSheet: View {

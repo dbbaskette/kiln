@@ -9,6 +9,7 @@ struct PipelineEditor: View {
     @State private var security: String
     @State private var cache: Bool
     @State private var advanced = false
+    @State private var confirmReplace = false
     @State private var base: String
     @State private var linuxBase: String
     @State private var ready = Set<String>()
@@ -198,15 +199,33 @@ struct PipelineEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("Pipeline for \(project.name)").font(.title2.bold())
-            Text(project.path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+            HStack {
+                Label(project.generated == true ? "Review generated pipeline" : "Edit pipeline",
+                      systemImage: project.generated == true ? "wand.and.stars" : "slider.horizontal.3").font(.title2.bold())
+                Spacer()
+                Text(project.name).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Text(project.path + "/.kiln-ci.yml").lineLimit(1).truncationMode(.middle)
+                .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            if let notes = project.notes, !notes.isEmpty {
+                Text(notes.joined(separator: " ")).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                ForEach(["quick", "full", "release"], id: \.self) { mode in
+                    let count = steps.filter { ($0["when"] as? String ?? "quick") == mode }.count
+                    Label(mode.capitalized + " · " + String(count), systemImage: mode == "quick" ? "bolt" : mode == "full" ? "checkmark.circle" : "shippingbox")
+                        .font(.callout.weight(.medium))
+                }
+                Spacer()
+                Text("Each stage includes earlier checks").font(.caption).foregroundStyle(.secondary)
+            }
             Picker("Trivy security scan", selection: $security) {
                 Text("Off").tag("off")
                 Text("Report").tag("report")
                 Text("Block new").tag("block-new")
                 Text("Block all").tag("block")
             }.pickerStyle(.segmented)
-            Text("Full CI and Release Test check high and critical findings. Block new sets a baseline on the first scan and stops regressions until resolved or accepted. Block all stops on every unaccepted finding.")
+            Text("When enabled, Trivy scans before Full and Release. Report keeps the build running.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("Cache dependencies and allow Package Library access", isOn: $cache)
                 .help("View shared downloads in Manage → Package Library. Other dependency caches are scoped to this project.")
@@ -245,6 +264,11 @@ struct PipelineEditor: View {
                     Button("MariaDB") { service("mariadb", "mariadb:11", 3306, memory: 1024) }
                     Button("MongoDB") { service("mongodb", "mongo:8", 27017, memory: 1024, userKey: "MONGO_INITDB_ROOT_USERNAME") }
                     Button("RabbitMQ") { service("rabbitmq", "rabbitmq:4-management", 5672, memory: 1024, userKey: "RABBITMQ_DEFAULT_USER") }
+                    if let environment = project.kafkaEnvironment {
+                        Button("Kafka · Linux containers") {
+                            service("kafka", "apache/kafka:3.9.1", 9092, memory: 2048, environment: environment)
+                        }
+                    }
                     Button("NATS") { service("nats", "nats:2-alpine", 4222) }
                     Button("Memcached") { service("memcached", "memcached:1.6-alpine", 11211) }
                     Button("Nginx") { service("web", "nginx:alpine", 80) }
@@ -256,26 +280,31 @@ struct PipelineEditor: View {
                 TextEditor(text: $text).font(.system(size: 12, design: .monospaced)).disableAutocorrection(true)
                 .padding(8).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
             } else { checks }
-            Text("Save a local copy for this trusted repository. Jobs run in guests with network access and a snapshot of tracked and non-ignored files. Use a clean base without personal accounts.")
+            Text(project.pipelineFile == ".tart-ci.yml"
+                 ? "Save creates .kiln-ci.yml and keeps the old file. Only .kiln-ci.yml will run."
+                 : "Checks and services go into the working tree. Keep credentials out. VM choices stay on this Mac.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let error = desk.editingError { Text(error).foregroundStyle(.red).lineLimit(3) }
             HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.disabled(desk.saving).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Save pipeline") {
-                    update { config in
-                        config["security"] = security
-                        config["cache"] = cache
-                        if !base.isEmpty { config["base"] = base }
-                        if !linuxBase.isEmpty { config["linuxBase"] = linuxBase }
-                        desk.save(project.path, text: Self.format(config))
-                    }
+                Button(project.pipelineFile == ".kiln-ci.yml" ? "Save Changes…" : "Create .kiln-ci.yml") {
+                    if project.needsWriteConfirmation { confirmReplace = true } else { save() }
                 }.buttonStyle(CIActionStyle()).disabled(desk.saving || steps.isEmpty ||
                     steps.contains { ($0["platform"] as? String != "stack" && $0["guest"] == nil && ($0["run"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
                         ($0["platform"] as? String == "macos" && base.isEmpty) ||
                         ($0["platform"] as? String == "linux-vm" && linuxBase.isEmpty) })
             }
-        }.padding(22).frame(width: 630, height: 628)
+        }.padding(22).frame(width: 700, height: 670)
+        .interactiveDismissDisabled(desk.saving)
+        .alert(project.pipelineFile == ".kiln-ci.yml" ? "Update .kiln-ci.yml?" : "Replace local checks?", isPresented: $confirmReplace) {
+            Button("Cancel", role: .cancel) {}
+            Button("Save Changes") { save() }
+        } message: {
+            Text(project.generated == true
+                 ? "This replaces the current plan with the generated checks. Custom steps and comments may be lost. Cancel and use Edit to keep existing checks."
+                 : "Changed settings rewrite the YAML and can remove comments. Review commands, services and secret references before sharing.")
+        }
         .task {
             let vault = store.goldenVault, images = store.golden.images
             ready = await Task.detached(priority: .utility) {
@@ -284,6 +313,15 @@ struct PipelineEditor: View {
             if base.isEmpty, ready.contains("Golden Gate") { base = "Golden Gate" }
             if linuxBase.isEmpty, ready.contains("Ubuntu Server") { linuxBase = "Ubuntu Server" }
         }
+    }
+
+    private func save() {
+        guard var settings = config else { return }
+        if security != "off" || project.settings["security"] != nil { settings["security"] = security }
+        if !cache || project.settings["cache"] != nil { settings["cache"] = cache }
+        settings["base"] = base.isEmpty ? nil : base
+        settings["linuxBase"] = linuxBase.isEmpty ? nil : linuxBase
+        desk.save(project, config: settings)
     }
 
     private func step(_ platform: String, _ when: String) {
@@ -300,11 +338,12 @@ struct PipelineEditor: View {
         }
     }
 
-    private func service(_ name: String, _ image: String, _ port: Int, memory: Int = 512, userKey: String? = nil) {
+    private func service(_ name: String, _ image: String, _ port: Int, memory: Int = 512, userKey: String? = nil, environment: [String: String]? = nil) {
         update { config in
             var services = config["services"] as? [String: Any] ?? [:]
             guard services[name] == nil else { desk.editingError = "Remove the existing \(name) service first."; return }
             var entry: [String: Any] = ["image": image, "port": port, "memory": memory]
+            if let environment { entry["env"] = environment }
             if let userKey { entry["env"] = [userKey: "kiln"] }
             services[name] = entry
             config["services"] = services

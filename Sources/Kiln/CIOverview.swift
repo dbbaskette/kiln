@@ -409,10 +409,9 @@ struct CIOverview: View {
         HStack {
           Button(project.name) { desk.select(project.id) }.buttonStyle(.link).font(.headline)
           Spacer()
-          Button("Edit…") {
-            desk.editingError = nil
-            desk.editing = project
-          }
+          Text(project.source).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+          Button("Generate Pipeline…") { desk.editPipeline(project.path, generate: true) }
+          Button("Edit…") { desk.editPipeline(project.path) }
           Menu("Run CI") { modes(project) }.fixedSize()
         }
         Text(project.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
