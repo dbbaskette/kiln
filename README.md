@@ -420,6 +420,8 @@ For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Gold
 
 ## Local CI
 
+For integration tests, use **Add service** in the pipeline editor or [attach a disposable database to a one-off check](docs/cli.md) with `kiln ci exec --service pgvector:16 --image IMAGE`. Kiln starts a separate database container and removes it after the run.
+
 Open **CI → Overview** (⌃⌘3) to see running and queued checks across repositories, including one-off jobs from Terminal and coding agents. Select a job for the checkout, guest, ordered steps, Trivy status and live log. Open **Failures** to review recurring issues, inspect individual logs and track waits of five minutes or more. Open **Pipelines** to check automatic scan settings and preview a run.
 
 **One pipeline, three ways to run.** Use a container for unit tests, a clone of Ubuntu Server for a service test and a clone of Golden Gate for the Mac build. Each VM gets its own disk changes. Kiln keeps the logs and declared outputs when the guest disappears.

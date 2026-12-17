@@ -279,6 +279,26 @@ class CommandTests(unittest.TestCase):
             self.invoke("ci", "run", "--path", str(self.repo), "--request-id", job.dir.name, code=1)
             launch.assert_not_called()
 
+    def test_one_off_services_are_explicit_and_private(self):
+        args = ["ci", "exec", "--path", str(self.repo), "--image", "alpine", "--dry-run"]
+        self.config["services"] = {"db": dict(image="private", port=1234)}
+        ci.write(ci.project_file(self.id), ci.project_for(self.repo, self.config))
+        before = ci.project_file(self.id).read_bytes()
+        self.assertEqual(self.invoke(*args, stdin="true")["checks"][0]["services"], [])
+        plan = self.invoke(*args, "--service", "pgvector:16", "--postgres-db", "app_test",
+                           "--postgres-user", "owner", "--service", "valkey", stdin="true")
+        self.assertEqual(plan["checks"][0]["serviceImages"],
+                         {"postgres": "pgvector/pgvector:pg16", "valkey": "valkey/valkey:9-alpine"})
+        self.assertEqual(plan["checks"][0]["services"], ["postgres", "valkey"])
+        self.assertEqual(plan["memory"], 1152 + 2 * 640)
+        self.assertNotIn("owner", str(plan))
+        self.assertNotIn("private", str(plan))
+        self.assertEqual(ci.project_file(self.id).read_bytes(), before)
+        for extra in (["--service", "other/image"], ["--service", "postgres", "--service", "pgvector"],
+                      ["--postgres-db", "db"], ["--service", "redis", "--postgres-user", "test"],
+                      ["--service", "postgres", "--postgres-user", "bad name"]):
+            self.invoke(*args, *extra, stdin="true", code=2)
+
     def test_one_off_is_guest_only_without_grants_or_registration(self):
         args = ["ci", "exec", "--path", str(self.repo)]
         self.invoke(*args, code=2, stdin="test")

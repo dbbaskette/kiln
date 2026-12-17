@@ -21,6 +21,8 @@ struct CIStep: Decodable {
     var cache, image, vm, base, container: String?
     var driver, cluster: String?
     var versions, serviceNames: [String]?
+    var serviceImages, serviceContainers: [String: String]?
+    var startingService: String?
     var trivy: Bool?
     struct Cluster: Decodable { let driver, version, namespace: String }
     var clusters: [Cluster]?
@@ -85,6 +87,7 @@ struct CIRun: Decodable, Identifiable {
         for step in steps {
             fields += [step.platform, step.name, step.status, step.location, step.container ?? ""]
             fields += step.serviceNames ?? []
+            fields.append(step.serviceSummary)
         }
         let index = fields.joined(separator: " ")
         return terms.allSatisfy { index.localizedCaseInsensitiveContains(String($0)) }

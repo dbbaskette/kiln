@@ -2,6 +2,23 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testDisposableServicesAppearInLiveJobsAndSearch() throws {
+        let data = #"""
+        {"id":"a","name":"Demo","mode":"quick","oneOff":true,"project":"p","started":1,
+         "directory":"/tmp/run","status":"Running","steps":[{"name":"Integration",
+         "platform":"arm64","status":"Running","serviceNames":["postgres"],
+         "serviceImages":{"postgres":"pgvector/pgvector:pg16"},"startingService":"postgres"}]}
+        """#
+        var run = try JSONDecoder().decode(CIRun.self, from: Data(data.utf8))
+        XCTAssertEqual(run.progressLabel, "Starting postgres")
+        XCTAssertTrue(run.matches("pgvector pg16"))
+        run.steps[0].startingService = nil
+        run.steps[0].serviceContainers = ["postgres":"12345678-abcd"]
+        XCTAssertEqual(run.steps[0].serviceSummary, "postgres · pgvector/pgvector:pg16 · 12345678")
+        XCTAssertTrue(run.matches("12345678"))
+        XCTAssertEqual(ciServiceSummary(["db"], images:nil), "db")
+    }
+
     func testFailureReviewReopensOnAnyNewOccurrence() throws {
         let data = #"""
         {"id":"key","category":"Setup","title":"Source snapshot rejected","items":[

@@ -93,11 +93,18 @@ struct PipelineEditor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let services = config?["services"] as? [String: Any], !services.isEmpty {
-                    HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Disposable service containers").font(.headline)
                         ForEach(services.keys.sorted(), id: \.self) { name in
+                            let image = (services[name] as? [String: Any])?["image"] as? String
                             Button {
                                 update { settings in settings["services"] = services.filter { $0.key != name } }
-                            } label: { Label(name, systemImage: "xmark.circle") }.help("Remove \(name)")
+                            } label: { Label(image.map { name + " · " + $0 } ?? name, systemImage: "xmark.circle") }
+                                .help("Remove \(name)")
+                        }
+                        if services["postgres"] != nil {
+                            Text("Connect with PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSWORD. Kiln removes the database after the run.")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -214,7 +221,12 @@ struct PipelineEditor: View {
                     Button("Release check") { step("macos", "release") }
                 }.fixedSize()
                 Menu("Add service") {
-                    Button("PostgreSQL") { service("postgres", "postgres:17", 5432) }
+                    Menu("PostgreSQL") {
+                        Button("PostgreSQL 17") { service("postgres", "postgres:17", 5432) }
+                        Button("PostgreSQL 16") { service("postgres", "postgres:16", 5432) }
+                        Button("PostgreSQL 17 with pgvector") { service("postgres", "pgvector/pgvector:pg17", 5432) }
+                        Button("PostgreSQL 16 with pgvector") { service("postgres", "pgvector/pgvector:pg16", 5432) }
+                    }.disabled((config?["services"] as? [String: Any])?["postgres"] != nil)
                     Button("Valkey") { service("valkey", "valkey/valkey:9-alpine", 6379) }
                     Button("Redis") { service("redis", "redis:8", 6379) }
                     Button("Nginx") { service("web", "nginx:alpine", 80) }

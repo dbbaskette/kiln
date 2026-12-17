@@ -1,6 +1,17 @@
 import SwiftUI
 
+func ciServiceSummary(_ names: [String], images: [String: String]?, containers: [String: String]? = nil) -> String {
+  names.map { name in
+    var label = images?[name].map { "\(name) · \($0)" } ?? name
+    if let id = containers?[name] { label += " · " + String(id.prefix(8)) }
+    return label
+  }.joined(separator: ", ")
+}
+
 extension CIStep {
+  var serviceSummary: String {
+    ciServiceSummary(serviceNames ?? [], images: serviceImages, containers: serviceContainers)
+  }
   var destination: String {
     switch platform {
     case "arm64", "amd64": return "Linux " + platform.uppercased() + " container"
@@ -53,6 +64,9 @@ extension CIRun {
   var progressLabel: String {
     if status == "Cleaning" { return "Cleaning up guests" }
     guard let i = currentIndex else { return detail ?? status }
+    if let service = steps[i].startingService {
+      return steps[i].status == "Failed" ? "Failed to start \(service)" : "Starting \(service)"
+    }
     if oneOff == true {
       return status == "Queued" ? (queueStage ?? "Waiting for admission") : "One-off check"
     }
@@ -251,6 +265,10 @@ struct CIOverview: View {
           Spacer()
           scan(row)
         }.font(.callout)
+        if let index = row.currentIndex, !row.steps[index].serviceSummary.isEmpty {
+          Label(row.steps[index].serviceSummary, systemImage: "server.rack")
+            .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+        }
         if !row.steps.isEmpty {
           HStack(spacing: 4) {
             ForEach(row.steps.indices, id: \.self) { i in
@@ -458,8 +476,8 @@ struct CIRunPlan: View {
                   Text(step.status).foregroundStyle(statusColor(step.status))
                 }.lineLimit(1).help(step.name)
                 Text(step.location).lineLimit(2).help(step.location).textSelection(.enabled)
-                if let names = step.serviceNames, !names.isEmpty {
-                  Text("Services · " + names.joined(separator: ", "))
+                if !step.serviceSummary.isEmpty {
+                  Label(step.serviceSummary, systemImage: "server.rack").textSelection(.enabled)
                 }
                 if let count = step.findings { Text("\(count) high or critical findings") }
                 if let cache = step.cache { Text("Cache · \(cache)").lineLimit(1) }

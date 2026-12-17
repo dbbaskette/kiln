@@ -62,8 +62,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLSchemes</key><array><string>kiln</string><string>tart-studio</string></array>
   </dict></array>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.2.0</string>
-  <key>CFBundleVersion</key><string>55</string>
+  <key>CFBundleShortVersionString</key><string>3.2.1</string>
+  <key>CFBundleVersion</key><string>56</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Kiln connects to local guests and shares the TCP ports you select with devices on your network.</string>

@@ -587,9 +587,12 @@ class Relay:
                   for block in re.split(r"\n(?=\S)", interfaces)), "Guest is not on a virtual bridge.")
         return host
 
-    def __init__(self, peer, destination):
+    def __init__(self, peer, destination, *, service=False):
         self.host = self.bridge(peer)
         self.peer, self.destination = peer, destination
+        self.service = service
+        if service:
+            self.bridge(destination[0])
         self.sock = socket.socket()
         self.sock.bind((self.host, 0))
         self.port = self.sock.getsockname()[1]
@@ -615,10 +618,35 @@ class Relay:
                 self.clients.add(client)
             threading.Thread(target=self.tunnel, args=(client,), daemon=True).start()
 
+    @contextlib.contextmanager
+    def upstream(self):
+        if not self.service:
+            with socket.create_connection(self.destination, timeout=5) as remote:
+                yield remote
+            return
+        # Tart and the engine use different vmnet bridges. Use the system TCP
+        # client for the service leg, with no listener or shell on the Mac.
+        host, port = self.destination
+        remote, transport = socket.socketpair()
+        with remote, transport:
+            child = sp.Popen(["/usr/bin/nc", "-4", "-n", "-G", "5", host, str(port)],
+                             stdin=transport, stdout=transport, stderr=sp.DEVNULL)
+            transport.close()
+            try:
+                yield remote
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                try:
+                    child.wait(timeout=2)
+                except sp.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
     def tunnel(self, client):
         import select
         try:
-            with client, socket.create_connection(self.destination, timeout=5) as remote:
+            with client, self.upstream() as remote:
                 remote.settimeout(30)
                 client.settimeout(30)
                 sides = {client: remote, remote: client}
@@ -666,6 +694,16 @@ def mac_guests(home):
     return running, max(len(running), external)
 
 
+def step_services(step, config):
+    if step.get("platform") in ("stack", "kubernetes") or not step.get("services", True):
+        return {}
+    return config.get("services", {})
+
+
+def service_images(services):
+    return {name: service["image"] for name, service in services.items() if service.get("image")}
+
+
 def step_record(step, config):
     """Publish the ordered guest plan without commands, credentials or environment."""
     platform = step.get("platform", "arm64")
@@ -680,8 +718,10 @@ def step_record(step, config):
     elif platform in ("arm64", "amd64") and step.get("image"):
         row["image"] = step["image"]
     row["trivy"] = bool(step.get("scan"))
-    if platform not in ("stack", "kubernetes") and step.get("services", True) and config.get("services"):
-        row["serviceNames"] = sorted(config["services"])
+    services = step_services(step, config)
+    if services:
+        row["serviceNames"] = sorted(services)
+        row["serviceImages"] = service_images(services)
     return row
 
 
@@ -704,6 +744,52 @@ def checkout_labels(repo, one_off):
     return labels
 
 
+class ContainerMember:
+    """Process-like completion handle for a single service in a shared network."""
+
+    def __init__(self, group, uid):
+        self.group = group
+        self.marker = STORE / "machines" / uid / "finished"
+
+    def poll(self):
+        if self.marker.exists():
+            return int(self.marker.read_text())
+        return self.group.poll()
+
+    @property
+    def returncode(self):
+        return self.poll()
+
+    def stop(self):
+        deadline = time.monotonic() + 42
+        while self.poll() is None:
+            if time.monotonic() > deadline:
+                raise Issue("The service did not stop. Closing the service network.")
+            time.sleep(0.1)
+
+
+class ContainerGroup:
+    """One engine-owned private network for a run. Only its controller holds stdin."""
+    def __init__(self, directory, names):
+        with (directory / "engine.log").open("ab") as log:
+            self.process = sp.Popen([ENGINE, "group", ",".join(names), directory.name],
+                                    env=environment(), stdin=sp.PIPE, stdout=log, stderr=log)
+
+    def start(self, name, uid):
+        self.process.stdin.write(f"{name} {uid}\n".encode())
+        self.process.stdin.flush()
+        return ContainerMember(self.process, uid)
+
+    def close(self):
+        with contextlib.suppress(BrokenPipeError):
+            self.process.stdin.close()
+        try:
+            self.process.wait(timeout=4)
+        except sp.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+
+
 class Pipeline:
     step_offset = 0
 
@@ -712,6 +798,7 @@ class Pipeline:
         self.source = run / "source"
         self.deadline = None
         self.services = {}
+        self.service_network = None
         self.package_session = None
         self.package_dir = None
         self.children = {}
@@ -769,7 +856,7 @@ class Pipeline:
         spec.update(secretBindings=bindings,
                     secretContext=dict(run=self.dir.name, project=self.record["project"], purpose=purpose))
 
-    def launch(self, spec):
+    def launch(self, spec, *, member=None):
         uid = spec["id"]
         self.record["owned"].append(uid)
         self.save()
@@ -777,7 +864,7 @@ class Pipeline:
         folder.mkdir(parents=True)
         (folder / "ci-owner").write_text(self.dir.name)
         write(folder / "spec.json", spec)
-        self.children[uid] = self.spawn(uid)
+        self.children[uid] = self.service_network.start(member, uid) if member else self.spawn(uid)
         return uid
 
     def spawn(self, uid):
@@ -786,6 +873,8 @@ class Pipeline:
                             env=environment())
 
     def stop_child(self, process):
+        if isinstance(process, ContainerMember):
+            return process.stop()
         try:
             process.wait(timeout=13)
         except sp.TimeoutExpired:
@@ -816,17 +905,34 @@ class Pipeline:
             service = dict(service, command=[name + "-server", "--requirepass", self.secret])
         if name == "postgres":
             env.setdefault("POSTGRES_PASSWORD", self.secret)
-        uid = self.launch(recipe(service["image"], memory=service.get("memory", 512),
-                                 command=service.get("command", []),
-                                 environment=[key + "=" + value for key, value in env.items()]))
+        spec = recipe(service["image"], memory=service.get("memory", 512),
+                      command=service.get("command", []),
+                      environment=[key + "=" + value for key, value in env.items()])
+        # Built-in database images can verify readiness inside the container.
+        # Requiring TCP avoids PostgreSQL's temporary init-only Unix socket.
+        import services
+        probe = services.ci_probe(name, service, cache)
+        if probe:
+            if cache:
+                spec["environment"].append(name.upper() + "CLI_AUTH=" + self.secret)
+            spec.update(stackHealth=probe, stackInterval=2, stackTimeout=4)
+        uid = self.launch(spec, member=name if self.service_network else None)
         self.services[name] = uid
         folder = STORE / "machines" / uid
-        self.log(f"Starting {name} on a disposable disk…\n")
+        self.log(f"Starting disposable service {name} ({service['image']}, container {uid[:8]})…\n")
+        probe_deadline = None
         while True:
             self.watch()
             status = load(folder / "status.json", {})
             ip = status.get("ip")
             if ip and status.get("phase") == "running":
+                if probe:
+                    if status.get("healthy"):
+                        break
+                    probe_deadline = probe_deadline or time.monotonic() + 90
+                    check(time.monotonic() < probe_deadline, f"{name} readiness probe timed out. See the service log.")
+                    time.sleep(.25)
+                    continue
                 try:
                     with socket.create_connection((ip, service["port"]), timeout=1) as client:
                         if cache:
@@ -848,23 +954,29 @@ class Pipeline:
                           PGPASSWORD=env["POSTGRES_PASSWORD"], PGDATABASE=env.get("POSTGRES_DB", env.get("POSTGRES_USER", "postgres")))
         return result
 
-    def connect(self, peer):
-        if not self.pending or self.relays or not peer:
-            return
+    def service_environment(self, peer=None):
         values = dict(self.pending)
         for name in self.services:
             prefix = name.upper()
-            relay = Relay(peer, (values[prefix + "_HOST"], int(values[prefix + "_PORT"])))
-            self.relays.append(relay)
-            values[prefix + "_HOST"] = relay.host
-            values[prefix + "_PORT"] = str(relay.port)
+            host, port = values[prefix + "_HOST"], values[prefix + "_PORT"]
+            if peer:
+                relay = Relay(peer, (host, int(port)), service=self.service_network is not None)
+                self.relays.append(relay)
+                host, port = relay.host, str(relay.port)
+                values.update({prefix + "_HOST": host, prefix + "_PORT": port})
             if name in ("valkey", "redis") and prefix + "_PASSWORD" in values:
-                values[prefix + "_URL"] = f"redis://:{self.secret}@{relay.host}:{relay.port}"
+                values[prefix + "_URL"] = f"redis://:{self.secret}@{host}:{port}"
                 if name == "valkey" and "redis" not in self.services:
                     for key in ("_URL", "_HOST", "_PORT", "_PASSWORD"):
                         values["REDIS" + key] = values[prefix + key]
             if name == "postgres":
-                values.update(PGHOST=relay.host, PGPORT=str(relay.port))
+                values.update(PGHOST=host, PGPORT=port)
+        return values
+
+    def connect(self, peer):
+        if not self.pending or self.relays or not peer:
+            return
+        values = self.service_environment(peer)
         if hasattr(self, "fixtures"):
             relay = Relay(peer, self.fixtures.server_address)
             self.relays.append(relay)
@@ -902,6 +1014,11 @@ class Pipeline:
     def linux(self, step, output, env, state):
         link = env
         env = {}
+        if link and self.service_network:
+            # No relay or credential file in the source snapshot for sibling containers.
+            env = self.service_environment()
+            link = None
+            self.pending = {}
         mounts = [mount(self.source, "/source"), mount(output, "/results", False)]
         protected = bool(step.get("secrets"))
         shared = (not self.package_dir and not protected and self.config.get("cache", True) and not step.get("scan")
@@ -954,7 +1071,8 @@ class Pipeline:
         security_tool().record(self, findings, state)
 
     def run_container(self, spec, output, state, *, auxiliary=None, on_peer=None):
-        uid = self.launch(spec)
+        member = "kiln-check" if self.service_network and state.get("serviceContainers") and not auxiliary else None
+        uid = self.launch(spec, member=member)
         folder = STORE / "machines" / uid
         limit = time.monotonic() + 480
         try:
@@ -1132,10 +1250,19 @@ class Pipeline:
                     self.watch()
                     state.update(status="Passed")
                     continue
-                if step.get("services", True) and not services:
-                    for name, service in self.config.get("services", {}).items():
+                required = step_services(step, self.config)
+                if required and not services:
+                    if not self.service_network:
+                        self.service_network = ContainerGroup(self.dir, [*required, "kiln-check"])
+                    for name, service in required.items():
+                        state["startingService"] = name
+                        self.save()
                         services.update(self.ready(name, service))
-                self.pending = services if step.get("services", True) else {}
+                    state.pop("startingService", None)
+                if required:
+                    state["serviceContainers"] = dict(self.services)
+                    self.save()
+                self.pending = services if required else {}
                 env = self.bridge.name if self.pending else None
                 if (self.config.get("cache", True) and not step.get("scan") and not step.get("secrets")
                         and pool().prefs(ROOT)):
@@ -1240,6 +1367,9 @@ class Pipeline:
                     self.close(uid)
                 except Exception as exc:
                     self.log(f"Cleanup failed for {uid}: {exc}\n")
+            if self.service_network:
+                self.service_network.close()
+                self.service_network = None
             for step in self.record["steps"]:
                 if step["status"] == "Waiting":
                     step["status"] = "Skipped"
@@ -1568,7 +1698,8 @@ def preview(project, mode):
                 extra.append(recipe_plan["memory"])
     return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
         dict(name=s["name"], platform=s.get("platform","arm64"), trivy=bool(s.get("scan")), image=s.get("manifest") or s.get("chart") or s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
-             services=sorted(services) if s.get("services", True) and s.get("platform") not in ("stack","kubernetes") else [], secrets=sorted(s.get("secrets", {})))
+             services=sorted(step_services(s, project["config"])),
+             serviceImages=service_images(step_services(s, project["config"])), secrets=sorted(s.get("secrets", {})))
         for s in steps])
 
 

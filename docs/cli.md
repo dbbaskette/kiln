@@ -89,6 +89,29 @@ printf '%s\n' 'swift test' | kiln ci exec --base "Golden Gate" --dry-run
 printf '%s\n' 'uname -s > os.txt' | kiln ci exec --base "Ubuntu Server" --artifact os.txt
 ```
 
+For a database-backed check, add a disposable service. This example runs the client and server in separate Linux containers. Remove `--dry-run` after checking both images and the memory budget.
+
+```sh
+kiln --json ci exec --image postgres:16 --service pgvector:16 \
+  --postgres-db app_test --postgres-user app_owner --dry-run <<'CHECK'
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS vector;
+SELECT '[1,2,3]'::vector <-> '[1,2,3]'::vector;
+SQL
+CHECK
+```
+
+Choose one PostgreSQL preset. `postgres` and `pgvector` use version 17. `postgres:16` and `pgvector:16` select version 16. Repeat `--service` for `valkey` or `redis`. A one-off job starts only the services you name. The service container has a fresh disk and a generated password. Kiln removes it during cleanup. Existing scripts that install their own database need to use the injected connection settings instead.
+
+PostgreSQL clients read `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. For Spring Boot set the following **inside the guest** before running your tests.
+
+```sh
+export SPRING_DATASOURCE_URL="jdbc:postgresql://$PGHOST:$PGPORT/$PGDATABASE"
+export SPRING_DATASOURCE_USERNAME="$PGUSER"
+export SPRING_DATASOURCE_PASSWORD="$PGPASSWORD"
+```
+
 Use one of `--image` or `--base`. The latter must match a protected Tart Golden Image. Only the clone runs. Images accept `--arch arm64` or `--arch amd64` where supported. Add `--artifact` for each relative file or folder to collect. Use `--timeout` to set the guest execution limit in seconds. A dry run does not prove the guest can boot. Use `vm check NAME` to run a readiness probe.
 
 ## Build a local image

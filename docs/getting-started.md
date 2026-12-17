@@ -333,6 +333,12 @@ Test your working copy before pushing. A local run uses a disposable copy of tra
 
 ![Selected repository, test actions and console](images/local-ci.png)
 
+#### Run tests with a disposable database
+
+Open **CI → Pipelines → Edit → Add service → PostgreSQL**. Choose PostgreSQL 16 or 17, with pgvector if needed. The service starts before the first step that uses it. Connect with the supplied `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Leave the server installation out of the test script. Select the run to see the service image and container ID. Kiln removes the database after the run.
+
+For a one-off check from Terminal or a coding agent, use [ci exec with a service](cli.md).
+
 #### Try a pipeline that produces a report
 
 In a scratch Git repository containing a committed README.md, save this as `.kiln-ci.yml` at the root before adding the folder. If the folder is already registered, use **… → Import current settings from disk** and review before saving. Keep existing project settings unless you mean to replace them.

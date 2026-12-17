@@ -7,6 +7,14 @@ For local CI use the Kiln CLI with JSON output. For managed tasks use the offici
 
 For a standalone security check, use `$kiln-scan` in Codex or `/kiln-scan` in Claude Code. This runs Trivy only. Report HIGH and CRITICAL totals even when the scan passes. Never share raw matches.
 
+## Disposable CI databases
+
+When a check needs a database, prefer a separate, run-owned service container. Check the test configuration and project CI for the required engine, version, extensions and connection settings. Preserve saved pipelines. For new pipelines declare a `postgres` service in `.kiln-ci.yml` and put `services: false` on steps that do not use it.
+
+For one-off checks use `kiln --json ci exec --image IMAGE --service postgres` with the reviewed script on stdin. Preview first with `--dry-run`. Use `--service pgvector:16` for PostgreSQL 16 with vector support, `pgvector` for 17, or `postgres:16` for plain 16. Add `--postgres-db NAME` and `--postgres-user NAME` when tests expect specific names. Repeat `--service` for Valkey or Redis. Use the installed CLI schema to check support.
+
+Use the injected PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSWORD. Map them to the test framework inside the guest. For Spring set SPRING_DATASOURCE_URL to jdbc:postgresql://$PGHOST:$PGPORT/$PGDATABASE and export SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD from PGUSER and PGPASSWORD. Never print credentials or put them in command arguments. Use client tools only and initialize required extensions in the disposable database. Avoid installing a database server in the test image or VM, using a host database or starting nested Docker. Verify cleanup on every outcome.
+
 ## Compose stacks
 
 For a saved platform=stack pipeline step, use the normal CI, Hybrid or Verify workflow. It creates private volumes and a disposable source snapshot for each attempt. For a requested standalone stack, use the bundled CLI at /Applications/Kiln.app/Contents/Resources/CI/kiln. Run `kiln stack plan --path PROJECT` first. Report images, writable shares, requested grants, memory and the idle limit. For authorized testing run `kiln stack up --path PROJECT` in the foreground with the same profiles and branch. A lifecycle exitFrom job sets the result and tears down the stack. Otherwise identify your own run with `kiln stack list`, collect `kiln stack logs RUN_ID` and use `kiln stack down RUN_ID` on every exit. Check cleaned in status. Do not interrupt unrelated runs, share ports on the LAN, enable local builds, change permissions or restore volumes without authorization. Use --scan when the user wants Trivy image findings.
