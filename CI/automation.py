@@ -13,6 +13,7 @@ import time
 import uuid
 
 import kiln_ci as ci
+import services
 
 MODES = (*ci.SLOTS, "scan")
 ACTIVE = ("Queued", "Running", "Cleaning")
@@ -90,6 +91,10 @@ def commands():
     p.add_argument("--arch", choices=("arm64", "amd64"), help="Linux image only")
     p.add_argument("--memory", type=int, help="Linux container memory in MiB")
     p.add_argument("--cpus", type=int, help="Linux container CPU count")
+    p.add_argument("--service", action="append", choices=tuple(services.CI_PRESETS), default=[],
+                   help="Start a disposable service container for this job. Repeat for additional services.")
+    p.add_argument("--postgres-db", help="Initial disposable database name (default is the PostgreSQL user)")
+    p.add_argument("--postgres-user", help="Initial disposable PostgreSQL user (default postgres)")
     p.add_argument("--artifact", action="append", default=[], help="Relative output path")
     p.add_argument("--timeout", type=int, default=1800, help="Seconds after admission, 10 to 7200")
     p.add_argument("--name", default="One-off check")
@@ -244,10 +249,10 @@ def commands():
             p.add_argument("target")
         if verb in ("shell", "kubectl", "helm"):
             p.add_argument("args", nargs=argparse.REMAINDER)
-    services = group("service", "Private data services and managed volume recipes")
-    command(services, "list", "List data service presets")
+    service_commands = group("service", "Private data services and managed volume recipes")
+    command(service_commands, "list", "List data service presets")
     p = command(
-        services, "template", "Generate a private Compose service without credentials"
+        service_commands, "template", "Generate a private Compose service without credentials"
     )
     p.add_argument("name")
     p.add_argument("--persistent", action="store_true")
@@ -498,7 +503,8 @@ def summary(record, *, include_steps=False):
     row = {k: record[k] for k in fields if k in record}
     if include_steps:
         allowed = ("name", "platform", "image", "base", "status", "vm", "container",
-                   "driver", "cluster", "versions", "serviceNames", "trivy", "findings", "imageFindings")
+                   "driver", "cluster", "versions", "serviceNames", "serviceImages", "startingService",
+                   "serviceContainers", "trivy", "findings", "imageFindings")
         row["steps"] = [{k: s[k] for k in allowed if k in s} for s in record.get("steps", [])]
     if record.get("oneOff") and record.get("steps"):
         row["jobName"] = record["steps"][0]["name"]
@@ -679,6 +685,8 @@ def one_off(args):
     root = ci.project_root(args.path)
     ci.check(not os.environ.get("TART_WORKER"), "Nested jobs are disabled.")
     config = dict(cache=False, timeout=args.timeout, artifacts=args.artifact)
+    if args.service or args.postgres_db is not None or args.postgres_user is not None:
+        config["services"] = services.ci_services(args.service, args.postgres_db, args.postgres_user)
     step = dict(name=args.name, run=stdin_text(65536))
     if args.base is not None:
         ci.check(args.arch is None and args.memory is None and args.cpus is None,
@@ -832,8 +840,6 @@ def execute(args, catalog):
 
         return infra.dispatch(action, args), 0
     if group == "service":
-        import services
-
         return (
             services.catalog()
             if action == "list"

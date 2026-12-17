@@ -29,6 +29,7 @@ LEGACY_SKILLS = {"896e4d7a0869ef861b9e36aa863557e81d01bb6bdc10b4ad83f2a74b437e62
 # Exact previously shipped files. Never replace a customized skill.
 PREVIOUS = {
     "kiln": {
+        "7e397ca90878655ba7bab5d184ca385771bde4d573ebacfbf4b8d55a69c765a9",
         "98bd59bc1b816eca17e4d3f9b0664f48b4f31eed59085ecbd0c8bf9ec22a79a0",
         "f7269b1aaece5bbd8d6a92df200bc0b527da2abcbf0ed1f9ec80bb7a77101915",
         "4bc1b40a3e574560de06e7281aa300bff34e201ff8d7665356c619112cbab5ee",

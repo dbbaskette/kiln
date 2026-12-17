@@ -141,6 +141,51 @@ def catalog():
     return [dict(name=k, **v) for k, v in CATALOG.items()]
 
 
+# Only presets for which Pipeline.ready supplies fresh credentials and a
+# guest-only connection. Compose templates use a different grant model.
+CI_PRESETS = {
+    "postgres": ("postgres", CATALOG["postgres"]["image"]),
+    "postgres:16": ("postgres", "postgres:16"),
+    "pgvector": ("postgres", CATALOG["pgvector"]["image"]),
+    "pgvector:16": ("postgres", "pgvector/pgvector:pg16"),
+    "valkey": ("valkey", CATALOG["valkey"]["image"]),
+    "redis": ("redis", CATALOG["redis"]["image"]),
+}
+
+
+def ci_probe(name, service, cache):
+    """Probe known images only. Custom services retain the TCP contract."""
+    image = service["image"]
+    port = str(service["port"])
+    if name == "postgres" and image.startswith(("postgres:", "pgvector/pgvector:pg")):
+        env = service.get("env", {})
+        user = env.get("POSTGRES_USER", "postgres")
+        return ["pg_isready", "-h", "127.0.0.1", "-p", port, "-U", user,
+                "-d", env.get("POSTGRES_DB", user)]
+    if cache and image.startswith(("redis:", "valkey/valkey:")):
+        return ["/bin/sh", "-ec", f'test "$({name}-cli -p {port} ping)" = PONG']
+    return None
+
+
+def ci_services(presets, database=None, user=None):
+    """Build a new pipeline service map without importing saved project settings."""
+    import re
+
+    result = {}
+    for preset in presets:
+        name, image = CI_PRESETS[preset]
+        ci.check(name not in result, f"Choose only one {name} service.")
+        row = CATALOG[name]
+        result[name] = dict(image=image, port=row["port"], memory=row["memory"])
+    for key, value in (("POSTGRES_DB", database), ("POSTGRES_USER", user)):
+        if value is not None:
+            ci.check("postgres" in result, "Choose a PostgreSQL or pgvector service first.")
+            ci.check(re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", value),
+                     "Use a lowercase PostgreSQL identifier of up to 63 characters.")
+            result["postgres"].setdefault("env", {})[key] = value
+    return result
+
+
 def template(name, persistent=False, reference=""):
     ci.check(name in CATALOG, "Choose a service from service list.")
     row = CATALOG[name]

@@ -15,6 +15,8 @@ def diagnose(run, step):
         return "Runner", "Runner error"
     if run["status"] == "Interrupted":
         return "Runner", "Worker interrupted"
+    if step.get("startingService"):
+        return "Service", f"Could not start {step['startingService']} container"
     if run.get("scanningImages") or run["mode"] == "scan" or (
         step.get("trivy") or step.get("findings") is not None
     ):

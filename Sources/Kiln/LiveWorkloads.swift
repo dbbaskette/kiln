@@ -4,6 +4,7 @@ struct RunPreview: Decodable, Identifiable {
     struct Check: Decodable {
         let name, platform, image: String
         let services, secrets: [String]
+        var serviceImages: [String: String]?
         var trivy: Bool?
     }
     let memory: Int
@@ -34,7 +35,9 @@ struct RunPreviewSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(i + 1). \(check.name)").font(.headline)
                         Text(check.platform + " · " + check.image).foregroundStyle(.secondary)
-                        if !check.services.isEmpty { Label(check.services.joined(separator: ", "), systemImage: "server.rack") }
+                        if !check.services.isEmpty {
+                            Label(ciServiceSummary(check.services, images: check.serviceImages), systemImage: "server.rack")
+                        }
                         if !check.secrets.isEmpty { Label(check.secrets.joined(separator: ", "), systemImage: "key") }
                     }.padding().frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())
                 }

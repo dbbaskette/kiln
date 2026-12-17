@@ -219,6 +219,67 @@ class LocalTests(unittest.TestCase):
         with self.assertRaises(ci.Issue):
             ci.dispatch("cancel", "../", "quick")
 
+    def test_disposable_database_shared_only_by_steps_that_request_it(self):
+        import services
+        self.config.update(services=services.ci_services(["pgvector:16"], "app", "owner"), cache=False)
+        self.config["steps"] = [self.step, dict(self.step, services=False), self.step]
+        job = self.pipeline()
+        specs = []
+        uid = ci.new_id()
+
+        def ready(name, service):
+            job.services[name] = uid
+            job.children[uid] = unittest.mock.Mock()
+            job.children[uid].poll.return_value = None
+            return dict(POSTGRES_HOST="192.168.64.2", POSTGRES_PORT="5432", PGUSER="owner",
+                        PGPASSWORD=job.secret, PGDATABASE="app")
+
+        with patch.object(ci, "ContainerGroup") as group, patch.object(job, "ready", side_effect=ready) as start, \
+             patch.object(job, "run_container", side_effect=lambda spec, *_: specs.append(spec)):
+            result = job.run()
+        self.assertEqual(result["status"], "Passed")
+        start.assert_called_once()
+        group.return_value.close.assert_called_once()
+        for index in (0, 2):
+            self.assertIn("PGHOST=192.168.64.2", specs[index]["environment"])
+            self.assertIn("PGPASSWORD=" + job.secret, specs[index]["environment"])
+            self.assertEqual(result["steps"][index]["serviceContainers"], {"postgres": uid})
+        self.assertNotIn("serviceNames", result["steps"][1])
+        self.assertFalse(specs[1]["environment"])
+        self.assertNotIn(job.secret, json.dumps(result))
+        self.assertNotIn(job.secret, (self.directory / "console.log").read_text())
+
+    def test_vm_service_connections_are_scoped_to_the_guest(self):
+        job = self.pipeline()
+        job.services = {"postgres": "id"}
+        job.service_network = object()
+        job.relays = []
+        job.pending = dict(POSTGRES_HOST="192.168.64.2", POSTGRES_PORT="5432",
+                           PGUSER="owner", PGPASSWORD=job.secret)
+        with patch.object(ci, "Relay") as relay:
+            relay.return_value.host = "192.168.65.1"
+            relay.return_value.port = 12345
+            env = job.service_environment("192.168.65.3")
+            relay.assert_called_once_with("192.168.65.3", ("192.168.64.2", 5432), service=True)
+        self.assertEqual((env["PGHOST"], env["PGPORT"]), ("192.168.65.1", "12345"))
+        self.assertEqual(job.pending["POSTGRES_HOST"], "192.168.64.2")
+        self.assertEqual(job.relays, [relay.return_value])
+
+    def test_service_start_failure_is_tracked_and_cleaned(self):
+        import failures
+        import services
+        self.config["services"] = services.ci_services(["postgres"])
+        job = self.pipeline()
+        with patch.object(ci, "ContainerGroup") as group, patch.object(job, "linux") as guest, \
+             patch.object(job, "ready", side_effect=ci.Issue("cannot boot")):
+            result = job.run()
+        guest.assert_not_called()
+        group.return_value.close.assert_called_once()
+        self.assertTrue(result["cleaned"])
+        self.assertEqual(result["status"], "Failed")
+        self.assertEqual(failures.report([result])[0]["category"], "Service")
+        self.assertEqual(result["steps"][0]["startingService"], "postgres")
+
     def test_failure_skips_mac_and_cleans_owned_containers(self):
         self.config["steps"].append(dict(name="Mac", platform="macos", run="true"))
         pipeline = self.pipeline()

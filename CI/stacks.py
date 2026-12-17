@@ -216,26 +216,6 @@ def log_tail(job, name, uid):
     return ci.redact(data)
 
 
-class Member:
-    """Process-like completion handle for a single service in a shared network."""
-
-    def __init__(self, group, uid):
-        self.group = group
-        self.marker = ci.STORE / "machines" / uid / "finished"
-
-    def poll(self):
-        if self.marker.exists():
-            return int(self.marker.read_text())
-        return self.group.poll()
-
-    def stop(self):
-        deadline = time.monotonic() + 42
-        while self.poll() is None:
-            if time.monotonic() > deadline:
-                raise ci.Issue("The service did not stop. Closing the stack safely.")
-            time.sleep(0.1)
-
-
 def check_plan(root, step):
     plan = compose.compile_plan(root, step["file"], step.get("profiles", []))
     ci.check(plan.get("exitFrom"), "CI stacks require x-kiln.lifecycle.exitFrom.")
@@ -291,30 +271,15 @@ class Stack(ci.Pipeline):
     fixtures = None
     gateway = None
 
-    def stop_child(self, process):
-        if isinstance(process, Member):
-            process.stop()
-        else:
-            super().stop_child(process)
-
     def spawn(self, uid):
         if not self.group:
             return super().spawn(uid)
-        self.group.stdin.write((self.launch_name + " " + uid + "\n").encode())
-        self.group.stdin.flush()
-        return Member(self.group, uid)
+        return self.group.start(self.launch_name, uid)
 
     def network(self):
         names = [n["name"] for n in self.stack["nodes"] if n["kind"] == "container"]
         if names:
-            with (self.dir / "engine.log").open("ab") as log:
-                self.group = sp.Popen(
-                    [ci.ENGINE, "group", ",".join(names), self.dir.name],
-                    env=ci.environment(),
-                    stdin=sp.PIPE,
-                    stdout=log,
-                    stderr=log,
-                )
+            self.group = ci.ContainerGroup(self.dir, names)
 
     def watch(self):
         if self.parent:
@@ -897,7 +862,7 @@ class Stack(ci.Pipeline):
             except Exception as exc:
                 self.log("VM cleanup failed: " + str(exc) + "\n")
         for uid in self.record["owned"].copy():
-            if isinstance(self.children.get(uid), Member):
+            if isinstance(self.children.get(uid), ci.ContainerMember):
                 continue
             try:
                 self.close(uid)
@@ -905,13 +870,7 @@ class Stack(ci.Pipeline):
                 self.log("Container cleanup failed: " + str(exc) + "\n")
 
         if self.group:
-            with contextlib.suppress(BrokenPipeError):
-                self.group.stdin.close()
-            try:
-                self.group.wait(timeout=4)
-            except sp.TimeoutExpired:
-                self.group.kill()
-                self.group.wait()
+            self.group.close()
             for uid in self.record["owned"].copy():
                 try:
                     ci.remove_owned(uid, self.dir.name)
