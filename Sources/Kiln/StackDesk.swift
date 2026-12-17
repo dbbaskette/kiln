@@ -17,7 +17,7 @@ struct StackPlan: Decodable {
         struct Build: Decodable { let context, dockerfile: String }
         var build: Build?
         var platform, clone: String?
-        var packages, mcp: Bool?
+        var packages, mcp, automatic: Bool?
         var expose: [Int]?
         var id: String { name }
     }
@@ -39,8 +39,8 @@ struct StackPort: Decodable, Hashable {
 
 enum StackTemplate: String, CaseIterable {
     case web = "Web server", test = "Integration check", mixed = "Mac + web server"
-    case spring = "Spring Boot + Postgres + Redis", next = "Next.js + Postgres"
-    case python = "FastAPI + Redis", kafka = "Kafka + Postgres + API", agent = "Agent check"
+    case spring = "Spring Boot + Postgres + Valkey", next = "Next.js + Postgres"
+    case python = "FastAPI + Valkey", kafka = "Kafka + Postgres + API", agent = "Agent check"
     var icon: String {
         switch self {
         case .spring, .next, .python, .kafka: return "server.rack"
@@ -71,9 +71,11 @@ enum StackTemplate: String, CaseIterable {
             healthcheck:
               test: ["CMD", "pg_isready", "-U", "postgres"]
         """
-        let redis = """
-          redis:
-            image: redis:8-alpine
+        let valkey = """
+          valkey:
+            image: valkey/valkey:9-alpine
+            healthcheck:
+              test: ["CMD", "valkey-cli", "ping"]
         """
         func app(_ image: String, _ command: String, _ port: Int, _ env: String, _ deps: String) -> String {
             """
@@ -101,15 +103,15 @@ enum StackTemplate: String, CaseIterable {
         switch self {
         case .spring:
             return app("maven:3.9-eclipse-temurin-21", "mvn spring-boot:run", 8080,
-                #"["SPRING_DATASOURCE_URL=jdbc:postgresql://db/postgres","SPRING_DATASOURCE_USERNAME=postgres","SPRING_DATASOURCE_PASSWORD=$DB_PASSWORD","SPRING_DATA_REDIS_HOST=redis"]"#,
-                "{db: {condition: service_healthy}, redis: {condition: service_started}}") + postgres + "\n" + redis + "\n"
+                #"["SPRING_DATASOURCE_URL=jdbc:postgresql://db/postgres","SPRING_DATASOURCE_USERNAME=postgres","SPRING_DATASOURCE_PASSWORD=$DB_PASSWORD","SPRING_DATA_REDIS_HOST=valkey"]"#,
+                "{db: {condition: service_healthy}, valkey: {condition: service_healthy}}") + postgres + "\n" + valkey + "\n"
         case .next:
             return app("node:22-bookworm", "npm ci && npm run dev -- --hostname 0.0.0.0", 3000,
                 #"["DATABASE_URL=postgresql://postgres:$DB_PASSWORD@db:5432/postgres"]"#,
                 "{db: {condition: service_healthy}}") + postgres + "\n"
         case .python:
             return app("python:3.13-slim", "pip install -r requirements.txt && uvicorn main:app --host 0.0.0.0", 8000,
-                #"["REDIS_URL=redis://redis:6379"]"#, "[redis]") + redis + "\n"
+                #"["REDIS_URL=redis://valkey:6379"]"#, "{valkey: {condition: service_healthy}}") + valkey + "\n"
         case .kafka:
             return app("node:22-bookworm", "npm ci && npm start", 3000,
                 #"["KAFKA_BROKERS=broker:9092","DATABASE_URL=postgresql://postgres:$DB_PASSWORD@db:5432/postgres"]"#,
@@ -391,7 +393,7 @@ struct StackDesk: View {
             }
             if let job = plan.exitFrom { Label("Stop all guests when \(job) finishes", systemImage: "flag.checkered") }
             if plan.nodes.contains(where: \.buildRequired) {
-                Toggle("Allow Docker Buildx for reviewed build contexts", isOn: $build)
+                Toggle("Build tracked files in a disposable Docker Buildx VM", isOn: $build)
             }
             if !plan.legacy && plan.nodes.contains(where: { $0.kind == "container" }) {
                 Toggle("Scan container images with Trivy before launch", isOn: $scan)
@@ -413,11 +415,12 @@ struct StackDesk: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(node.name).font(.headline)
-                            Text(node.clone ?? node.platform ?? "Linux").foregroundStyle(.secondary)
+                            Text(node.automatic == true ? "Auto · ARM preferred" : (node.clone ?? node.platform ?? "Linux")).foregroundStyle(.secondary)
                             Spacer()
                             Text("\(node.memory) MiB").monospacedDigit()
                         }
                         Text(node.image).textSelection(.enabled)
+                        if node.kind=="container", !node.buildRequired { ImagePlatformCheck(reference:node.image) }
                         if !node.depends.isEmpty {
                             Label("After " + node.depends.joined(separator: ", "), systemImage: "arrow.turn.down.right")
                         }

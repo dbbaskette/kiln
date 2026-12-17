@@ -22,6 +22,15 @@ class ChatTests(unittest.TestCase):
     def call(self, action, **args):
         return self.client.call("workspace_" + action, dict(project=str(self.repo), **args))
 
+    def test_kubernetes_in_hybrid_preview_only(self):
+        step = dict(name="Smoke", platform="kubernetes", chart="chart", job="smoke", versions=["1.36"])
+        project = dict(self.project, config=dict(steps=[step]))
+        preview = chat.preview(project, {})
+        self.assertEqual(preview["checks"][0]["versions"], ["1.36"])
+        self.assertEqual(preview["guestMiB"], 6144)
+        with self.assertRaises(ci.Issue):
+            chat.preview(project, dict(mode="isolated"))
+
     def test_hybrid_preview_has_no_effects_or_commands(self):
         result = self.call("plan")
         self.assertEqual((result["mode"], result["check"]), ("hybrid", "full"))

@@ -18,6 +18,17 @@ import test_local
 
 
 class AccessTests(unittest.TestCase):
+    def test_cloud_tools_only_expose_scoped_metadata(self):
+        a = dict(project="a", started=1, method="buildpacks", status="Passed", private="sensitive",
+                 steps=[dict(platform="kubernetes", status="Passed", clusters=[dict(version="1.37")])])
+        with patch.object(ci, "history", return_value=[a,dict(a,project="b",started=2)]):
+            builds = hub.builtin("a", "studio_buildpacks")["builds"]
+            checks = hub.builtin("a", "studio_kubernetes")
+        for rows in (builds, checks):
+            self.assertEqual([r["started"] for r in rows], [1])
+            self.assertNotIn("sensitive", json.dumps(rows))
+        self.assertEqual(checks[0]["clusters"][0]["version"], "1.37")
+
     def setUp(self):
         test_local.LocalTests.setUp(self)
         ci.write(ci.project_file(self.id), ci.project_for(self.repo, self.config))

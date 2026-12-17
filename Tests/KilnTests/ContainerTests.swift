@@ -13,7 +13,7 @@ final class ContainerTests: XCTestCase {
     }
 
     func testWorkloadSettings() throws {
-        for recipe in [ContainerRecipe.web, .shell, .redis] { XCTAssertNil(recipe.spec.problem) }
+        for recipe in [ContainerRecipe.web, .shell, .redis, .valkey] { XCTAssertNil(recipe.spec.problem) }
         var value = ContainerRecipe.web.spec
         value.network = false
         XCTAssertNotNil(value.problem)

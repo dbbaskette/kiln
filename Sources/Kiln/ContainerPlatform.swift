@@ -107,3 +107,27 @@ struct RosettaSetup: View {
         }
     }
 }
+
+struct ImagePlatformCheck: View {
+    var reference: String
+    @State private var result = ""
+    @State private var checking = false
+    private struct Probe: Decodable {let platforms:[String]; let detail:String}
+    var body: some View {
+        HStack {
+            Button(checking ? "Checking…" : "Check platforms") {
+                let requested=reference
+                checking=true
+                Task {
+                    defer { checking=false }
+                    do {
+                        let data=try await CITool.invoke(["image","platforms",requested],cli:true)
+                        let probe=try JSONDecoder().decode(Probe.self,from:data)
+                        if requested==reference {result=probe.platforms.joined(separator:" / ").uppercased()+"  "+probe.detail}
+                    } catch { if requested==reference {result=error.localizedDescription} }
+                }
+            }.disabled(checking || reference.isEmpty).buttonStyle(.link)
+            if !result.isEmpty { Text(result).font(.callout).foregroundStyle(.secondary) }
+        }.onChange(of:reference) { _ in result="" }
+    }
+}

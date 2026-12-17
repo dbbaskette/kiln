@@ -85,6 +85,8 @@ struct ToolProfiles: View {
                     ("studio_detective", "Failed checks and replay evidence"),
                     ("studio_gateway", "Local application addresses"),
                     ("studio_mock", "Mock route inventory"),
+                    ("studio_buildpacks","Buildpacks builders and project results"),
+                    ("studio_kubernetes","Kubernetes CI checks and cleanup"),
                     ("studio_checks", "Recent pipeline outcomes"),
                 ]
             )

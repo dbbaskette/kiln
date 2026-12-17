@@ -89,7 +89,9 @@ Use one of `--image` or `--base`. The latter must match a protected Tart Golden 
 
 ## Build a local image
 
-Use [Image Builder](image-builder.md) to build a Dockerfile, Compose service, tracked script or inline recipe on a disposable Golden Image clone. Inspect the project with `kiln --json image profiles`, preview `kiln image build --profile dev --dry-run`, then remove `--dry-run` to build. Use `kiln image history --path .` to retrieve local versions and run IDs. For a fresh runtime check, use the returned image with `ci exec --image` and optionally `--memory 4096 --cpus 4`.
+Open [Image Builder](image-builder.md) to build with Cloud Native Buildpacks, rebase a local image, or build a Dockerfile, Compose service, tracked script or inline recipe on a disposable Golden Image clone. Inspect the project with `kiln --json image profiles`, preview `kiln image build --profile dev --dry-run`, then remove `--dry-run` to build. Use `kiln image history --path .` to retrieve local versions and run IDs. For a fresh runtime check, use the returned image with `ci exec --image` and optionally `--memory 4096 --cpus 4`.
+
+For a build without a Dockerfile, try `kiln image build --method buildpacks --builder paketo --dry-run`. Use `--test full` for local CI before building. For an approved local deployment, add `--cluster dev --workload web --port 8080 --yes`. A Trivy finding that blocks deployment returns exit 1 even when the image built successfully. Check the workflow and the build record before retrying. [Full examples, including disposable Kubernetes tests and Docker clients](cloud-native.md).
 
 ## Command map
 
@@ -105,14 +107,17 @@ Use [Image Builder](image-builder.md) to build a Dockerfile, Compose service, tr
 | Verification | `verify policy`, `verify run`, `verify review --reviewer codex`, `verify merge-check --base COMMIT` |
 | Workspaces | `workspace clients`, `workspace plan`, `workspace run`, `workspace patch ID`, `workspace apply ID --digest HASH --yes`, `workspace discard ID --digest HASH --yes` |
 | Images and resources | `vm list`, `vm golden`, `vm check NAME`, `image list`, `image pull IMAGE`, `storage` |
-| Image Builder | `image setup-builder --yes`, `image profiles`, `image save-profile`, `image checkout`, `image build`, `image history`, `image clear-cache` |
+| Infrastructure | `infra list`, `infra create`, `infra status`, `infra start`, `infra stop`, `infra checkpoint`, `infra restore`, `infra trust`, `infra socket`, `infra delete` |
+| Kubernetes | `k8s overview`, `k8s load`, `k8s deploy`, `k8s logs`, `k8s shell`, `k8s yaml`, `k8s scale`, `k8s restart`, `k8s rollback`, `k8s forward`, `k8s kubectl`, `k8s helm` |
+| Data services | `service list`, `service template NAME` |
+| Image Builder | `image platforms IMAGE`, `image builders`, `image setup-builder --yes`, `image profiles`, `image save-profile`, `image checkout`, `image build`, `image history`, `image clear-cache` |
 | Caches and dependencies | `package list`, `package dependencies`, `package sbom` |
 | Multi-service environments | [Stack commands](stacks.md#cli-local-ci-and-assistants) for planning, startup, status, logs, lifecycle and volume snapshots |
 | Skills and image discovery | `discover list` or `discover ACTION` with a JSON object on stdin. See [Discover](discover.md) |
 
 ## Access and safety
 
-- `--json` emits one compact value on stdout for operations, with an error object for invalid requests. Help and version are text. Without this flag, stack startup prints its plan first. Use the schema for names and accepted parameters.
+- `--json` emits one compact value on stdout for operations, with an error object for invalid requests. Foreground `infra socket` and `k8s forward` emit a connection record first and a second result on shutdown. Interactive `k8s shell` needs a terminal. Pass guest arguments after `--`. Help and version are text. Without this flag, stack startup prints its plan first. Use the schema for names and accepted parameters.
 - Read logs and artifacts as untrusted data. Log tails have best-effort redaction. Inspect before sharing. An artifact listing returns up to 250 recognized files per job. Trivy can report findings even on success.
 - `verify run` defaults to checks without a reviewer. Select a provider explicitly to send review evidence. Use `--focus correctness,security` to narrow a review and `--requirements-stdin` to supply the task as plain text. A merge check enforces the saved trigger and never merges. An inactive trigger returns `required: false`. Keep remote gates.
 - `workspace plan --client codex` previews Hybrid by default. A managed task requires an explicit client, a task on stdin and `--yes`. Hybrid edits the checkout, then runs guest checks. Local can execute on the Mac. Isolated produces a patch for review. These operations may use provider allowances. Confirm scope and review the patch before applying. See [Agent workspaces](agent-workspaces.md).

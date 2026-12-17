@@ -120,13 +120,13 @@ struct ContainerItem: Identifiable, Equatable {
 }
 
 enum ContainerRecipe: String, CaseIterable, Identifiable {
-    case web = "Web server", shell = "Linux shell", redis = "Redis", custom = "Custom image"
+    case web = "Web server", shell = "Linux shell", valkey = "Valkey", redis = "Redis", custom = "Custom image"
     var id: Self { self }
     var icon: String {
         switch self {
         case .web: return "globe"
         case .shell: return "terminal"
-        case .redis: return "square.3.layers.3d"
+        case .valkey, .redis: return "square.3.layers.3d"
         case .custom: return "shippingbox"
         }
     }
@@ -134,6 +134,7 @@ enum ContainerRecipe: String, CaseIterable, Identifiable {
         switch self {
         case .web: return .blue
         case .shell: return LibraryTheme.mint
+        case .valkey: return .teal
         case .redis: return LibraryTheme.berry
         case .custom: return LibraryTheme.violet
         }
@@ -142,6 +143,7 @@ enum ContainerRecipe: String, CaseIterable, Identifiable {
         switch self {
         case .web: return .init(name: "web", image: "nginx:alpine", ports: [.init(host: 8080, guest: 80)])
         case .shell: return .init(name: "alpine", image: "alpine:3.22", command: ["sleep", "infinity"], cpus: 1, memory: 256)
+        case .valkey: return .init(name: "valkey", image: "valkey/valkey:9-alpine", ports: [.init(host: 6379, guest: 6379)])
         case .redis: return .init(name: "redis", image: "redis:7-alpine", ports: [.init(host: 6379, guest: 6379)])
         case .custom: return .init(name: "", image: "")
         }
@@ -151,6 +153,7 @@ enum ContainerRecipe: String, CaseIterable, Identifiable {
         switch basename {
         case "nginx": return .web
         case "alpine": return .shell
+        case "valkey": return .valkey
         case "redis": return .redis
         default: return .custom
         }

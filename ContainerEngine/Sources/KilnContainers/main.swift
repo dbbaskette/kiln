@@ -466,6 +466,21 @@ func main() async throws {
         throw ContainerIssue("Unsupported platform.")
     }
     switch action {
+    case "platforms":
+        let ref = ContainerSpec.reference(value)
+        _ = try Reference.parse(ref)
+        guard !ref.hasPrefix(pinPrefix) else { throw ContainerIssue("Reserved image name.") }
+        var choices = Set<ContainerArchitecture>()
+        for arch in [ContainerArchitecture.arm64, .amd64] {
+            if try await storage(arch).getOrNil(reference: ref) != nil { choices.insert(arch) }
+        }
+        if !ref.hasPrefix("localhost/kiln-build/") && !ref.contains("/kiln-local/") {
+            do { choices.formUnion(try await available(ref)) }
+            catch { if choices.isEmpty { throw error } }
+        }
+        _ = try preference.resolve(available: choices)
+        try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(choices.map(\.rawValue).sorted()))
+        return
     case "scan-layout":
         guard args.count == 4, preference != .automatic else { throw ContainerIssue("Missing scan destination.") }
         let (image, arch) = try await fetch(value, preference: preference)

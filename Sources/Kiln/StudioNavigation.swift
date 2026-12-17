@@ -61,6 +61,7 @@ struct StudioTool: Identifiable {
     }
     static let all: [Self] = [
         .init(.stacks, "stacks", "Stacks", "square.3.layers.3d", "Compose projects and machines", "docker compose yaml recipe branch stack"),
+        .init(.stacks, "kubernetes", "Kubernetes", "helm", "Manage clusters and deploy local images", "k8s kind k3s kubectl helm pods ingress"),
         .init(.stacks, "kits", "Development Kits", "shippingbox.fill", "Analyze a project and build a kit", "discover compose recipes environment share"),
         .init(.stacks, "templates", "Templates", "rectangle.stack.badge.plus", "Start from a recipe", "examples compose"),
         .init(
@@ -76,7 +77,7 @@ struct StudioTool: Identifiable {
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",
             "logs terminal ports"),
         .init(
-            .containers, "builds", "Builds", "hammer.fill", "Build images and inspect history", "image builder buildx dockerfile profiles recipe compose"),
+            .containers, "builds", "Builds", "hammer.fill", "Build images and inspect history", "image builder buildx dockerfile profiles recipe compose buildpacks paketo"),
         .init(
             .containers, "catalog", "Container images", "square.stack.3d.up", "Pull and browse images", "discover docker hub chainguard ghcr oci registry"),
         .init(
@@ -128,6 +129,9 @@ struct StudioTool: Identifiable {
             "Versions and upgrade trials", "license libraries packages"),
         .init(
             .manage, "live", "What’s Running", "waveform.path.ecg", "Active workloads and cleanup", "activity monitor memory owner ports age"),
+        .init(
+            .manage, "infrastructure", "Infrastructure", "server.rack", "Manage Linux guest resources", "docker testcontainers engine lifecycle"),
+        .init(.manage,"migration","Docker migration","arrow.right.square","Preview Compose compatibility","docker desktop import migrate"),
         .init(
             .manage, "Resources", "Resources", "memorychip", "Memory, cleanup and alerts",
             "ram limits capacity idle storage notifications"),

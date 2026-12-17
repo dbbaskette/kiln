@@ -103,6 +103,7 @@ struct PipelineEditor: View {
                 }
                 ForEach(steps.indices, id: \.self) { i in
                     let guest = steps[i]["guest"] != nil
+                    let kubernetes = steps[i]["platform"] as? String == "kubernetes"
                     let stack = steps[i]["platform"] as? String == "stack"
                     VStack(spacing: 6) {
                         HStack {
@@ -112,8 +113,9 @@ struct PipelineEditor: View {
                                 Text("Linux AMD64").tag("amd64")
                                 Text("Linux VM").tag("linux-vm")
                                 Text("macOS VM").tag("macos")
+                                if kubernetes { Text("Kubernetes").tag("kubernetes") }
                                 if stack { Text("Stack").tag("stack") }
-                            }.labelsHidden().frame(width: 128).disabled(guest || stack)
+                            }.labelsHidden().frame(width: 128).disabled(guest || stack || kubernetes)
                             Picker("Run starting with", selection: field(i, "when", "quick")) {
                                 Text("Quick +").tag("quick")
                                 Text("Full +").tag("full")
@@ -127,7 +129,13 @@ struct PipelineEditor: View {
                                 }
                             } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("Remove check")
                         }
-                        if stack {
+                        if kubernetes {
+                            HStack {
+                                TextField("Manifest or chart",text:field(i,steps[i]["chart"] == nil ? "manifest":"chart"))
+                                TextField("Job name",text:field(i,"job"))
+                            }
+                            Text("Uses \(steps[i]["driver"] as? String ?? "kind"). Configure versions, Helm or a trusted namespace in Advanced.").font(.caption).foregroundStyle(.secondary)
+                        } else if stack {
                             TextField("Compose file", text: field(i, "file"))
                             Text("Use a prebuilt stack with x-kiln.lifecycle.exitFrom. Add approved test bases in Advanced.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -138,7 +146,7 @@ struct PipelineEditor: View {
                                 Text("Grant Agent CI separately in Kiln Secrets for managed tasks.").font(.caption)
                             }
                         }
-                        if !stack { TextField(guest ? "Relative guest script" : "Command in guest",
+                        if !stack && !kubernetes { TextField(guest ? "Relative guest script" : "Command in guest",
                                   text: field(i, guest ? "guest" : "run"), axis: .vertical)
                             .lineLimit(1...5).font(.system(.callout, design: .monospaced)) }
                     }.textFieldStyle(.roundedBorder).padding(.horizontal, 2)
@@ -202,10 +210,12 @@ struct PipelineEditor: View {
                     Button("Linux VM") { step("linux-vm", "quick") }
                     Button("macOS VM") { step("macos", "full") }
                     Button("Compose integration check") { step("stack", "full") }
+                    Button("Kubernetes Job") { step("kubernetes","full") }
                     Button("Release check") { step("macos", "release") }
                 }.fixedSize()
                 Menu("Add service") {
                     Button("PostgreSQL") { service("postgres", "postgres:17", 5432) }
+                    Button("Valkey") { service("valkey", "valkey/valkey:9-alpine", 6379) }
                     Button("Redis") { service("redis", "redis:8", 6379) }
                     Button("Nginx") { service("web", "nginx:alpine", 80) }
                 }.fixedSize()
@@ -248,7 +258,9 @@ struct PipelineEditor: View {
         update { config in
             var steps = config["steps"] as? [[String: Any]] ?? []
             var added = ["name": "New check", "run": "", "platform": platform, "when": when]
-            if platform == "stack" {
+            if platform == "kubernetes" {
+                added = ["name":"Kubernetes","platform":platform,"driver":"kind","manifest":"k8s/check.yaml","job":"verify","when":when]
+            } else if platform == "stack" {
                 added = ["name": "Integration", "platform": platform, "file": "compose.yaml", "when": when]
             } else if !Self.isVM(platform) { added["image"] = "alpine:3.22" }
             steps.append(added)

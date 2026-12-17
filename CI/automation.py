@@ -174,8 +174,119 @@ def commands():
     vm = group("vm", "VM inventory and CI readiness")
     command(vm, "list", "List local Tart VMs")
     command(vm, "golden", "List protected versions and recorded readiness")
-    command(vm, "check", "Test a disposable clone of a Golden Image").add_argument("name")
+    command(vm, "check", "Test a disposable clone of a Golden Image").add_argument(
+        "name"
+    )
+    k8s = group("k8s", "Operate an isolated Kiln cluster")
+    for verb in (
+        "overview",
+        "logs",
+        "shell",
+        "yaml",
+        "scale",
+        "restart",
+        "rollback",
+        "load",
+        "deploy",
+        "kubectl",
+        "helm",
+    ):
+        p = command(k8s, verb, verb.title() + " in the selected managed guest")
+        p.add_argument("name", help="Infrastructure name")
+        p.add_argument("--namespace", "-n", default="default")
+        if verb in ("shell", "logs"):
+            p.add_argument("pod")
+        if verb in ("load", "deploy"):
+            p.add_argument("--image", required=True)
+            p.add_argument("--arch", choices=("arm64", "amd64"), default="arm64")
+        if verb in ("scale", "restart", "rollback", "deploy"):
+            p.add_argument("--workload", required=True)
+            confirm(p)
+        if verb == "deploy":
+            p.add_argument("--port", type=int, default=8080)
+        if verb == "scale":
+            p.add_argument("--replicas", type=int, required=True)
+        if verb == "yaml":
+            p.add_argument(
+                "kind",
+                choices=(
+                    "pods",
+                    "deployments",
+                    "services",
+                    "ingresses",
+                    "persistentvolumeclaims",
+                    "jobs",
+                    "statefulsets",
+                    "daemonsets",
+                    "replicasets",
+                ),
+            )
+            p.add_argument("target")
+        if verb in ("shell", "kubectl", "helm"):
+            p.add_argument("args", nargs=argparse.REMAINDER)
+    services = group("service", "Private data services and managed volume recipes")
+    command(services, "list", "List data service presets")
+    p = command(
+        services, "template", "Generate a private Compose service without credentials"
+    )
+    p.add_argument("name")
+    p.add_argument("--persistent", action="store_true")
+    p.add_argument("--secret", default="", help="Keychain reference only")
+    infra = group("infra", "Manage private Linux infrastructure")
+    command(infra, "list", "Show allocated resources and machine IDs")
+    p = command(infra, "create", "Create and start an isolated infrastructure machine")
+    p.add_argument("name")
+    p.add_argument("--driver", choices=("k3s", "kind", "docker"), default="k3s")
+    p.add_argument("--version", choices=("1.37", "1.36"), default="1.37")
+    p.add_argument("--base", default="Docker Buildx")
+    p.add_argument("--cpus", type=int, default=4)
+    p.add_argument("--memory", type=int, default=6144)
+    p.add_argument(
+        "--idle",
+        type=int,
+        default=30,
+        help="Stop after minutes without Kiln commands, zero disables",
+    )
+    p.add_argument("--intel", action="store_true")
+    for verb in ("status", "start", "stop", "delete", "checkpoint", "restore"):
+        p = command(infra, verb, verb.title() + " a managed machine")
+        p.add_argument("name")
+        if verb in ("delete", "restore", "checkpoint"):
+            p.add_argument("--id", required=True)
+            confirm(p)
+    p = command(k8s, "forward", "Forward a service to loopback until interrupted")
+    p.add_argument("name")
+    p.add_argument("service")
+    p.add_argument("--port", type=int, required=True)
+    p.add_argument("--local", type=int, default=0)
+    p.add_argument("--open", action="store_true", help="Open the forwarded HTTP service in the default browser")
+    p.add_argument("--namespace", "-n", default="default")
+    p = command(
+        infra, "trust", "Allow a trusted project to create disposable namespaces"
+    )
+    p.add_argument("name")
+    path(p)
+    p.add_argument("--id", help="Require this exact machine identity")
+    p.add_argument("--revoke", action="store_true")
+    confirm(p)
+    p = command(
+        infra,
+        "socket",
+        "Serve the dedicated guest Docker API on a private Unix socket until interrupted",
+    )
+    p.add_argument("name")
+    p.add_argument(
+        "--testcontainers",
+        action="store_true",
+        help="Allow the Mac to reach published guest ports for this session",
+    )
+    confirm(p)
     images = group("image", "OCI container images")
+    p = command(
+        images, "platforms", "Check Linux architectures before pulling an image"
+    )
+    p.add_argument("reference")
+    command(images, "builders", "List pinned Cloud Native Buildpacks builders")
     command(images, "list", "Browse local images")
     p = command(images, "pull", "Pull an OCI image into Kiln")
     p.add_argument("reference")
@@ -213,7 +324,7 @@ def commands():
     )
     path(p)
     p.add_argument("--tag", help="Guest image:tag to export")
-    p.add_argument("--arch", choices=("amd64", "arm64"))
+    p.add_argument("--arch", choices=("amd64", "arm64", "both"))
     p.add_argument("--base", help="Protected Linux builder")
     p.add_argument("--profile")
     p.add_argument(
@@ -221,7 +332,24 @@ def commands():
         action="store_true",
         help="Read an explicit JSON build specification",
     )
-    p.add_argument("--method", choices=("dockerfile", "compose", "script"))
+    p.add_argument(
+        "--method", choices=("dockerfile", "compose", "script", "buildpacks", "rebase")
+    )
+    p.add_argument(
+        "--builder", help="paketo, paketo-node, paketo-go or an OCI builder reference"
+    )
+    p.add_argument(
+        "--buildpack",
+        dest="buildpacks",
+        action="append",
+        help="Ordered buildpack OCI image",
+    )
+    p.add_argument(
+        "--run-image",
+        dest="runImage",
+        help="Compatible runtime base for build or rebase",
+    )
+    p.add_argument("--previous", help="Existing local Kiln Buildpacks image to rebase")
     p.add_argument("--file", help="Tracked file relative to the project")
     p.add_argument("--service", help="Compose service")
     p.add_argument("--cpus", type=int)
@@ -245,7 +373,23 @@ def commands():
     p.add_argument("--timeout", type=int)
     p.add_argument("--scan", action="store_true", default=None)
     p.add_argument("--push", help="Publish to an explicit registry/repository:tag")
-    p.add_argument("--yes", action="store_true", help="Confirm --push")
+    p.add_argument(
+        "--test", choices=("quick", "full"), help="Gate this build on local CI"
+    )
+    p.add_argument(
+        "--cluster", help="Load and deploy on this running local Kubernetes machine"
+    )
+    p.add_argument(
+        "--stack-out", help="Create a new, reviewable Compose file in this checkout"
+    )
+    p.add_argument("--workload", default="app")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--namespace", default="default")
+    p.add_argument(
+        "--yes",
+        action="store_true",
+        help="Confirm publishing or local cluster deployment",
+    )
     p.add_argument("--dry-run", action="store_true")
     packages = group("package", "Packages and dependencies")
     command(packages, "list", "Inspect the shared Package Library")
@@ -333,6 +477,8 @@ def summary(record):
 def outcome(record):
     if record.get("cleaned") is False:
         return 4
+    if record.get("workflow", {}).get("blocked"):
+        return 1
     if record.get("status") == "Cancelled":
         return 130
     return (
@@ -647,6 +793,18 @@ def golden():
 def execute(args, catalog):
     cmd = args.operation
     group, _, action = cmd.partition(" ")
+    if group in ("infra", "k8s"):
+        import infra
+
+        return infra.dispatch(action, args), 0
+    if group == "service":
+        import services
+
+        return (
+            services.catalog()
+            if action == "list"
+            else services.template(args.name, args.persistent, args.secret)
+        ), 0
     if cmd == "schema":
         return schema(catalog), 0
     if cmd == "doctor":
@@ -696,6 +854,13 @@ def execute(args, catalog):
                 env=dict(os.environ, TART_NO_AUTO_PRUNE="1"),
             )
         ), 0
+    if cmd == "image builders":
+        import buildpacks
+
+        return [
+            dict(name=k, builder=v[0], buildpacks=v[1])
+            for k, v in buildpacks.CATALOG.items()
+        ], 0
     if cmd == "image setup-builder":
         import builder_setup
         return builder_setup.install(args.name), 0
@@ -725,13 +890,17 @@ def execute(args, catalog):
                 args.revision,
                 args.default,
             ), 0
-        import builder
+        import workflow
 
         text = "" if sys.stdin.isatty() else sys.stdin.read(65537)
         ci.check(len(text) <= 65536, "Recipe too large.")
         options = profiles.resolve(args, text)
-        result = builder.build(options, profiles.command(options))
+        result = workflow.run(args, options)
         return result, 0 if args.dry_run else outcome(result)
+    if cmd == "image platforms":
+        import platforms
+
+        return platforms.check(args.reference), 0
     if group == "image":
         command = [ci.ENGINE, action]
         if action == "pull":
@@ -768,10 +937,14 @@ def execute(args, catalog):
 
 
 def main(argv):
-    compact = "--json" in argv
+    boundary = argv.index("--") if "--" in argv else len(argv)
+    compact = "--json" in argv[:boundary]
     try:
         parser, catalog = commands()
-        args = parser.parse_args((["--json"] if compact else []) + [a for a in argv if a != "--json"])
+        args = parser.parse_args(
+            (["--json"] if compact else []) + [a for a in argv[:boundary] if a != "--json"]
+            + argv[boundary:]
+        )
         result, code = execute(args, catalog)
         print(json.dumps(result, indent=None if compact else 2, ensure_ascii=False))
         return code

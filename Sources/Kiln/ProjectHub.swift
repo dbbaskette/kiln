@@ -14,6 +14,7 @@ struct ProjectOverview: Decodable {
     var options = StudioLimits()
     var total = 0, free: Int64 = 0
     var battery = false
+    var infrastructure: Int?
     var checkpoints = [Snapshot](), databases = [Snapshot]()
 }
 struct LibraryDependency: Decodable, Identifiable {
@@ -98,10 +99,11 @@ struct ProjectHub: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if page == "Data services" { ServiceCatalog() }
                     if page == "Resources" {
                         MemoryPanel(
                             overview: data,
-                            allocated: desk.snapshot.runs.filter(\.active).reduce(0) {
+                            allocated: (data.infrastructure ?? 0) + desk.snapshot.runs.filter(\.active).reduce(0) {
                                 $0 + ($1.estimate ?? 0)
                             }, preview: desk.preview)
                         limits
@@ -116,7 +118,7 @@ struct ProjectHub: View {
                         case "Artifacts": artifactList
                         default: dashboard(project)
                         }
-                    } else {
+                    } else if page != "Data services" {
                         VStack(alignment: .leading, spacing: 12) {
                             Label("Start with a Git folder", systemImage: "folder.badge.plus").font(.title2.bold())
                             Text(GuideTopic.bundled.first { $0.id == page }?.purpose ?? "Choose a trusted project.")
@@ -487,7 +489,7 @@ struct ProjectHub: View {
     private var environmentTemplate: String {
         """
         environment:
-          services: ['postgres:17', 'redis:8']
+          services: ['postgres:17', 'valkey/valkey:9-alpine']
           application:
             runtime: node:22-bookworm
             command: npm ci && npm run dev -- --host 0.0.0.0
@@ -539,6 +541,16 @@ struct ProjectHub: View {
     }
 
     @ViewBuilder private var database: some View {
+        ForEach(["valkey","redis"],id:\.self) { cache in
+            if let id = live?.services?[cache],let uid = UUID(uuidString:id) {
+                HStack {
+                    Label(cache.capitalized,systemImage:"bolt.horizontal.circle").font(.headline)
+                    Text("Private · "+cache.uppercased()+"_URL").font(.body.monospaced()).textSelection(.enabled)
+                    Spacer()
+                    Button("Open Shell"){ shell(uid) }
+                }.padding().modifier(LibraryGlassSurface())
+            }
+        }
         if live?.services?["postgres"] != nil {
             Text("PostgreSQL").font(.title2.bold())
             if let project, let live {

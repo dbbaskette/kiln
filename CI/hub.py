@@ -24,6 +24,8 @@ BUILTINS = {
     "studio_detective": "Compare the most recent failed pipeline with a passing baseline and replays.",
     "studio_gateway": "Read local gateway availability and configured routes.",
     "studio_mock": "List configured mock methods, paths, status codes and latency without bodies.",
+    "studio_buildpacks": "List builder names and recent Buildpacks outcomes for this project.",
+    "studio_kubernetes": "Read Kubernetes CI outcomes and test versions for this project.",
     "studio_checks": "Show the latest pipeline outcomes for this project.",
 }
 EMPTY = {"revision": "", "profiles": [], "servers": []}
@@ -400,6 +402,14 @@ def builtin(pid, name):
             {k: r[k] for k in ("method", "path", "status", "delay")}
             for r in lab.config(pid)["mocks"]
         ]
+    if name == "studio_buildpacks":
+        import buildpacks
+        return dict(builders=list(buildpacks.CATALOG), builds=heapq.nlargest(10,(
+            {k:r.get(k) for k in ("started","status","architecture","manifest","sbomReports","imageFindings")}
+            for r in ci.history() if r.get("project")==pid and r.get("method") in ("buildpacks","rebase")),key=lambda r:r["started"]))
+    if name == "studio_kubernetes":
+        return heapq.nlargest(10,(dict(started=r["started"],status=s["status"],cleaned=r.get("cleaned"),clusters=s.get("clusters",[]))
+           for r in ci.history() if r.get("project")==pid for s in r.get("steps",[]) if s.get("platform")=="kubernetes"),key=lambda r:r["started"])
     if name == "studio_checks":
         return heapq.nlargest(
             10,

@@ -164,7 +164,7 @@ def secret_bindings(step):
     check(step.get("platform") not in VM_PLATFORMS, "Secret delivery requires a Linux container.")
     result = []
     reserved = set(CACHE) | {"CI", "CI_SOURCE", "CI_RESULTS", "MAVEN_ARGS", "MAVEN_OPTS", "CARGO_HOME",
-                             "PGPASSWORD", "PGUSER", "PGDATABASE", "PGHOST", "PGPORT", "REDIS_PASSWORD"}
+                             "PGPASSWORD", "PGUSER", "PGDATABASE", "PGHOST", "PGPORT", "REDIS_PASSWORD", "VALKEY_PASSWORD", "VALKEY_URL", "REDIS_URL"}
     for key, item in requested.items():
         check(isinstance(key, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", key), "Invalid secret key.")
         # Short references support applications that expect the original variable.
@@ -212,6 +212,10 @@ def validate(config):
         check(isinstance(env, dict) and all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k)
               and isinstance(v, str) for k, v in env.items()), "Use string environment values.")
     for step in steps:
+        if step.get("platform") == "kubernetes":
+            import kube_check
+            kube_check.validate(step)
+            continue
         if step.get("platform") == "stack":
             keys(step, "name platform file when profiles bases")
             string(step.get("name"))
@@ -371,7 +375,7 @@ def reservation(steps, services, config=None):
     # Service guests stay up from their first use until cleanup. Checks run serially.
     live = estimate = 0
     for step in steps:
-        if step.get("platform") == "stack":
+        if step.get("platform") in ("kubernetes","stack"):
             continue  # Child stacks join the live budget at launch, using the edited snapshot.
         if step.get("services", True):
             live = services
@@ -769,8 +773,9 @@ class Pipeline:
 
     def ready(self, name, service):
         env = dict(service.get("env", {}))
-        if name == "redis" and "command" not in service:
-            service = dict(service, command=["redis-server", "--requirepass", self.secret])
+        cache = name in ("redis", "valkey") and "command" not in service
+        if cache:
+            service = dict(service, command=[name + "-server", "--requirepass", self.secret])
         if name == "postgres":
             env.setdefault("POSTGRES_PASSWORD", self.secret)
         uid = self.launch(recipe(service["image"], memory=service.get("memory", 512),
@@ -785,8 +790,12 @@ class Pipeline:
             ip = status.get("ip")
             if ip and status.get("phase") == "running":
                 try:
-                    with socket.create_connection((ip, service["port"]), timeout=1):
-                        pass
+                    with socket.create_connection((ip, service["port"]), timeout=1) as client:
+                        if cache:
+                            client.sendall(f"AUTH {self.secret}\r\nPING\r\n".encode())
+                            with client.makefile("rb") as reply:
+                                check(reply.readline(256) == b"+OK\r\n" and reply.readline(256) == b"+PONG\r\n",
+                                      f"{name} authentication or PING failed.")
                     break
                 except OSError:
                     pass
@@ -794,8 +803,8 @@ class Pipeline:
         self.log(f"{name} accepts TCP connections.\n")
         prefix = name.upper()
         result = {prefix + "_HOST": ip, prefix + "_PORT": str(service["port"])}
-        if name == "redis" and service.get("command", [])[-1:] == [self.secret]:
-            result["REDIS_PASSWORD"] = self.secret
+        if cache:
+            result[prefix + "_PASSWORD"] = self.secret
         if name == "postgres":
             result.update(PGHOST=ip, PGPORT=str(service["port"]), PGUSER=env.get("POSTGRES_USER", "postgres"),
                           PGPASSWORD=env["POSTGRES_PASSWORD"], PGDATABASE=env.get("POSTGRES_DB", env.get("POSTGRES_USER", "postgres")))
@@ -811,6 +820,11 @@ class Pipeline:
             self.relays.append(relay)
             values[prefix + "_HOST"] = relay.host
             values[prefix + "_PORT"] = str(relay.port)
+            if name in ("valkey", "redis") and prefix + "_PASSWORD" in values:
+                values[prefix + "_URL"] = f"redis://:{self.secret}@{relay.host}:{relay.port}"
+                if name == "valkey" and "redis" not in self.services:
+                    for key in ("_URL", "_HOST", "_PORT", "_PASSWORD"):
+                        values["REDIS" + key] = values[prefix + key]
             if name == "postgres":
                 values.update(PGHOST=relay.host, PGPORT=str(relay.port))
         if hasattr(self, "fixtures"):
@@ -1068,6 +1082,12 @@ class Pipeline:
             try:
                 output = self.dir / "results" / f"{i+1:02}"
                 output.mkdir(parents=True)
+                if step.get("platform") == "kubernetes":
+                    import kube_check
+                    kube_check.run(self,step,state,output)
+                    self.watch()
+                    state.update(status="Passed")
+                    continue
                 if step.get("platform") == "stack":
                     import stacks
                     stacks.run_check(self,step,state)
@@ -1109,6 +1129,9 @@ class Pipeline:
     def capture(self):
         commit, fingerprint = snapshot(self.repo, self.source)
         self.record.update(commit=commit, fingerprint=fingerprint)
+        if getattr(self, "build_gate", False):
+            import builder
+            self.record["buildSource"] = builder.stage(self.repo, None, [], source=self.source)
         if self.record.get("mode") in SLOTS and not self.record.get("oneOff"):
             sys.dont_write_bytecode = True
             sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1176,7 +1199,7 @@ class Pipeline:
                     shutil.rmtree(self.source)
                 except OSError as exc:
                     self.log(f"Source cleanup failed: {exc}\n")
-            clean = not (self.source.exists() or self.record["owned"] or self.record.get("remainingVM"))
+            clean = not (self.source.exists() or self.record["owned"] or self.record.get("remainingVM") or self.record.get("clusterLease"))
             if self.record.get("replay") and outcome != "Failed":
                 shutil.rmtree(self.dir / "replay", ignore_errors=True)
                 self.record.pop("replay", None)
@@ -1336,6 +1359,9 @@ def recover(directory):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         record = load(directory / "run.json")
         check(record and record["id"] == directory.name and not record["cleaned"], "No interrupted run to recover.")
+        if record.get("clusterLease"):
+            import kube_check
+            kube_check.recover(record)
         if record.get("stackVMs"):
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import stacks
@@ -1475,7 +1501,7 @@ def check_readiness(name):
 def preview(project, mode):
     steps = plan(project["config"], mode)
     services = project["config"].get("services", {})
-    extra = []
+    extra = [s.get("memory",6144) for s in steps if s.get("platform")=="kubernetes" and s.get("driver")!="namespace"]
     if any(s.get("platform") == "stack" for s in steps):
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1485,12 +1511,12 @@ def preview(project, mode):
                 recipe_plan = stacks.check_plan(Path(project["path"]),s)
                 extra.append(recipe_plan["memory"])
     return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
-        dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
-             services=sorted(services) if s.get("services", True) and s.get("platform")!="stack" else [], secrets=sorted(s.get("secrets", {})))
+        dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("manifest") or s.get("chart") or s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
+             services=sorted(services) if s.get("services", True) and s.get("platform") not in ("stack","kubernetes") else [], secrets=sorted(s.get("secrets", {})))
         for s in steps])
 
 
-def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False):
+def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False, build_gate=False):
     """Run the validated plan in memory. Exclusive creation owns the run ID."""
     check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
     plan(project["config"], mode)
@@ -1506,6 +1532,7 @@ def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_dig
             pipeline.save()
         else:
             pipeline = Pipeline(repo, project["config"], mode, directory, value, plan_digest=plan_digest)
+        pipeline.build_gate = build_gate
         if one_off:
             pipeline.record.update(oneOff=True, detail="One-off guest check")
             pipeline.save()
@@ -1715,6 +1742,8 @@ def dispatch(command, value, mode):
 
 
 def main():
+    sys.dont_write_bytecode=True
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices="ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")

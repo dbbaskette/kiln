@@ -2,7 +2,9 @@
 
 **[Getting started with Kiln](getting-started.md)** walks you through each tool and tells you what to check when you finish. The PDF groups complete workflows by capability, starting with VMs, containers and local CI.
 
-[Open the 38-page user manual](../output/pdf/Kiln-User-Guide.pdf) · [Download the PDF](https://raw.githubusercontent.com/dbbaskette/kiln/main/output/pdf/Kiln-User-Guide.pdf)
+[Open the 45-page user manual](../output/pdf/Kiln-User-Guide.pdf) · [Download the PDF](https://raw.githubusercontent.com/dbbaskette/kiln/main/output/pdf/Kiln-User-Guide.pdf)
+
+**New in Kiln 3.0** · [Build a web app with Buildpacks, deploy it locally, test a Kubernetes Job and connect Docker clients](cloud-native.md). The PDF walkthrough starts on page 37.
 
 **Start with the task you want to do.** The pictures show Kiln’s native views with example data. The VM names, job results and package findings are examples. Some older screenshots use previous labels.
 

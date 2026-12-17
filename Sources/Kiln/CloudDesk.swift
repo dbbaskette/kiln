@@ -1,0 +1,662 @@
+import AppKit
+import SwiftUI
+
+struct InfraMachine: Decodable, Identifiable {
+  var id: String { token ?? name }
+  let name, state: String
+  var token, driver, version, base, run: String?
+  var trustedProjects: [String]?
+  var memory, cpus, idle: Int?
+  var bytes: Int64?
+  var intel, checkpoint: Bool?
+  enum CodingKeys: String, CodingKey {
+    case token = "id"
+    case name, state, driver, version, base, run, trustedProjects, memory, cpus, idle, bytes, intel, checkpoint
+  }
+  var ready: Bool { state == "ready" }
+  var title: String { driver == "docker" ? "Docker Engine" : driver == "kind" ? "kind" : "K3s" }
+  var icon: String { driver == "docker" ? "shippingbox.fill" : "helm" }
+  var resources: String {
+    "\(cpus ?? 0) CPU  ·  \((memory ?? 0)/1024) GiB RAM  ·  \(ByteCountFormatter.string(fromByteCount: bytes ?? 0, countStyle: .file)) disk"
+  }
+}
+struct ClusterReport: Decodable {
+  struct Object: Decodable, Identifiable {
+    let id, name, kind, state, detail: String
+    let parents: [String]
+    var resource: String { kind == "Ingress" ? "ingresses" : kind.lowercased() + "s" }
+    var healthy: Bool {
+      ["Ready", "Running", "Normal", "Complete", "Bound", "ClusterIP"].contains(state)
+    }
+  }
+  struct Node: Decodable { let name, arch, version: String }
+  struct Release: Decodable { let name, chart, status: String }
+  let nodes: [Node]
+  let releases: [Release]
+  let namespaces: [String]
+  let objects: [Object]
+  func related(_ item: Object) -> [Object] {
+    objects.filter { $0.parents.contains(item.id) || item.parents.contains($0.id) }
+  }
+}
+
+@MainActor
+struct CloudDesk: View {
+  var manage: Bool
+  var search: String
+  var open: (String) -> Void
+  @State private var machines = [InfraMachine]()
+  @State private var selected = ""
+  @State private var namespace = "default"
+  @State private var tab = "Workloads"
+  @State private var report: ClusterReport?
+  @State private var error = ""
+  @State private var busy = ""
+  @State private var inspect = ""
+  @State private var output = ""
+  @State private var creating = false
+  @State private var pending: Prompt?
+  @State private var deploying = false
+  @State private var release = ""
+  @State private var chart = ""
+  @State private var installing = false
+  @State private var builds: [ContainerImage] = []
+  private struct Inventory: Decodable { let machines: [InfraMachine] }
+  private struct Prompt: Identifiable {
+    let title, text: String
+    let args: [String]
+    var id: String { title }
+  }
+  private var clusters: [InfraMachine] { machines.filter { $0.token != nil && $0.run == nil && $0.driver != "docker" } }
+  private var active: InfraMachine? { clusters.first { $0.name == selected } }
+  private var sections: [String] {
+    ["Workloads", "Network", "Volumes", "Helm", "Events", "Topology"]
+  }
+  private var visible: [ClusterReport.Object] {
+    let kinds = [
+      "Workloads": ["Pod", "Deployment", "StatefulSet", "DaemonSet", "Job"],
+      "Network": ["Ingress", "Service"], "Volumes": ["PersistentVolumeClaim"], "Events": ["Event"],
+      "Topology": ["Service", "Deployment", "ReplicaSet", "Pod"],
+    ]
+    return (report?.objects ?? []).filter {
+      (kinds[tab] ?? []).contains($0.kind)
+        && "\($0.name) \($0.kind) \($0.detail) \($0.state)".containsSearchTerms(search)
+    }
+  }
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        HStack {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(manage ? "Infrastructure" : "Kubernetes").font(
+              .system(size: 27, weight: .bold, design: .rounded))
+            Text(
+              manage
+                ? "Dedicated Linux machines · separate from Local VMs"
+                : "Local clusters · isolated credentials"
+            ).foregroundStyle(.secondary)
+          }
+          Spacer()
+          if !busy.isEmpty { ProgressView().controlSize(.small) }
+          Button {
+            refresh()
+          } label: {
+            Image(systemName: "arrow.clockwise")
+          }.help("Refresh")
+          Button(manage ? "New Machine…" : "New Cluster…") { creating = true }.buttonStyle(
+            CIActionStyle())
+        }
+        if !busy.isEmpty { Text(busy).foregroundStyle(.secondary) }
+        if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+        if manage { infrastructure } else if clusters.isEmpty { introduction } else { dashboard }
+      }.padding(22).disabled(!busy.isEmpty)
+    }
+    .task { refresh() }
+    .sheet(isPresented: $creating) {
+      NewInfrastructure(manage: manage) { args in
+        creating = false
+        selected = args[2]
+        namespace = "default"
+        run(args)
+      }
+    }
+    .sheet(isPresented: $deploying) {
+      DeployLocalImage(builds: builds, machine: selected, namespace: namespace) { args in
+        deploying = false
+        run(args)
+      }
+    }
+    .sheet(isPresented: $installing) { helmSheet }
+    .sheet(isPresented: Binding(get: { !inspect.isEmpty }, set: { if !$0 { inspect = "" } })) {
+      VStack(alignment: .leading) {
+        HStack {
+          Text(inspect).font(.title2.bold())
+          Spacer()
+          Button("Done") { inspect = "" }.keyboardShortcut(.cancelAction)
+        }
+        ScrollView([.vertical, .horizontal]) {
+          Text(output).textSelection(.enabled).font(.system(.body, design: .monospaced)).padding(10)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }.padding(22).frame(width: 700, height: 490)
+    }
+    .alert(item: $pending) { item in
+      Alert(
+        title: Text(item.title), message: Text(item.text), primaryButton: .cancel(),
+        secondaryButton: .destructive(Text("Continue")) { run(item.args) })
+    }
+  }
+
+  private var introduction: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Label("Your first local cluster", systemImage: "helm").font(.title2.bold()).foregroundStyle(
+        .blue)
+      Text(
+        "Use K3s for a development cluster you can stop and resume. Choose kind for testing against a specific Kubernetes release. CI removes its own clusters after each check."
+      )
+      Text(
+        "Start with the Docker Buildx Golden Image. Kiln takes a private copy, installs verified guest tools and keeps your Mac’s current context unchanged."
+      ).foregroundStyle(.secondary)
+      Button("Open Image Builder") { open("builds") }
+    }.padding(22).frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())
+  }
+
+  @ViewBuilder private var infrastructure: some View {
+    let live = machines.filter(\.ready)
+    HStack {
+      Label("\(live.count) active", systemImage: "power").foregroundStyle(LibraryTheme.mint)
+      Spacer()
+      Text("\(live.reduce(0){$0+($1.memory ?? 0)}/1024) GiB allocated").monospacedDigit()
+    }.font(.headline)
+    if machines.isEmpty { introduction }
+    ForEach(machines.filter { "\($0.title) \($0.name)".containsSearchTerms(search) }) { machine in
+      machineCard(machine)
+    }
+    Button("Docker Desktop migration guide") { open("migration") }
+  }
+  private func machineCard(_ m: InfraMachine) -> some View {
+    VStack(alignment: .leading, spacing: 13) {
+      HStack(spacing: 14) {
+        Image(systemName: m.icon).font(.title).foregroundStyle(.white).frame(width: 50, height: 50)
+          .background(
+            LinearGradient(
+              colors: [.blue, LibraryTheme.violet], startPoint: .topLeading,
+              endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 15))
+        VStack(alignment: .leading, spacing: 3) {
+          Text(m.name).font(.title3.bold())
+          Text(
+            "\(m.title) \(m.driver == "docker" ? "" : m.version ?? "") · ARM64\(m.intel == true ? " + Intel apps" : "")"
+          ).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Text(m.state.capitalized).font(.callout.bold()).foregroundColor(
+          m.ready ? LibraryTheme.mint : .secondary)
+        if m.run != nil {
+          Label("Managed by CI", systemImage: "lock.fill").foregroundStyle(.secondary)
+        } else if m.token != nil {
+          Button(m.ready ? "Stop…" : "Start") {
+            if m.ready {
+              pending = Prompt(
+                title: "Stop \(m.name)?",
+                text: "Running workloads will be interrupted. The disk stays on this Mac.",
+                args: ["infra", "stop", m.name])
+            } else {
+              run(["infra", "start", m.name])
+            }
+          }
+          Menu {
+            if m.driver != "docker" {
+              Button("Trust CI Project…") { authorize(m, revoke: false) }
+              Button("Revoke CI Project…") { authorize(m, revoke: true) }
+                .disabled(m.trustedProjects?.isEmpty != false)
+              Divider()
+            }
+            ForEach(["checkpoint", "restore", "delete"], id: \.self) { action in
+              Button(action == "checkpoint" ? "Save Checkpoint…" : action.capitalized + "…") {
+                let text =
+                  action == "delete"
+                  ? "This removes its disk, checkpoint and local data."
+                  : action == "checkpoint"
+                    ? "This replaces the previous checkpoint."
+                    : "This replaces the current disk with the saved checkpoint."
+                pending = Prompt(
+                  title: "\(action.capitalized) \(m.name)?", text: text,
+                  args: ["infra", action, m.name, "--id", m.id, "--yes"])
+              }.disabled(m.state != "stopped" || (action == "restore" && m.checkpoint != true))
+            }
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }.menuStyle(.borderlessButton).fixedSize()
+        }
+      }
+      if m.token != nil {
+        HStack {
+          Text(m.resources)
+          if let count = m.trustedProjects?.count, count > 0 {
+            Label("CI projects · \(count)", systemImage: "checkmark.shield")
+          }
+          Spacer()
+          Text((m.idle ?? 0) > 0 ? "Idle stop · \(m.idle ?? 0)m" : "Manual stop")
+          if m.checkpoint == true {
+            Image(systemName: "checkmark.seal.fill").help("Checkpoint available")
+          }
+        }.foregroundStyle(.secondary).font(.callout)
+        if m.ready && m.driver == "docker" {
+          Text("The socket grants full control of this guest. Close its terminal to disconnect.")
+            .foregroundStyle(.secondary)
+          HStack {
+            Button("Open Docker socket…") { terminal(["infra", "socket", m.name, "--yes"]) }
+            Button("Testcontainers…") {
+              terminal(["infra", "socket", m.name, "--yes", "--testcontainers"])
+            }
+          }
+        }
+      }
+    }.padding(16).modifier(LibraryGlassSurface())
+  }
+  @ViewBuilder private var dashboard: some View {
+    HStack {
+      Picker(
+        "Cluster",
+        selection: Binding(
+          get: { selected },
+          set: {
+            selected = $0
+            namespace = "default"
+            report = nil
+            refresh()
+          })
+      ) {
+        ForEach(clusters) { Text($0.name).tag($0.name) }
+      }
+      if let report {
+        Picker(
+          "Namespace",
+          selection: Binding(
+            get: { namespace },
+            set: {
+              namespace = $0
+              refresh()
+            })
+        ) {
+          ForEach(report.namespaces, id: \.self) { Text($0).tag($0) }
+        }
+      }
+    }
+    if let active { machineCard(active) }
+    if let report {
+      HStack {
+        ForEach(report.nodes, id: \.name) { node in
+          Label("\(node.version) · \(node.arch)", systemImage: "cpu")
+        }
+        Spacer()
+        Button("Deploy Image…") { loadBuilds() }.buttonStyle(CIActionStyle())
+      }
+      Picker("View", selection: $tab) { ForEach(sections, id: \.self) { Text($0).tag($0) } }
+        .labelsHidden().pickerStyle(.segmented)
+      if tab == "Helm" {
+        Button("Install Chart…") { installing = true }
+        ForEach(report.releases, id: \.name) { row in
+          HStack {
+            Text(row.name).bold()
+            Text(row.chart)
+            Spacer()
+            Text(row.status)
+          }.padding().modifier(LibraryGlassSurface())
+        }
+      } else {
+        if visible.isEmpty {
+          Text("No matching resources in \(namespace).").foregroundStyle(.secondary)
+        }
+        LazyVStack(spacing: 9) {
+          ForEach(visible) { item in objectRow(item, report) }
+        }
+      }
+    }
+  }
+
+  private func objectRow(_ item: ClusterReport.Object, _ report: ClusterReport) -> some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack {
+        Circle().fill(item.healthy ? LibraryTheme.mint : Color.orange).frame(width: 8, height: 8)
+        Text(item.name).font(.headline).lineLimit(1).truncationMode(.middle).help(item.name)
+        Spacer()
+        Text(item.state).foregroundStyle(.secondary)
+        if item.kind != "Event" {
+          Menu {
+            Button("View YAML") {
+              run(
+                ["k8s", "yaml", selected, item.resource, item.name, "-n", namespace],
+                title: item.name)
+            }
+            if item.kind == "Pod" {
+              Button("Logs") {
+                run(
+                  ["k8s", "logs", selected, item.name, "-n", namespace],
+                  title: "Logs · " + item.name)
+              }
+              Button("Shell…") { terminal(["k8s", "shell", "-n", namespace, selected, item.name]) }
+            }
+            if item.kind == "Service" {
+              ForEach(
+                item.detail.components(separatedBy: ", ").filter { $0.hasSuffix("/TCP") },
+                id: \.self
+              ) { binding in
+                let args = [
+                  "k8s", "forward", selected, item.name, "-n", namespace, "--port",
+                  String(binding.dropLast(4)),
+                ]
+                Button("Forward \(binding)…") { terminal(args) }
+                Button("Open \(binding) in Browser…") { terminal(args + ["--open"]) }
+              }
+            }
+            if item.kind == "Deployment" {
+              Menu("Scale") {
+                ForEach(0...8, id: \.self) { count in
+                  Button("\(count) replicas") {
+                    change("scale", item.name, ["--replicas", String(count)])
+                  }
+                }
+              }
+              Button("Restart…") { change("restart", item.name) }
+              Button("Roll Back…") { change("rollback", item.name) }
+            }
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }.menuStyle(.borderlessButton).fixedSize()
+        }
+      }
+      Text(item.kind + "  ·  " + item.detail).font(.callout).foregroundStyle(.secondary)
+        .textSelection(.enabled)
+      if tab == "Topology" {
+        ForEach(report.related(item)) { link in
+          Label(
+            link.kind + "   " + link.name,
+            systemImage: link.parents.contains(item.id)
+              ? "arrow.turn.down.right" : "arrow.turn.up.left"
+          ).font(.caption).foregroundStyle(.blue)
+        }
+      }
+    }.padding(14).modifier(LibraryGlassSurface())
+  }
+  private func change(_ action: String, _ target: String, _ args: [String] = []) {
+    pending = Prompt(
+      title: "\(action.capitalized) \(target)?",
+      text: "Cluster \(selected) · \(namespace)  \(args.joined(separator:" "))",
+      args: ["k8s", action, selected, "--workload", target, "-n", namespace, "--yes"] + args)
+  }
+  private var helmSheet: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Install Helm Chart").font(.title2.bold())
+      Text(
+        "Only install trusted charts. A chart can change cluster resources outside \(namespace).")
+      TextField("Release", text: $release)
+      TextField("oci://registry/owner/chart", text: $chart)
+      HStack {
+        Spacer()
+        Button("Cancel") { installing = false }.keyboardShortcut(.cancelAction)
+        Button("Install") {
+          installing = false
+          run([
+            "k8s", "helm", "-n", namespace, selected, "--", "install", release, chart, "--wait",
+            "--timeout", "4m",
+          ])
+        }.disabled(!chart.hasPrefix("oci://") || release.isEmpty || release.hasPrefix("-"))
+      }
+    }.padding(22).frame(width: 450)
+  }
+
+  private func authorize(_ m: InfraMachine, revoke: Bool) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.message = "Select the Git root for this project."
+    guard panel.runModal() == .OK, let root = panel.url else { return }
+    let warning = revoke
+      ? "Future checks from this checkout will lose access."
+      : "Code from this checkout can run in a temporary namespace and reach services in this cluster. Use a disposable cluster for untrusted code."
+    pending = Prompt(
+      title: revoke ? "Revoke access to \(m.name)?" : "Trust this project on \(m.name)?",
+      text: "\(root.path)\n\n\(warning)",
+      args: ["infra", "trust", m.name, "--id", m.id, "--path", root.path, "--yes"]
+        + (revoke ? ["--revoke"] : []))
+  }
+
+  private func refresh() { run([]) }
+  private func run(_ args: [String], title: String? = nil) {
+    guard busy.isEmpty else { return }
+    busy = args.isEmpty ? "Refreshing…" : "Working on \(args.dropFirst(2).first ?? selected)…"
+    error = ""
+    Task {
+      defer { busy = "" }
+      if !args.isEmpty {
+        do {
+          let data = try await CITool.invoke(args, cli: true)
+          if let title, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            output = value["output"] as? String ?? ""
+            inspect = title
+          }
+        } catch { self.error = error.localizedDescription }
+      }
+      do {
+        let inventory = try await CITool.invoke(["infra", "list"], cli: true)
+        machines = try JSONDecoder().decode(Inventory.self, from: inventory).machines
+        if active == nil {
+          selected = clusters.first?.name ?? ""
+          namespace = "default"
+        }
+        report = nil
+        if !manage, active?.ready == true {
+          let data = try await CITool.invoke(
+            ["k8s", "overview", selected, "-n", namespace], cli: true)
+          report = try JSONDecoder().decode(ClusterReport.self, from: data)
+        }
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+  private func loadBuilds() {
+    Task {
+      do {
+        let data = try await CITool.invoke(["image", "list"], cli: true)
+        builds = try JSONDecoder().decode([ContainerImage].self, from: data).filter {
+          $0.reference.hasPrefix("localhost/kiln-build/")
+            && ($0.architecture == .arm64 || active?.intel == true)
+        }
+        deploying = true
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+  private func terminal(_ args: [String]) {
+    do {
+      guard let tool = Bundle.main.url(forResource: "kiln", withExtension: nil, subdirectory: "CI"),
+        let terminal = NSWorkspace.shared.urlForApplication(
+          withBundleIdentifier: "com.apple.Terminal")
+      else { throw ContainerIssue("Terminal or Kiln CLI unavailable.") }
+      let line = ([tool.path] + args).map {
+        "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
+      }.joined(separator: " ")
+      let script = FileManager.default.temporaryDirectory.appendingPathComponent(
+        UUID().uuidString + ".command")
+      try Data(("#!/bin/sh\nrm -f -- \"$0\"\nexec " + line + "\n").utf8).write(
+        to: script, options: .withoutOverwriting)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+      NSWorkspace.shared.open(
+        [script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration(),
+        completionHandler: nil)
+    } catch { self.error = error.localizedDescription }
+  }
+}
+
+private struct NewInfrastructure: View {
+  var manage: Bool
+  var submit: ([String]) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var name = "dev"
+  @State private var driver = "k3s"
+  @State private var version = "1.37"
+  @State private var memory = 6
+  @State private var cpus = 4
+  @State private var idle = 30
+  @State private var base = "Docker Buildx"
+  @State private var intel = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Label(manage ? "New Infrastructure" : "New Cluster", systemImage: "cpu").font(.title.bold())
+      Picker("Engine", selection: $driver) {
+        Text("K3s · Development").tag("k3s")
+        Text("kind · Testing").tag("kind")
+        if manage { Text("Docker Engine").tag("docker") }
+      }.labelsHidden().pickerStyle(.segmented)
+      Text(
+        driver == "docker"
+          ? "Compatibility VM for the Docker CLI and Testcontainers. Start the socket separately."
+          : "Keeps the disk between starts. Use a Kubernetes CI step to remove a cluster automatically after testing."
+      ).foregroundStyle(.secondary)
+      Form {
+        TextField("Name", text: $name)
+        TextField("Linux builder", text: $base)
+        if driver != "docker" {
+          Picker("Kubernetes", selection: $version) {
+            Text("1.37").tag("1.37")
+            Text("1.36").tag("1.36")
+          }
+        }
+        Stepper("\(cpus) vCPU", value: $cpus, in: 4...16)
+        Stepper("\(memory) GiB RAM", value: $memory, in: 4...32)
+        Stepper(
+          idle == 0 ? "Stop manually" : "Stop after \(idle) minutes", value: $idle, in: 0...240,
+          step: 15)
+        Toggle("Enable Intel apps with Rosetta", isOn: $intel)
+      }
+      Text(
+        "Idle time counts from your last Kiln command. Background services can be interrupted. Choose 0 to stop manually."
+      ).font(.callout).foregroundStyle(.secondary)
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Create & Start") {
+          submit(
+            [
+              "infra", "create", name, "--base", base, "--driver", driver, "--version", version,
+              "--cpus", String(cpus), "--memory", String(memory * 1024), "--idle", String(idle),
+            ] + (intel ? ["--intel"] : []))
+        }.buttonStyle(CIActionStyle()).disabled(name.isEmpty || base.isEmpty)
+      }
+    }.padding(24).frame(width: 500)
+  }
+}
+
+private struct DeployLocalImage: View {
+  let builds: [ContainerImage]
+  let machine, namespace: String
+  let submit: ([String]) -> Void
+  @State private var image = ""
+  @State private var workload = "app"
+  @State private var port = "8080"
+  @Environment(\.dismiss) private var dismiss
+  var body: some View {
+    VStack(alignment: .leading, spacing: 15) {
+      Text("Deploy to \(machine) · \(namespace)").font(.title2.bold())
+      Text(
+        "Load a local build without publishing. Kiln waits for the application port before reporting success."
+      )
+      if builds.isEmpty {
+        Text("Build a compatible image in Containers → Builds first.").foregroundStyle(.secondary)
+      } else {
+        Picker("Image", selection: $image) {
+          Text("Choose a build").tag("")
+          ForEach(builds) { row in
+            Text("\(row.architecture.title) · \(row.reference.suffix(46))").tag(row.id)
+          }
+        }
+        TextField("Deployment", text: $workload)
+        TextField("Container port", text: $port)
+      }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Deploy") {
+          if let row = builds.first(where: { $0.id == image }) {
+            submit([
+              "k8s", "deploy", machine, "--image", row.reference, "--arch",
+              row.architecture.rawValue, "-n", namespace, "--workload", workload, "--port", port,
+              "--yes",
+            ])
+          }
+        }.disabled(image.isEmpty || workload.isEmpty || Int(port) == nil)
+      }
+    }.padding(22).frame(width: 500)
+  }
+}
+struct MigrationDesk: View {
+  var open: (String) -> Void
+  @State private var rows = [String]()
+  @State private var folder = ""
+  @State private var issue = ""
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        Text("Move from Docker Desktop").font(.largeTitle.bold())
+        Text(
+          "Review one Compose project at a time. Kiln leaves your original files, contexts, images and volumes untouched."
+        ).foregroundStyle(.secondary)
+        HStack {
+          Button("Review Compose Project…") {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            folder = url.path
+            rows = []
+            issue = "Reading Compose settings…"
+            Task {
+              do {
+                let data = try await CITool.invoke(["stack", "plan", "--path", folder], cli: true)
+                let plan = try JSONDecoder().decode(StackPlan.self, from: data)
+                rows = plan.nodes.map { n in
+                  let image = n.buildRequired ? "Local build required" : n.image
+                  return
+                    "\(n.name) · \(image) · \(n.platform ?? "guest") · \(n.mounts.count) mounts · \(n.ports.count) ports"
+                }
+                issue = "Review named volumes and external secrets before testing."
+              } catch { issue = error.localizedDescription }
+            }
+          }.buttonStyle(CIActionStyle())
+          Text(folder).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+        }
+        if !issue.isEmpty { Text(issue).textSelection(.enabled) }
+        ForEach(rows, id: \.self) { Text($0).font(.body.monospaced()).textSelection(.enabled) }
+        step(
+          "1", "Rebuild or pull images",
+          "Use a Dockerfile, a Compose service or Buildpacks. Prefer native ARM64 and check the platform for Intel-only dependencies.",
+          "builds")
+        step(
+          "2", "Move data deliberately",
+          "Kiln creates separate volumes. Export a database dump from your current engine and restore into a new volume. Keep the original until you have verified the data.",
+          "stacks")
+        step(
+          "3", "Connect Docker clients",
+          "Create a Docker Engine machine for clients that need the Docker API. Open a private socket and use its DOCKER_HOST in one terminal. Bind mounts refer to paths inside that machine.",
+          "infrastructure")
+        step(
+          "4", "Try the cluster",
+          "Use a local image in a fresh namespace. Check readiness, logs and service ports before switching development traffic.",
+          "kubernetes")
+      }.padding(24)
+    }
+  }
+  private func step(_ index: String, _ name: String, _ message: String, _ page: String) -> some View
+  {
+    HStack(alignment: .top, spacing: 15) {
+      Text(index).font(.headline).foregroundStyle(.white).frame(width: 30, height: 30).background(
+        LibraryTheme.violet.gradient, in: Circle())
+      VStack(alignment: .leading, spacing: 6) {
+        Text(name).font(.headline)
+        Text(message).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Button("Open") { open(page) }
+    }.padding(18).modifier(LibraryGlassSurface())
+  }
+}
