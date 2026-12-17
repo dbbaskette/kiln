@@ -23,7 +23,7 @@
   <a href="docs/media/kiln-tour.mp4">View the MP4 in this repository</a> · 60 seconds · 9.8 MiB
 </p>
 
-**Kiln 3.0** brings [Tart](https://tart.run/) virtual machines, Linux containers, Kubernetes, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
+**Kiln 3.1** brings [Tart](https://tart.run/) virtual machines, Linux containers, Kubernetes, local CI and AI workspaces together in one native app for Apple silicon. Boot a clean macOS desktop, run PostgreSQL beside your app or give a coding agent a disposable copy of your project. You can use the VM and container libraries on their own, without Docker Desktop or an AI account.
 
 <p align="center">
   <a href="#virtual-machines">Virtual machines</a> &nbsp; · &nbsp;
@@ -123,6 +123,7 @@ Set up the builder once. Every build uses a fresh clone, and your saved profile 
 | Where to go | What you can do |
 | --- | --- |
 | **Kubernetes → Workloads** | Keep a K3s cluster for development. Load a local image, check readiness, follow a Service to its pods and open the app in your browser. |
+| **Kubernetes → Containers** | Inspect app and system containers, check restarts and read previous logs. Use a [read-only Mac context](docs/cloud-native.md#use-kubectl-on-your-mac) without changing your default. |
 | **Projects → Local CI** | Run a Job from a manifest or Helm chart on fresh kind or K3s clusters. Test two Kubernetes releases in sequence, keep diagnostics and remove the guests. |
 | **Develop → Data services** | Choose from 14 templates including Valkey, Redis, PostgreSQL and Kafka. Check the image architecture and choose whether to keep data. |
 | **Manage → Infrastructure** | Set memory and idle stop, checkpoint a cluster, or connect Docker CLI and Testcontainers to a dedicated guest through a private socket. |

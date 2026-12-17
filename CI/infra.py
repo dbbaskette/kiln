@@ -119,7 +119,7 @@ def report(r):
     data = info(r)
     active = data["Running"]
     return dict(
-        r,
+        {k: v for k, v in r.items() if k != "access"},
         state=(r["phase"] if active else "stopped"),
         running=active,
         bytes=(machine(r) / "disk.img").stat().st_blocks * 512,
@@ -243,9 +243,23 @@ def provision(
         raise
 
 
-def touch(r):
+def keep_alive(r):
     if r["idle"]:
-        guest(r, "sudo", "-n", "systemctl", "restart", "kiln-idle.timer")
+        # Coalesce bursts of host and guest commands under systemd's start limit.
+        # This lock is independent of the machine lock held by interactive shells.
+        path = home(r) / "idle.lock"
+        with path.open("a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            if 0 <= time.time() - float(f.read() or 0) < 5:
+                return
+            guest(r, "sudo", "-n", "systemctl", "restart", "kiln-idle.timer", timeout=8)
+            f.truncate(0)
+            f.write(str(time.time()))
+
+
+def touch(r):
+    keep_alive(r)
     r["lastUse"] = time.time()
     save(r)
 
@@ -327,6 +341,10 @@ def start(r):
 
 
 def stop(r):
+    if r.get("access"):
+        import kube_access
+
+        kube_access.close(r)
     if info(r)["Running"]:
         call(r, "stop", "node", "--timeout", "60", timeout=75)
     ci.check(info(r)["State"] == "stopped", "Machine did not stop.")
@@ -357,6 +375,10 @@ def remove(r):
     verify_removal(r)
     stop(r)
     verify_removal(r)
+    if r.get("access"):
+        import kube_access
+
+        kube_access.remove(r)
     shutil.rmtree(home(r))
     ci.check(not home(r).exists(), "Cleanup incomplete.")
 
@@ -430,8 +452,14 @@ def dispatch(action, args):
                 args.idle,
                 args.intel,
             )
+            r["autoAccess"] = not args.no_kubectl
+            if args.kubeconfig:
+                r["configPath"] = args.kubeconfig
             try:
                 start(r)
+                import kube_access
+
+                kube_access.automatic(r)
                 return report(r)
             except BaseException:
                 remove(r)
@@ -442,6 +470,10 @@ def dispatch(action, args):
                 action == "status",
                 "CI owns this machine. Use run cancel or run recover instead.",
             )
+        if action == "access":
+            import kube_access
+
+            return kube_access.action(r, args)
         if action == "trust":
             import kube_check
 
@@ -450,6 +482,9 @@ def dispatch(action, args):
             return kube_check.grant(r, args.path, args.revoke)
         if action == "start":
             start(r)
+            import kube_access
+
+            kube_access.automatic(r)
         elif action == "stop":
             stop(r)
         elif action in ("checkpoint", "restore"):

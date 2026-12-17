@@ -244,10 +244,21 @@ Run Kubernetes on your Mac without changing the default kubectl context. K3s sui
 
 1. Choose **New Cluster**. Pick a Kubernetes version and enable Intel apps only when needed. The first start downloads verified tools.
 2. Select a namespace and choose **Deploy Image** to load a local build. Match the application port and wait for readiness. Kiln creates a Deployment and Service.
-3. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
-4. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
+3. Expand a workload and a pod to inspect one container. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
+4. Open **kubectl access** to copy a read-only command for this Mac. Kiln registers interactive clusters automatically unless you turn it off in **Advanced**. Choose **Make Current** only to change the default for clients using that file. Use **Restore** to switch back.
+5. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
 
 **Check** The workload shows ready replicas. The forwarded address responds until the foreground process ends. [CLI examples, cluster lifecycle and troubleshooting](cloud-native.md#inspect-and-operate-a-cluster).
+
+### Containers
+
+Inspect the individual containers inside Kubernetes pods. The separate Containers workspace manages standalone containers.
+
+1. Select a cluster. Choose **Apps**, **System** or **Issues** and search by pod, image or container name. Use the settings menu to group more namespaces with kube-system.
+2. Select a container. Check **Details** for readiness, the last exit and memory usage. An em dash means there is no sample. Turn on **Show completed init containers** for setup steps.
+3. Open **Logs** to read the selected container’s output. Choose **Previous instance** after a restart. Check **Events** for pod failures. **Terminal** offers a scoped log command and an interactive guest administrator shell for running containers.
+
+**Check** The selected pod and namespace match your workload. A Ready cluster can still have failing containers. If the snapshot is stale, reconnect before opening a shell.
 
 ### Network
 

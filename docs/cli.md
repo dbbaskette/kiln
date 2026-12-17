@@ -108,7 +108,7 @@ For a build without a Dockerfile, try `kiln image build --method buildpacks --bu
 | Workspaces | `workspace clients`, `workspace plan`, `workspace run`, `workspace patch ID`, `workspace apply ID --digest HASH --yes`, `workspace discard ID --digest HASH --yes` |
 | Images and resources | `vm list`, `vm golden`, `vm check NAME`, `image list`, `image pull IMAGE`, `storage` |
 | Infrastructure | `infra list`, `infra create`, `infra status`, `infra start`, `infra stop`, `infra checkpoint`, `infra restore`, `infra trust`, `infra socket`, `infra delete` |
-| Kubernetes | `k8s overview`, `k8s load`, `k8s deploy`, `k8s logs`, `k8s shell`, `k8s yaml`, `k8s scale`, `k8s restart`, `k8s rollback`, `k8s forward`, `k8s kubectl`, `k8s helm` |
+| Kubernetes | `k8s overview`, `k8s containers`, `k8s access`, `k8s load`, `k8s deploy`, `k8s logs`, `k8s shell`, `k8s yaml`, `k8s scale`, `k8s restart`, `k8s rollback`, `k8s forward`, `k8s kubectl`, `k8s helm` |
 | Data services | `service list`, `service template NAME` |
 | Image Builder | `image platforms IMAGE`, `image builders`, `image setup-builder --yes`, `image profiles`, `image save-profile`, `image checkout`, `image build`, `image history`, `image clear-cache` |
 | Caches and dependencies | `package list`, `package dependencies`, `package sbom` |

@@ -178,6 +178,20 @@ def commands():
         "name"
     )
     k8s = group("k8s", "Operate an isolated Kiln cluster")
+    p = command(k8s, "access", "Manage the Mac kubectl context for a local cluster")
+    p.add_argument("name")
+    p.add_argument("--id", required=True)
+    p.add_argument(
+        "--action",
+        choices=("status", "ensure", "connect", "switch", "restore", "disconnect"),
+        default="status",
+    )
+    p.add_argument("--config")
+    p.add_argument("--expect", help="Configuration version returned by access")
+    p.add_argument("--restore-previous", action="store_true")
+    p = command(k8s, "containers", "Inspect pod containers across namespaces")
+    p.add_argument("name")
+    p.add_argument("--id")
     for verb in (
         "overview",
         "logs",
@@ -196,6 +210,11 @@ def commands():
         p.add_argument("--namespace", "-n", default="default")
         if verb in ("shell", "logs"):
             p.add_argument("pod")
+            p.add_argument("--container", "-c")
+            p.add_argument("--pod-uid")
+            p.add_argument("--id")
+        if verb == "logs":
+            p.add_argument("--previous", action="store_true")
         if verb in ("load", "deploy"):
             p.add_argument("--image", required=True)
             p.add_argument("--arch", choices=("arm64", "amd64"), default="arm64")
@@ -248,6 +267,8 @@ def commands():
         help="Stop after minutes without Kiln commands, zero disables",
     )
     p.add_argument("--intel", action="store_true")
+    p.add_argument("--no-kubectl", action="store_true")
+    p.add_argument("--kubeconfig")
     for verb in ("status", "start", "stop", "delete", "checkpoint", "restore"):
         p = command(infra, verb, verb.title() + " a managed machine")
         p.add_argument("name")

@@ -2,6 +2,25 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testPodContainerTargetAndContext() throws {
+        let json = #"""
+        {"containers":[{"uid":"pod-id","pod":"web-1","namespace":"team","name":"worker",
+        "role":"App","node":"one","owner":"Deployment/web","image":"web:dev","digest":"",
+        "created":"today","state":"CrashLoopBackOff","message":"","ready":false,"restarts":3,
+        "reason":"Error","exitCode":17,"ports":[]}],"events":{}}
+        """#
+        let row = try XCTUnwrap(JSONDecoder().decode(PodInventory.self, from: Data(json.utf8)).containers.first)
+        XCTAssertTrue(row.issue)
+        XCTAssertEqual(row.dimensions(false), "—")
+        let machine = try JSONDecoder().decode(InfraMachine.self, from: Data(#"{"id":"a","name":"dev","state":"ready"}"#.utf8))
+        XCTAssertEqual(row.args("logs", machine: machine), ["k8s","logs","--id","a","-n","team","-c","worker","--pod-uid","pod-id","dev","web-1"])
+        var access = KubeAccess(path: "/tmp/test file", connected: true, context: "kiln-dev", current: "kiln-dev", previous: "")
+        XCTAssertEqual(access.restoreTitle, "Clear Current")
+        XCTAssertEqual(access.command("get pods"), "kubectl --kubeconfig '/tmp/test file' --context kiln-dev get pods")
+        access.current = "other"
+        XCTAssertNil(access.restoreTitle)
+    }
+
     func testInfrastructureInventoryAndTopology() throws {
         let json = #"[{"id":"test","name":"demo","driver":"kind","state":"ready","trustedProjects":["abc"]},{"name":"orphan","state":"Needs attention"}]"#
         let machines = try JSONDecoder().decode([InfraMachine].self, from: Data(json.utf8))

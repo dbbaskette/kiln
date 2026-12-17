@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiln · Kubernetes container inspector</title>
+<style>
+:root{color-scheme:light dark;--ink:var(--foreground,light-dark(#242228,#f4f2f4));--sub:color-mix(in srgb,var(--ink) 74%,transparent);--line:var(--border,light-dark(#dedde2,#403e45));--berry:light-dark(#ab1a61,#ff86b9);--mint:light-dark(#087555,#63dcb6);--warn:light-dark(#a04a02,#ffb865);--tint:color-mix(in srgb,var(--berry) 11%,transparent);--soft:color-mix(in srgb,var(--ink) 5%,transparent);--mono:var(--font-mono,ui-monospace,Menlo,monospace)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:13px/1.43 var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);font-variant-numeric:tabular-nums;caret-color:var(--berry)}
+::selection{background:color-mix(in srgb,var(--berry) 28%,transparent)}
+button,input,select{color:inherit;font:inherit;border:0;background:none;margin:0;min-width:0}
+button,select{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;font-weight:550;border-radius:7px}
+button:hover,select:hover{background:var(--soft)}
+:focus-visible{outline:2px solid var(--berry);outline-offset:2px}
+button:disabled{color:var(--sub);cursor:default;opacity:.72}
+svg{vertical-align:middle;flex:none}
+header,.flex,nav,.tools,.title,.filter,.command,footer,.identity{display:flex;align-items:center;gap:10px}
+header{padding:10px 0 14px;border-bottom:1px solid var(--line);gap:12px}
+h1,h2,h3,p,pre{margin:0}
+h1{font-size:20px;letter-spacing:-.035em;font-weight:680}
+h2{font-size:17px;letter-spacing:-.025em}
+h3{font-size:13px}
+small,.small,footer{font-size:12px;color:var(--sub)}
+.wheel{background:linear-gradient(135deg,#2476e6,#7965db);border-radius:11px;width:41px;height:41px;display:grid;place-items:center;color:white;flex:none}
+.fill{flex:1;min-width:0}
+.ok,.bad{display:inline-flex;gap:5px;align-items:center;color:var(--mint);white-space:nowrap;font-size:12px;font-weight:550}
+.bad{color:var(--warn)}
+.ok:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.access{border:1px solid var(--line);padding:7px 11px;white-space:nowrap}
+.access[aria-expanded=true]{background:var(--tint);color:var(--berry);border-color:transparent}
+nav{gap:20px;flex-wrap:wrap;padding:12px 0 10px}
+nav button,.tabs button{border-radius:0;padding:4px 0 7px;color:var(--sub);border-bottom:2px solid transparent}
+nav button{font-size:15px}
+nav button[aria-pressed=true],.tabs button[aria-pressed=true]{border-color:var(--berry);color:var(--berry)}
+nav select{margin-left:auto;font-size:12px}
+select{padding:5px 6px;background:var(--soft);border-radius:6px;max-width:100%}
+option{background:var(--background,Canvas);color:var(--ink)}
+.tools{justify-content:space-between;flex-wrap:wrap;margin-bottom:12px}
+.filter{background:var(--soft);border-radius:8px;padding:3px;gap:2px}
+.filter button{font-size:12px;gap:5px;padding:4px 10px;border-radius:6px}
+.filter button[aria-pressed=true]{background:var(--card,light-dark(#fff,#49464c));box-shadow:0 1px 3px #0002}
+.filter b{font-weight:500;color:var(--sub);font-size:11px}
+.search{display:flex;gap:5px;align-items:center;color:var(--sub);padding:6px 9px;background:var(--soft);border-radius:7px;flex:1;max-width:200px;min-width:120px}
+.search:focus-within{outline:2px solid var(--berry)}
+input{width:100%;padding:0;color:var(--ink);font-size:12px;outline:none!important}
+input::placeholder{color:var(--sub)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);gap:17px}
+.rows{min-width:0}
+.row{display:grid;grid-template-columns:minmax(155px,1.5fr) minmax(92px,1fr) 116px 60px 57px 75px;text-align:left;gap:7px;align-items:center;width:100%;padding:8px 9px;line-height:1.3;font-weight:400;min-height:44px;border-radius:0;border-bottom:1px solid var(--line)}
+.row[aria-pressed=true]{background:var(--tint)}
+.row[aria-pressed=true] strong,.row[aria-pressed=true] .sym{color:var(--berry)}
+.row strong{font-weight:600;font-size:13px}
+.row small,.clip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row small{font-size:11.5px;margin-top:2px}
+.row .identity{gap:8px;min-width:0}
+.sym{color:var(--sub)}
+.label{min-height:0;font-size:11.5px;color:var(--sub);padding-top:2px;padding-bottom:6px;font-weight:530}
+.number{text-align:right;font-size:12px}
+.label .number{font-size:11px}
+.group{display:flex;align-items:center;gap:6px;padding:7px 9px 5px;color:var(--sub);font-weight:600;font-size:11.5px;background:var(--soft)}
+.group span{font-weight:450}
+.inspector,.accessPanel{background:var(--soft);border-radius:var(--radius,12px);min-width:0;padding:16px}
+.tabs{display:flex;gap:17px;margin:12px 0;border-bottom:1px solid var(--line)}
+.tabs button{font-size:12px;margin-bottom:-1px}
+.meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+p{overflow-wrap:anywhere}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-content:start;font-size:12px}
+.kv>span:nth-child(odd){color:var(--sub)}
+.kv>span:nth-child(even){min-width:0;overflow-wrap:anywhere;font-weight:500}
+.figure svg{display:block;width:100%;height:78px;overflow:visible}
+.figure{min-width:0}
+.figure small{display:block;font-size:11px;margin-top:2px}
+.note{display:flex;align-items:flex-start;gap:7px;color:var(--warn);margin:0 0 12px;font-size:12px}
+.note svg{margin-top:1px}
+.note button{padding:0;color:inherit;text-decoration:underline;text-underline-offset:3px;font-size:12px}
+pre,code{font:12px/1.6 var(--mono);overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
+pre,.command{background:var(--code-background,var(--soft));padding:10px;border-radius:7px}
+.command{gap:5px;margin-top:12px}
+.command button{padding:4px 6px;color:var(--berry);font-size:12px}
+footer{justify-content:space-between;padding:12px 0 5px;gap:6px;flex-wrap:wrap}
+footer button{font-size:12px;padding:3px 5px;color:var(--berry)}
+.accessPanel{margin-top:14px}
+.accessPanel .kv{margin:17px 0}
+.accessPanel p{margin:8px 0;max-width:62ch}
+.primary{background:var(--berry);color:light-dark(white,#301020)}
+.primary:hover{background:color-mix(in srgb,var(--berry),var(--ink) 10%)}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:15px}
+.content{animation:appear .14s ease-out}
+@keyframes appear{from{transform:translateY(2px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+@media(min-width:980px){.layout{grid-template-columns:minmax(610px,1.85fr) minmax(320px,1fr);gap:20px}.meta{grid-template-columns:1fr}.inspector{align-self:start}.row{padding-block:11px}.figure svg{height:112px}.tools{justify-content:flex-start}.search{max-width:240px;margin-left:5px}.accessPanel{max-width:720px}.row strong{font-size:14px}}
+@media(max-width:645px){.row{grid-template-columns:minmax(138px,1fr) 112px 49px 68px}.ns,.cpu{display:none}.meta{grid-template-columns:1fr}.contextName{display:none}nav{gap:14px}.search{max-width:none}.filter{flex:auto}.filter button{flex:auto}.access{font-size:12px}.row small{font-size:11px}}
+@media(max-width:455px){header{gap:8px}.wheel{width:33px;height:33px;border-radius:9px}.wheel svg{width:24px}h1{font-size:17px}.access{padding:6px 8px}.clusterMeta{font-size:11px}.row{grid-template-columns:minmax(100px,1fr) 91px 48px;gap:5px;padding-inline:5px}.mem,.sym,.wide{display:none}.bad,.ok{font-size:11px}.row strong{font-size:12px}.row .identity{gap:0}.filter button{padding:5px 6px}.title{flex-wrap:wrap}nav{gap:12px}nav button{font-size:13px}nav select{max-width:44%;font-size:11.5px}.tabs{gap:15px}.tabs button{font-size:12px}footer{font-size:11px}.inspector,.accessPanel{padding:13px}.search{min-width:100%}.actions{align-items:stretch}.accessPanel .kv{grid-template-columns:1fr}.accessPanel .kv span:nth-child(even){margin-bottom:4px}}
+@media(max-width:540px){.contextAction{min-width:100%;justify-content:flex-start}.contextAction button{padding-left:0!important}.title h2{flex:auto;overflow-wrap:anywhere}.filter button{white-space:nowrap}}
+@media(max-width:345px){.filter button{font-size:11px;padding:5px 3px}nav{gap:6px}nav select{max-width:39%}.wheel{display:none}.tabs{gap:9px}}
+</style></head>
+<body><header><div class="wheel" id="wheel"></div><div class="fill"><div class="flex"><h1>Kubernetes</h1><span class="ok">Ready</span></div><div class="small clusterMeta"><b>dev</b> · K3s 1.37 · ARM64</div></div><button class="access" id="access" aria-expanded="false"></button></header>
+<main id="main"></main>
+<footer><span>Interactive design · Sample data</span><button id="reset">Reset preview</button></footer>
+<script>
+const $=s=>document.getElementById(s);
+const paths={box:'M3 7 12 2l9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',warn:'M12 3 1.8 21h20.4z M12 9v5m0 3v.4',term:'M4 5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM6 10l3 3-3 3m6 0h5',find:'M16 16l5 5M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 1 1 15 0',copy:'M8 8h13v13H8zM16 5V3H3v13h2',arrow:'M9 5l7 7-7 7',layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',close:'M5 5l14 14M5 19 19 5'};
+function icon(name,size=16){return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>'}
+$('wheel').innerHTML='<svg width="30" height="30" viewBox="0 0 32 32" stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="16" cy="16" r="10.4"/><circle cx="16" cy="16" r="2.4" fill="currentColor"/>'+Array.from({length:7},(_,i)=>'<path stroke-linecap="round" transform="rotate('+i*360/7+' 16 16)" d="M16 14V2"/>').join('')+'</svg>';
+const rows=[
+ ['worker','studio','worker-64f9dd7cf8-m2q9v','preview-worker','preview-worker:0.8.2',4,null,null,128,'Generates previews for uploaded files.','Opening 16 images for batch 218','Started preview queue', [24,38,52,81,102,127,null,26,43,78,97,127,null,28,47,68,104,128,null,null]],
+ ['web','studio','editor-7b58f98ff7-tp4jd','editor','editor:1.6.4',0,38,84,256,'Serves the editor and HTTP API.','GET /api/projects 200 14ms','HTTP server listening on port 8080',[36,39,40,47,47,57,64,62,59,65,66,73,70,69,71,73,77,75,79,84]],
+ ['access-log','studio','editor-7b58f98ff7-tp4jd','editor','fluent-bit:3.2',0,4,19,64,'Sidecar for the editor. Collects HTTP access logs.','Flushed 14 records','Input tail.0 started',[9,10,11,11,10,13,12,14,16,13,16,16,18,19,17,18,17,19,18,19]],
+ ['valkey','default','valkey-0','valkey','valkey/valkey:9-alpine',0,12,47,256,'Provides the local cache for editor sessions.','Background saving terminated with success','Ready to accept connections',[26,26,27,28,28,31,34,32,34,37,40,41,42,43,43,46,44,46,46,47]],
+ ['coredns','kube-system','coredns-6799fbcd5-g6f9z','coredns','coredns/coredns:1.13',0,7,28,170,'Resolves service names for pods in this cluster.','plugin/reload: Configuration applied','CoreDNS started on port 53',[22,22,22,26,24,25,28,27,26,27,26,26,26,27,25,28,27,27,28,28]],
+ ['metrics-server','kube-system','metrics-server-7cf88cd9db-4lgcx','metrics-server','metrics-server:v0.8.0',0,9,42,null,'Collects CPU and memory samples from the node.','Serving metrics.k8s.io','Secure server started',[21,23,25,31,36,39,40,41,40,40,41,42,41,42,41,41,42,42,42,42]],
+ ['local-path-provisioner','kube-system','local-path-provisioner-69d7c7f89d-b2z6c','local-path-provisioner','rancher/local-path-provisioner:v0.0.32',0,2,16,null,'Creates local storage for persistent volume claims.','Created volume for default/data-valkey-0','Provisioner started',[10,10,10,10,12,12,12,12,12,12,14,14,16,16,16,16,16,16,16,16]]
+].map(([name,ns,pod,owner,img,restarts,cpu,mem,limit,role,log,first,samples],i)=>({name,ns,pod,owner,img,restarts,cpu,mem,limit,role,log,first,samples,i,sys:ns==='kube-system',bad:i===0}));
+let scope='All',ns='All namespaces',q='',selected=0,tab='Details',work=false,access=false,current='team-staging';
+const btn=(name,active,action)=>`<button aria-pressed="${active}" onclick="${action}">${name}</button>`;
+const state=r=>r.bad?'<span class="bad" title="CrashLoopBackOff">'+icon('warn',14)+'Back-off</span>':'<span class="ok">Running</span>';
+function head(){
+ $('access').setAttribute('aria-expanded',access);
+ $('access').innerHTML=icon('term',17)+'kubectl <span class="contextName">· kiln-dev</span>'+icon(access?'close':'arrow',13);
+}
+function cmd(str){return '<div class="command"><code class="fill">'+str+'</code><button onclick="copy(this)" aria-label="Copy command">'+icon('copy',15)+'<span>Copy</span></button></div>'}
+async function copy(b){
+ const code=b.previousElementSibling;
+ try {await navigator.clipboard.writeText(code.textContent);b.lastElementChild.textContent='Copied'}
+ catch {const range=document.createRange();range.selectNodeContents(code);window.getSelection().removeAllRanges();window.getSelection().addRange(range);b.lastElementChild.textContent='Selected'}
+}
+function context(){
+ let active=current==='kiln-dev';
+ return `<div class="flex" style="padding-top:10px;font-size:12px;flex-wrap:wrap;gap:6px"><span class="small">Current on Mac</span><b>${current}</b><div class="fill"></div><span class="flex contextAction" style="gap:5px">${active?'<span class="ok">Current</span>':'<span class="small">kiln-dev</span>'}<button style="color:var(--berry);padding:3px 5px" onclick="toggleContext()">${active?'Restore team-staging':'Make Current'}</button></span></div>`
+}
+function toggleContext(){
+ const active=current==='kiln-dev';
+ current=active?'team-staging':'kiln-dev';
+ if(access) draw();else $('context').innerHTML=context();document.querySelector('[onclick="toggleContext()"]')?.focus({preventScroll:true});
+}
+function draw(){
+ head();
+ if(access){
+ $('main').innerHTML=`<section class="accessPanel content"><div class="flex"><h2 class="fill">kubectl access</h2><span class="ok">Connected</span></div>
+ <p>When <b>dev</b> became ready, Kiln added <b>kiln-dev</b> to your Mac. The cluster is reachable through a private local connection.</p>
+ <div class="kv"><span>Registered context</span><span>kiln-dev</span><span>Current on Mac</span><span>${current}</span><span>Configuration</span><span>~/.kube/config</span><span>API endpoint</span><span>https://127.0.0.1:51443</span></div>
+ <h3>${current==='kiln-dev'?'Check this cluster':'Try it without switching'}</h3>${cmd('kubectl --context kiln-dev get pods -A')}
+ <div class="actions"><button class="primary" onclick="toggleContext()">${current==='kiln-dev'?'Restore team-staging':'Make Current'}</button><button onclick="showAccess()">Back to ${work?'Workloads':'Containers'}</button></div>
+ <p class="small" role="status">${current==='kiln-dev'?'In this preview, commands without --context now use dev.':'Make Current changes the default for tools that use this kubeconfig.'} Changes here are simulated.</p></section>`;return}
+ $('main').innerHTML=`<div id="context">${context()}</div><nav>${btn('Workloads',work,'view(true)')}${btn('Containers',!work,'view(false)')}<select aria-label="Namespace" onchange="ns=this.value;scope='All';refresh()">${['All namespaces','studio','default','kube-system'].map(n=>'<option '+(n===ns?'selected':'')+'>'+n+'</option>').join('')}</select></nav>
+ <div class="tools"><div class="filter" id="filters"></div><label class="search">${icon('find',15)}<input id="find" type="search" placeholder="Filter by name or image" aria-label="Filter by name or image" oninput="q=this.value;refresh()"></label></div>
+ <div class="layout"><div class="rows" id="rows"></div><section class="inspector" aria-label="Inspector" id="detail"></section></div>`;
+ $('find').value=q;refresh()
+}
+function showAccess(){access=!access;draw();$('access').focus({preventScroll:true})}
+$('access').onclick=showAccess;
+function view(v){if(v&&selected>=0)selected=rows.find(r=>r.owner===rows[selected].owner).i;work=v;tab='Details';draw()}
+function setScope(v){scope=v;refresh();const b=$('filters').querySelector('[aria-pressed=true]');if(b)b.focus({preventScroll:true})}
+function refresh(){
+ const matches=rows.filter(r=>(ns==='All namespaces'||r.ns===ns)&&[r.name,r.ns,r.img,r.owner,r.pod,r.bad?"CrashLoopBackOff OOMKilled":"Running"].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
+ const all=work?rows.filter((r,i)=>rows.findIndex(k=>k.owner===r.owner)===i&&matches.some(m=>m.owner===r.owner)):matches;
+ const include=(r,s)=>s==='All'||(s==='System'?r.sys:s==='Apps'?!r.sys:r.bad);
+ $('filters').innerHTML=['All','Apps','System','Issues'].map(s=>btn(`${s} <b>${all.filter(r=>include(r,s)).length}</b>`,s===scope,`setScope('${s}')`)).join('');
+ const visible=all.filter(r=>include(r,scope));
+ if(!visible.some(r=>r.i===selected)){selected=visible[0]?.i??-1;tab='Details'}
+ $('detail').hidden=!visible.length;
+ if(!visible.length){$('rows').innerHTML='<p style="padding:20px 0">No matches in this view. <button onclick="clearFilters()">Clear filters</button></p>';return}
+ $('rows').innerHTML=`<div class="row label"><span>${work?'Workload':'Container / Pod'}</span><span class="ns">Namespace</span><span>State</span><span class="number">Restarts</span><span class="number cpu">CPU</span><span class="number mem">Memory</span></div>`+
+ [false,true].map(sys=>{
+ const group=visible.filter(r=>r.sys===sys);if(!group.length)return '';
+ return '<div class="group">'+(sys?'System':'Applications')+' <span>'+group.length+'</span></div>'+group.map(r=>{
+ const sibs=rows.filter(k=>k.pod===r.pod),cpu=work?sibs.reduce((a,k)=>a+k.cpu,0):r.cpu,mem=work?sibs.reduce((a,k)=>a+k.mem,0):r.mem;
+ return `<button class="row" id="row${r.i}" aria-pressed="${r.i===selected}" onclick="pick(${r.i})">
+ <span class="identity"><span class="sym">${icon(work?'layers':'box',17)}</span><span class="fill"><strong class="clip">${work?r.owner:r.name}</strong><small title="${r.pod}">${work?(r.i===3?'StatefulSet':'Deployment'):r.pod}</small></span></span>
+ <span class="ns small clip">${r.ns}</span>${work?(r.bad?'<span class="bad">0/1 ready</span>':'<span class="ok">1/1 ready</span>'):state(r)}
+ <span class="number" style="${r.bad?'color:var(--warn);font-weight:650':''}">${r.restarts}</span><span class="number cpu">${r.cpu===null?'—':cpu+'m'}</span><span class="number mem">${r.mem===null?'—':mem+' MiB'}</span></button>`}).join('')
+ }).join('');
+ inspect()
+}
+function pick(i){selected=i;tab='Details';for(const b of document.querySelectorAll('button.row'))b.setAttribute('aria-pressed',b.id==='row'+i);inspect();if(innerWidth<980)$('detail').scrollIntoView({block:'nearest'})}
+function clearFilters(){scope='All';ns='All namespaces';q='';draw()}
+function chart(r){
+ const top=r.limit||Math.ceil(Math.max(...r.samples)/10)*10;
+ const points=r.samples.map((v,i)=>v==null?null:[(i*284/19).toFixed(1),(69-v/top*59).toFixed(1)]);
+ const line=points.map((p,i)=>p?((points[i-1]?'L':'M')+p.join(' ')):'').join(' ');
+ return `<div class="figure"><div class="flex"><h3 class="fill">Memory</h3><small>${r.limit?r.limit+' MiB limit':'No limit set'}</small></div><svg role="img" aria-label="${r.bad?'Memory approached the 128 MiB limit three times before restarts':'Recent memory usage in MiB, latest '+r.mem}" viewBox="0 0 284 78" preserveAspectRatio="none"><path d="M0 39H284 M0 69H284" stroke="var(--line)" fill="none"/><path d="M0 10H284" stroke="${r.limit?'var(--warn)':'var(--line)'}" stroke-dasharray="4 4" opacity=".8"/><path d="${line}" stroke="${r.bad?'var(--warn)':'var(--mint)'}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>${points.map((p,i)=>p&&!points[i+1]?'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2.8" fill="'+(r.bad?'var(--warn)':'var(--mint)')+'"/>':'').join('')}</svg><div class="flex" style="justify-content:space-between"><small>10 min ago</small><small>${r.bad?'3 recent restarts':r.mem+' MiB now'}</small></div></div>`
+}
+function inspect(){
+ const r=rows[selected];if(!r)return;
+ const detail=$('detail');
+ if(work){
+ detail.innerHTML=`<h2>${r.owner}</h2><p class="small">${r.ns} / ${r.pod}</p><h3 style="margin-top:16px">Containers in this pod</h3>`+rows.filter(k=>k.pod===r.pod).map(k=>`<button style="width:100%;padding:10px 0" onclick="selected=${k.i};q='';view(false)">${icon('box')}<span class="fill" style="text-align:left">${k.name}</span>${state(k)}${icon('arrow')}</button>`).join('');return
+ }
+ const target='kubectl --context kiln-dev -n '+r.ns;
+ const logs=target+' logs '+r.pod+' -c '+r.name+(r.bad?' --previous':'');
+ const pages=['Details',r.bad?'Previous logs':'Logs','Events','Terminal'];
+ if(!pages.includes(tab))tab='Details';
+ let body='';
+ if(tab==='Details')body=(r.bad?`<div class="note">${icon('warn',15)}<p><b>OOMKilled · Exit 137.</b> The worker ran out of memory. Kubernetes is delaying the next restart. <button onclick="page('Previous logs')">See previous logs</button></p></div>`:'<p style="margin-bottom:12px">'+r.role+'</p>')+
+ `<div class="meta"><div class="kv"><span>Pod</span><span>${r.pod}</span><span>Namespace</span><span>${r.ns}</span><span>Image</span><span>${r.img}</span><span>Owner</span><span>${r.i===3?'StatefulSet':'Deployment'} / ${r.owner}</span><span>Ready</span><span>${r.bad?'No':'Yes'} · ${r.restarts} restarts</span><span>CPU</span><span>${r.cpu==null?'No current sample':r.cpu+' millicores'}</span></div>${chart(r)}</div>`;
+ else if(tab==='Events')body=`<div class="kv">${r.bad?'<span>12 s ago</span><span>BackOff · Delaying restart of worker</span><span>16 s ago</span><span>Last termination · OOMKilled (137)</span><span>54 s ago</span><span>Started · worker</span>':'<span>24 min ago</span><span>Started · '+r.name+'</span><span>24 min ago</span><span>Created · '+r.name+'</span><span>25 min ago</span><span>Pulled · '+r.img+'</span>'}</div>`;
+ else if(tab==='Terminal') body=(r.bad?'<p>The worker is waiting to restart. Inspect the previous instance or describe the pod.</p>':'<p>Open a shell in <b>'+r.name+'</b> if the image provides sh.</p>')+cmd(target+(r.bad?' describe pod '+r.pod:' exec -it '+r.pod+' -c '+r.name+' -- sh'))+cmd(logs);
+ else body='<pre>10:41:02  '+r.first+'\n10:41:19  '+r.log+(r.bad?'\n10:41:20  Decoding frame 12 of 16':'')+'</pre>'+cmd(logs);
+ detail.innerHTML=`<div class="title">${icon('box',19)}<h2 class="fill">${r.name}</h2>${r.bad?'<span class="bad">CrashLoopBackOff</span>':state(r)}</div>
+ <div class="tabs">${pages.map(t=>btn(t,t===tab,"page('"+t+"')")).join('')}</div><div class="content">${body}</div>`
+}
+function page(t){tab=t;inspect();$('detail').querySelector('[aria-pressed=true]').focus({preventScroll:true})}
+$('reset').onclick=()=>{scope='All';ns='All namespaces';q='';work=access=false;selected=0;tab='Details';current='team-staging';draw()};
+draw();
+</script></body></html>
