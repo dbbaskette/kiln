@@ -166,6 +166,14 @@ def describe(item):
         state=state,
         detail=ci.redact(detail),
         parents=[o["uid"] for o in meta.get("ownerReferences", [])],
+        containers=[
+            c["name"]
+            for field in ("containers", "initContainers", "ephemeralContainers")
+            for c in spec.get(field, [])
+            if c.get("name")
+        ]
+        if kind == "Pod"
+        else [],
         labels=meta.get("labels", {}),
         selector=spec.get("selector", {}) if kind == "Service" else {},
     )
@@ -284,12 +292,39 @@ def execute(action, r, args):
     ci.check(
         infra.info(r)["Running"] and r["phase"] == "ready", "Start this machine first."
     )
+    ci.check(
+        not getattr(args, "id", None) or args.id == r["id"], "Cluster identity changed."
+    )
+    if action == "containers":
+        import kube_containers
+
+        ci.check(r["driver"] != "docker", "Choose a Kubernetes cluster.")
+        return kube_containers.snapshot(r)
     if action != "overview":
         infra.touch(r)
     if action == "load":
         return load_image(r, args.image, args.arch)
     ci.check(r["driver"] != "docker", "Choose a Kubernetes cluster.")
     ns = namespace(args.namespace)
+    container = []
+    if action in ("shell", "logs"):
+        if args.container:
+            container = ["-c", namespace(args.container)]
+        if args.pod_uid:
+            uid = kube(
+                r,
+                "get",
+                "pod",
+                resource(args.pod),
+                "-n",
+                ns,
+                "-o",
+                "jsonpath={.metadata.uid}",
+            )
+            ci.check(
+                uid == args.pod_uid,
+                "The selected pod was replaced. Refresh the container list.",
+            )
     if action == "overview":
         return overview(r, ns)
     if action == "deploy":
@@ -313,6 +348,7 @@ def execute(action, r, args):
                 "exec",
                 "-it",
                 resource(args.pod),
+                *container,
                 "--",
                 *(extra or ["sh"]),
             ]
@@ -327,7 +363,8 @@ def execute(action, r, args):
                     resource(args.pod),
                     "-n",
                     ns,
-                    "--all-containers",
+                    *(container or ["--all-containers"]),
+                    *(["--previous"] if args.previous else []),
                     "--limit-bytes=60000",
                     "--tail=300",
                 )

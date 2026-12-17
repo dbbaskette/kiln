@@ -57,7 +57,7 @@ kiln k8s deploy dev --image "$IMAGE" --workload api --port 8080 --yes
 
 ## Inspect and operate a cluster
 
-K3s is a small persistent single-node cluster. kind runs one Kubernetes node in the guest Docker engine. Both retain the disk when created interactively. For automatic teardown use the CI step below. The guest includes kubectl and Helm. Host kubeconfig stays unchanged.
+K3s is a small persistent single-node cluster. kind runs one Kubernetes node in the guest Docker engine. Both retain the disk when created interactively. For automatic teardown use the CI step below. The guest includes kubectl and Helm.
 
 | View | What to look for |
 | --- | --- |
@@ -80,6 +80,24 @@ kiln k8s rollback dev --workload web --yes
 ```
 
 Shell requires a terminal and a shell in the selected container. Rollback needs a previous revision. Treat YAML, logs and command output as potentially sensitive.
+
+### Use kubectl on your Mac
+
+Kiln adds a read-only context when an interactive cluster starts or when you open an existing ready cluster. CI guests and Docker engines are excluded. To opt out, uncheck registration under **Advanced** or create with `--no-kubectl`. You can reconnect later.
+
+Open the context button in **Kubernetes** to check the exact file and copy the command. The default is `~/.kube/config`. A single KUBECONFIG path overrides it for that process. For a merged list, choose one file explicitly with **Choose File** or `infra create … --kubeconfig /absolute/path`. A terminal may use a different configuration from the app. Kiln leaves shell profiles alone and keeps a private backup beside an existing file.
+
+```sh
+kubectl --context kiln-dev get pods -A
+kiln k8s containers dev
+kiln k8s logs dev web-abc -n default -c worker --previous
+```
+
+The context name includes a suffix on collision. **Make Current** switches the default for clients using the displayed file. **Restore** switches back, or **Clear Current** returns to an unset default. If a different client edits the file, refresh before retrying.
+
+A loopback relay carries TLS to the guest. Kiln issues short-lived credentials for discovery, resource inspection and logs. Use the guest administrator only when needed, for example `kiln k8s shell dev web-abc -n default -c web`. The guest CLI remains available if Mac registration fails.
+
+Stopping closes the relay and keeps the entry for restart. **Disconnect** removes Kiln’s records and disables automatic registration. Deleting the cluster removes those records too. Restore your old default first if you want it active after deletion. Kiln refuses to overwrite manually edited records. Resolve conflicts in the displayed file and use **Repair Connection**.
 
 ### Stop and restore
 

@@ -94,6 +94,7 @@ struct StudioTool: Identifiable {
         .init(.stacks, "templates", "Templates", "rectangle.stack.badge.plus", "Start from a recipe", "examples compose"),
         .init(.stacks, "migration", "Docker migration", "arrow.right.square", "Check Compose support", "docker desktop import migrate"),
         .init(.kubernetes, "kubernetes", "Workloads", "helm", "Deployments and pods", "k8s kind k3s kubectl deploy local image logs shell rollback scale restart job"),
+        .init(.kubernetes, "k8s-containers", "Containers", "cube", "Apps and system pods", "k8s kubectl context kubeconfig inspect logs sidecars restarts memory CPU issues"),
         .init(.kubernetes, "k8s-network", "Network", "network", "Services and ingress", "k8s service port forward browser expose"),
         .init(.kubernetes, "k8s-volumes", "Volumes", "externaldrive", "Persistent volume claims", "k8s disk storage pvc"),
         .init(.kubernetes, "k8s-helm", "Helm", "shippingbox", "Charts and releases", "k8s install"),
@@ -180,11 +181,13 @@ struct StudioTool: Identifiable {
             "downloads storage npm Maven pip Gradle SwiftPM Cargo Go"),
     ]
     var destinationLabel: String {
-        area == .kubernetes && id == "kubernetes" ? "Kubernetes" : title
+        if id == "k8s-containers" { return "Kubernetes Containers" }
+        return area == .kubernetes && id == "kubernetes" ? "Kubernetes" : title
     }
     static func find(_ id: String?) -> Self? { all.first { $0.id == id } }
     func isExactMatch(_ query: String) -> Bool {
-        title.localizedCaseInsensitiveCompare(query) == .orderedSame ||
+        destinationLabel.localizedCaseInsensitiveCompare(query) == .orderedSame ||
+            (id != "k8s-containers" && title.localizedCaseInsensitiveCompare(query) == .orderedSame) ||
             (id == "kubernetes" && ["k8s", "kubernetes"].contains(query.lowercased()))
     }
     func matches(_ query: String) -> Bool {

@@ -310,6 +310,164 @@ class CloudTests(unittest.TestCase):
             name="Smoke", platform="kubernetes", job="smoke", manifest="test.yaml"
         )
 
+    def test_mac_access_collision_switch_restore_and_external_edit(self):
+        from argparse import Namespace
+        import infra
+        import kube_access as access
+        import kube_config as kc
+
+        path = self.repo / "config"
+        path.write_text(
+            "kind: Config\napiVersion: v1\ncontexts:\n"
+            "- name: kiln-dev\n  context: {}\n"
+            "current-context: kiln-dev # keep this\n"
+        )
+
+        def action(op, version=None):
+            return access.action(
+                self.r,
+                Namespace(
+                    action=op,
+                    id=self.r["id"],
+                    expect=version,
+                    config=str(path),
+                    restore_previous=False,
+                ),
+            )
+
+        with (
+            patch.object(infra, "info", return_value={"Running": True}),
+            patch.object(access, "prepare", return_value=(6443, "CA")),
+            patch.object(
+                access,
+                "launch",
+                lambda r, a, p: a.update(server="https://127.0.0.1:12345"),
+            ),
+            patch.object(access, "live", return_value=True),
+        ):
+            first = action("connect")
+            self.assertEqual(first["context"], "kiln-dev-aaaaaaaa")
+            self.assertEqual(first["current"], "kiln-dev")
+            second = action("switch", first["version"])
+            self.assertEqual(second["previous"], first["current"])
+            with self.assertRaisesRegex(ci.Issue, "changed"):
+                action("restore", first["version"])
+            restored = action("restore", second["version"])
+            self.assertEqual(restored["current"], first["current"])
+            self.assertIn("# keep this", path.read_text())
+            changed = path.read_text().replace("12345", "12346")
+            path.write_text(changed)
+            self.assertFalse(action("status")["connected"])
+            with self.assertRaisesRegex(ci.Issue, "edited"):
+                action("disconnect", kc.Config(path).version)
+            self.assertEqual(path.read_text(), changed)
+            path.write_text(changed.replace("12346", "12345"))
+            action("disconnect", kc.Config(path).version)
+            self.assertEqual(
+                kc.Config(path).data["contexts"], [{"name": "kiln-dev", "context": {}}]
+            )
+            self.assertFalse(self.r["autoAccess"])
+
+    def test_kubeconfig_safety_and_empty_default(self):
+        import kube_config as kc
+        import kube_access as access
+
+        path = self.repo / "nested" / "config"
+        cfg = kc.Config(path)
+        a = dict(name="kiln-dev", server="https://127.0.0.1:12345", ca="public")
+        a["records"] = access.records(self.r, a)
+        cfg.change(a["name"], a["records"])
+        cfg.commit()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        cfg = kc.Config(path)
+        self.assertEqual(cfg.current, "")
+        self.assertTrue(access.owned(cfg, a))
+        cfg.entries(a["name"])["users"]["user"]["exec"].update(env=None, installHint="")
+        self.assertTrue(access.owned(cfg, a))
+        cfg.next["current-context"] = "other"
+        path.write_text("kind: Config\n")
+        with self.assertRaisesRegex(ci.Issue, "changed"):
+            cfg.commit()
+        self.assertEqual(path.read_text(), "kind: Config\n")
+        for invalid in (
+            "kind: Config\nusers: []\nusers: []",
+            "other: doc",
+            "{broken",
+            "kind: Pod",
+        ):
+            path.write_text(invalid)
+            with self.assertRaises(ci.Issue):
+                kc.Config(path)
+        link = self.repo / "alias"
+        link.symlink_to(path)
+        with self.assertRaises(ci.Issue):
+            kc.Config(link)
+        with patch.dict(os.environ, KUBECONFIG=str(path) + ":" + str(link)):
+            with self.assertRaisesRegex(ci.Issue, "multiple"):
+                access.default_config()
+        with patch.object(access, "connect") as connect:
+            for values in (
+                dict(run="test"),
+                dict(driver="docker"),
+                dict(autoAccess=False),
+            ):
+                access.automatic(dict(self.r, **values))
+            connect.assert_not_called()
+
+    def test_project_containers_by_name_and_uid(self):
+        import kube_containers as pods
+        import cluster
+
+        meta = dict(
+            uid="id",
+            namespace="kube-system",
+            name="web",
+            creationTimestamp="2026-01-01",
+        )
+        spec = dict(
+            containers=[
+                dict(name="a", image="a", env=[dict(value="private")]),
+                dict(name="b", image="b"),
+            ],
+            initContainers=[
+                dict(name="init", image="i"),
+                dict(name="proxy", image="p", restartPolicy="Always"),
+            ],
+            ephemeralContainers=[dict(name="debug", image="e")],
+        )
+        status = dict(
+            containerStatuses=[
+                dict(
+                    name="b",
+                    state=dict(waiting=dict(reason="CrashLoopBackOff")),
+                    restartCount=3,
+                    lastState=dict(terminated=dict(reason="Error", exitCode=17)),
+                ),
+                dict(name="a", ready=True, state=dict(running={})),
+            ]
+        )
+        pod = dict(kind="Pod", metadata=meta, spec=spec, status=status)
+        metrics = dict(
+            metadata=meta,
+            timestamp="2026-01-02",
+            containers=[dict(name="a", usage=dict(cpu="1200000n", memory="10240Ki"))],
+        )
+        result = pods.project([pod], [metrics])
+        self.assertNotIn("private", json.dumps(result))
+        a, b, init, sidecar, debug = result["containers"]
+        self.assertEqual((a["cpu"], a["memory"], a["ready"]), (1.2, 10, True))
+        self.assertEqual((b["exitCode"], b["restarts"], b["memory"]), (17, 3, None))
+        self.assertEqual(
+            [c["role"] for c in [init, sidecar, debug]],
+            ["Init", "Sidecar", "Ephemeral"],
+        )
+        with patch.object(
+            cluster,
+            "kube",
+            side_effect=[json.dumps(dict(items=[pod])), ci.Issue("Forbidden")],
+        ):
+            self.assertIsNone(pods.snapshot(self.r)["containers"][0]["cpu"])
+
     def test_infrastructure_identity_and_ownership(self):
         import infra
         from argparse import Namespace

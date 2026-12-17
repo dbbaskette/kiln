@@ -839,7 +839,8 @@ struct LibraryView: View {
             // Switching Kubernetes resources keeps the current cluster and namespace.
             CloudDesk(manage: area == .manage, search: search, route: ci.selection ?? "kubernetes",
                       refreshRequest: cloudRefresh, createRequest: cloudCreate, pendingBuild: $pendingDeployment,
-                      selected: $selectedCluster, preview: ci.preview, sample: ci.previewCluster, open: openPage).id(area)
+                      selected: $selectedCluster, preview: ci.preview, sample: ci.previewCluster,
+                      containerSample: ci.previewPods, open: openPage).id(area)
         } else if filter == .ci, ci.selection == "migration" {
             MigrationDesk(open:openPage)
         } else if filter == .ci, ci.selection == "live" {

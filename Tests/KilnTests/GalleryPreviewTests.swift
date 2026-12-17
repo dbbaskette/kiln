@@ -30,6 +30,13 @@ final class GalleryPreviewTests: XCTestCase {
                 .init(id: "3", name: "web-7f9775fdbf-l5flp", kind: "Pod", state: "Running",
                       detail: "1/1 ready · 0 restarts", parents: ["2"])])
         desk.previewCluster = (machine, report)
+        desk.previewPods = PodInventory(containers:["worker","web","coredns","metrics-server"].enumerated().map { index,name in
+            PodContainer(uid:String(index),pod:name+"-768bcccd77-hf8c5",namespace:index<2 ? "default":"kube-system",
+                         name:name,role:"App",node:"kiln",owner:"Deployment/"+name,image:name+":1.2",digest:"sha256:abcd",
+                         created:"2026-12-17T10:12:33Z",state:index==0 ? "CrashLoopBackOff":"Running",
+                         message:"",ports:[],ready:index>0,restarts:index==0 ? 4:0,reason:index==0 ? "OOMKilled":nil,
+                         exitCode:index==0 ? 137:nil,cpu:index==0 ? nil:4,memory:index==0 ? nil:32,memoryLimit:128)
+        },events:[:])
         desk.snapshot.projects = (1...16).map { CIProject(id: "repo\($0)", name: "Project \($0)", path: "/demo/\($0)", text: "{}") }
         let library = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)
             .environmentObject(store).frame(width: size.width,height: size.height)
@@ -80,6 +87,10 @@ final class GalleryPreviewTests: XCTestCase {
         let dark = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)
             .environmentObject(store).tint(LibraryTheme.berry).frame(width: wide.width, height: wide.height)
         try await render(dark, size: wide, dark: true, output: temp.appendingPathComponent("cluster-dark.png"))
+        desk.select("k8s-containers")
+        let pods = LibraryView(previewContainers: ContainerDesk(), previewCI: desk).environmentObject(store)
+        try await render(pods, size: CGSize(width:960,height:640), dark:false,output:temp.appendingPathComponent("pods-light.png"))
+        try await render(pods, size: CGSize(width:1360,height:880), dark:true,output:temp.appendingPathComponent("pods-dark.png"))
     }
 
     @MainActor

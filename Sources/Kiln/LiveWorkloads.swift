@@ -179,7 +179,7 @@ struct LiveWorkloads: View {
         Button {
             if destination.hasPrefix("cluster:") {
                 selectedCluster = String(destination.dropFirst("cluster:".count))
-                open("kubernetes")
+                open("k8s-containers")
             } else { open(destination) }
         } label: {
             HStack(spacing: 14) {

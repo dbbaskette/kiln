@@ -151,6 +151,7 @@ enum CITool {
 
 @MainActor
 final class CIDesk: ObservableObject {
+    var previewPods: PodInventory?
     @Published var snapshot = CISnapshot()
     var pendingKit: String?
     var pendingImage: String?

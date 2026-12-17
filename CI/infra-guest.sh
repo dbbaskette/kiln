@@ -72,6 +72,10 @@ else
         kind create cluster --name kiln --image "$node" --wait 180s
     fi
 fi
+for i in {1..60}; do
+    if kubectl --request-timeout=3s get --raw=/readyz >/dev/null 2>&1; then break; fi
+    sleep 1
+done
 kubectl wait --for=condition=Ready node --all --timeout=180s
 kubectl -n kube-system wait --for=create deployment/coredns --timeout=120s
 kubectl -n kube-system rollout status deployment/coredns --timeout=180s
