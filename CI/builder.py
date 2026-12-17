@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import stat
+import json
 import subprocess as sp
 import uuid
 import tempfile
@@ -114,12 +115,76 @@ class Builder(ci.Pipeline):
         return self.config["steps"]
 
     def vm_options(self):
-        return dict(KILN_BUILD_ARCH=self.args.arch)
+        opts = dict(KILN_BUILD_ARCH=self.args.arch)
+        for field, key in (("cpus", "CPU"), ("memory", "MEMORY"), ("disk", "DISK")):
+            opts["KILN_BUILD_" + key] = str(getattr(self.args, field, 0) or "")
+        opts.update(
+            KILN_BUILD_SECRETS="yes" if self.record.get("buildSecrets") else "no",
+            KILN_BUILD_HELPER=str(ci.ENGINE),
+            KILN_BUILD_RUN=self.dir.name,
+        )
+        return opts
+
+    def log(self, text):
+        super().log(text)
+        # Keep stable progress markers for the history view without persisting recipe output.
+        for line in text.splitlines():
+            if line in (
+                "Checking guest tools",
+                "Enabling Rosetta in the disposable builder",
+                "Preparing the project layer cache",
+                "Installing Compose in this clone",
+                "Growing the disposable root filesystem",
+                "Running guest recipe",
+                "BuildKit started",
+                "Writing guest image",
+                "Saving project layers",
+                "Verifying and exporting local image",
+                "Importing verified layers",
+                "Scanning image with Trivy",
+                "Publishing image",
+            ):
+                self.record["phase"] = line
+                self.save()
+
+    def cache_path(self):
+        a = self.args
+        key = hashlib.sha256(
+            json.dumps(
+                [a.profile, a.file, a.arch, a.base, a.tag.split(":")[0]]
+            ).encode()
+        ).hexdigest()
+        return ci.ROOT / "cache" / "buildx" / self.record["project"] / (key + ".tar")
+
+    def execute(self):
+        if getattr(self.args, "cache", "isolated") == "reuse":
+            cache = self.cache_path()
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            if cache.is_file() and not cache.is_symlink():
+                os.link(cache, self.payload / "layers.tar")
+                self.record["cacheHit"] = True
+            (self.payload / "cache").touch()
+        super().execute()
 
     def capture(self):
+        if getattr(self.args, "disk", 0):
+            disk = (
+                Path(os.environ.get("TART_HOME", ci.HOME / ".tart"))
+                / "vms"
+                / self.args.base
+                / "disk.img"
+            )
+            ci.check(
+                self.args.disk * 10**9 > disk.stat().st_size,
+                "Select a disk larger than the base or inherit its size.",
+            )
         self.source.mkdir()
         self.payload = self.source / "payload"
         self.payload.mkdir()
+        if getattr(self.args, "method", "bash") == "compose":
+            (self.payload / "compose").touch()
+        if getattr(self.args, "disk", 0):
+            (self.payload / "grow").write_text(str(self.args.disk))
         self.record.update(
             commit=ci.git(self.repo, "rev-parse", "HEAD").decode().strip(),
             oneOff=True,
@@ -150,13 +215,39 @@ class Builder(ci.Pipeline):
         super().mac(step, exchange, env, state, source=self.payload)
         self.watch()
         archive = next(exchange.glob("*/image.tar"))
+        ci.check(not archive.parent.is_symlink(), "Invalid image output.")
+        self.log("Importing verified layers\n")
         digest = import_image(
             archive, self.source / "layout", self.reference, self.args.arch
         )
         self.record.update(
-            image=self.reference, manifest=digest, architecture=self.args.arch
+            image=self.reference,
+            manifest=digest,
+            architecture=self.args.arch,
+            imageBytes=archive.stat().st_size,
         )
         self.save()
+        self.watch()
+        if getattr(self.args, "cache", "isolated") == "reuse":
+            layers = archive.with_name("layers.tar")
+            ci.check(
+                stat.S_ISREG(layers.lstat().st_mode) and layers.stat().st_nlink == 1,
+                "Missing build layer cache.",
+            )
+            layers.replace(self.cache_path())
+        if getattr(self.args, "scan", False):
+            import stacks
+
+            self.log("Scanning image with Trivy\n")
+            findings = stacks.scan_layout(self, self.source / "layout", output)
+            (output / "report.json").unlink(missing_ok=True)
+            ci.write(output / "findings.json", findings)
+            self.record["imageFindings"] = len(findings)
+            self.log(
+                f"{len(findings)} high or critical findings. See results/01/findings.json\n"
+            )
+            self.save()
+            self.watch()
         if self.args.oci:
             target = Path(self.args.oci).absolute()
             with tempfile.TemporaryDirectory(dir=target.parent) as staging:
@@ -167,6 +258,27 @@ class Builder(ci.Pipeline):
                 self.watch()
                 os.link(new, target)
             self.record["oci"] = str(target)
+        if getattr(self.args, "push", None):
+            self.watch()
+            ci.check(
+                not self.record.get("imageFindings"),
+                "Publishing blocked by high or critical findings. Local image kept.",
+            )
+            self.log("Publishing image\n")
+            sp.run(
+                [
+                    ci.ENGINE,
+                    "publish-layout",
+                    self.args.push,
+                    self.args.arch,
+                    self.source / "layout",
+                ],
+                check=True,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                timeout=900,
+            )
+            self.record["published"] = self.args.push
         self.save()
 
 
@@ -205,8 +317,22 @@ def build(args, recipe):
     )
     project = ci.project_for(root, config)
     if args.dry_run:
+        plan = ci.preview(project, "quick")
+        plan["memory"] = max(
+            getattr(args, "memory", plan["memory"]),
+            ci.scan_step()["memory"] + 128 if getattr(args, "scan", False) else 0,
+        )
         return dict(
-            ci.preview(project, "quick"),
+            plan,
+            profile=getattr(args, "profile", ""),
+            method=getattr(args, "method", "bash"),
+            files=args.input,
+            secrets=getattr(args, "secrets", []),
+            scan=getattr(args, "scan", False),
+            cpus=getattr(args, "cpus", None),
+            disk=getattr(args, "disk", 0),
+            cache=getattr(args, "cache", "isolated"),
+            push=getattr(args, "push", None),
             arch=args.arch,
             tag=args.tag,
             inputs=len(args.input),
@@ -221,6 +347,24 @@ def build(args, recipe):
         fcntl.flock(lease, fcntl.LOCK_EX)
         job = Builder(root, config, "quick", directory, project["id"])
         job.args, job.recipe = args, recipe
+        job.record.update(
+            mode="build",
+            tag=args.tag,
+            architecture=args.arch,
+            base=args.base,
+            profile=getattr(args, "profile", ""),
+            method=getattr(args, "method", "bash"),
+            file=getattr(args, "file", ""),
+            service=getattr(args, "service", ""),
+            scan=getattr(args, "scan", False),
+            cache=getattr(args, "cache", "isolated"),
+            cpus=getattr(args, "cpus", 4),
+            memory=getattr(args, "memory", 8192),
+            disk=getattr(args, "disk", 0),
+            inputCount=len(args.input),
+            buildSecrets=getattr(args, "secrets", []),
+        )
+        job.save()
         job.reference = f"localhost/kiln-build/{uid}/{args.tag}"
         previous = {
             sig: signal.signal(sig, lambda *_: (directory / "cancel").touch())

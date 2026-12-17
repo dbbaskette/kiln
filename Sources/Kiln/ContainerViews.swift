@@ -15,8 +15,9 @@ extension ContainerStatus.Phase {
 struct ContainerSidebar: View {
     @ObservedObject var desk: ContainerDesk
     let search: String
+    var preview = false
     var body: some View {
-        let visible = desk.matches(desk.showImages ? "" : search)
+        let visible = desk.matches(desk.page != .workloads ? "" : search)
         VStack(spacing: 0) {
             if visible.isEmpty {
                 Text(search.isEmpty ? "Choose a starter to create a container." : "No matching containers.")
@@ -26,7 +27,7 @@ struct ContainerSidebar: View {
                 ScrollView {
                     LazyVStack(spacing: 3) {
                         ForEach(visible) { item in
-                            let selected = !desk.showImages && desk.selection == item.id
+                            let selected = desk.page == .workloads && desk.selection == item.id
                             Button {
                                 desk.selection = item.id
                                 desk.showImages = false
@@ -55,6 +56,13 @@ struct ContainerSidebar: View {
                 }
             }
             Divider()
+            Button { desk.page = .builds } label: {
+                HStack {
+                    Label("Builds", systemImage: "hammer.fill")
+                    Spacer()
+                    if desk.building { ProgressView().controlSize(.small) }
+                }.padding(10).background(desk.page == .builds ? LibraryTheme.berry.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain).padding(.horizontal, 8).disabled(preview)
             Button { desk.showImages = true } label: {
                 HStack {
                     Label("Container images", systemImage: "square.stack.3d.up")
@@ -87,6 +95,7 @@ struct ContainerWorkspace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reference = ""
     @State private var showBuilder = false
+    @State private var rebuild: ImageBuildRecord?
     @State private var platform: ContainerArchitecture = .automatic
     @State private var tags: [String] = []
     @State private var browsing = false
@@ -109,7 +118,12 @@ struct ContainerWorkspace: View {
                     if let operation = desk.operation {
                         HStack { ProgressView().controlSize(.small); Text(operation).lineLimit(1) }
                     }
-                    if desk.showImages { catalog }
+                    if desk.page == .builds, !preview {
+                        ImageBuildHistory(desk: desk, query: search) { previous in
+                            rebuild = previous
+                            showBuilder = true
+                        }
+                    } else if desk.showImages { catalog }
                     else if let item = desk.selected, desk.matches(search).contains(where: { $0.id == item.id }) { detail(item) }
                     else if !search.isEmpty {
                         Label("No matching containers. Try a name, image, port or status.", systemImage: "magnifyingglass")
@@ -138,7 +152,7 @@ struct ContainerWorkspace: View {
             follow = true
             showLog = true
             while !Task.isCancelled {
-                if !desk.showImages && showLog {
+                if desk.page == .workloads && showLog {
                     let tail = await Task.detached(priority: .utility) { ContainerPaths.standard.tail(id) }.value
                     if !Task.isCancelled && log != tail { log = tail }
                 }
@@ -165,7 +179,7 @@ struct ContainerWorkspace: View {
             Text(change.current == change.latest ? "Your pinned image is current." :
                  "Current \(change.current)\nDownloaded \(change.latest)\nReview a new disk without copying ports, secrets, environment or mounts. Keep the original for rollback.")
         }
-        .sheet(isPresented: $showBuilder) { ImageBuilderSheet(desk: desk) }
+        .sheet(isPresented: $showBuilder) { ImageBuilderSheet(desk: desk, previous: rebuild) }
         .sheet(item: $desk.editor) { spec in ContainerEditor(desk: desk, initial: spec) }
         .alert("Container operation failed", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
             Button("OK") { desk.error = nil }
@@ -190,9 +204,10 @@ struct ContainerWorkspace: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Picker("View", selection: $desk.showImages) {
-                Label("Workloads", systemImage: "cube").tag(false)
-                Label("Images", systemImage: "shippingbox").tag(true)
+            Picker("View", selection: $desk.page) {
+                Label("Workloads", systemImage: "cube").tag(ContainerDesk.Page.workloads)
+                Label("Images", systemImage: "shippingbox").tag(ContainerDesk.Page.images)
+                if !preview { Label("Builds", systemImage: "hammer").tag(ContainerDesk.Page.builds) }
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
         }
     }
@@ -236,7 +251,7 @@ struct ContainerWorkspace: View {
                 Text(desk.buildMessage ?? "Build locally from a Dockerfile or recipe")
                     .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 Spacer()
-                Button("Build Image…") { showBuilder = true }.disabled(desk.building || preview)
+                Button("Build Image…") { rebuild = nil; showBuilder = true }.disabled(desk.building || preview)
                 Button { desk.library() } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(desk.loading).help("Refresh local images")
             }.padding(14).modifier(LibraryGlassSurface())

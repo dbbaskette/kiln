@@ -217,6 +217,11 @@ if ((auto)); then
   guest_timeout=1800
   if [[ "$platform" == linux-vm && "${KILN_BUILD_ARCH:-none}" != none ]]; then
     guest_timeout=7200
+    resize=()
+    if [[ -n "${KILN_BUILD_CPU:-}" ]]; then resize+=(--cpu "$KILN_BUILD_CPU"); fi
+    if [[ -n "${KILN_BUILD_MEMORY:-}" ]]; then resize+=(--memory "$KILN_BUILD_MEMORY"); fi
+    if [[ -n "${KILN_BUILD_DISK:-}" ]]; then resize+=(--disk-size "$KILN_BUILD_DISK"); fi
+    if ((${#resize[@]})); then bounded_tart 60 set "$vm_name" "${resize[@]}"; fi
     if [[ "$KILN_BUILD_ARCH" == amd64 ]]; then runtime+=(--rosetta=rosetta); fi
   fi
   tart run "${runtime[@]}" \
@@ -237,6 +242,9 @@ if ((auto)); then
     sleep 2
   done
   ((ready)) || { printf 'Guest agent did not become ready. See %s.\n' "$results_dir/tart-run.log" >&2; exit 1; }
+  if [[ "${KILN_BUILD_SECRETS:-}" == yes && "$platform" == linux-vm && "${KILN_BUILD_ARCH:-none}" != none ]]; then
+    "$KILN_BUILD_HELPER" build-secrets "$KILN_BUILD_RUN" "$vm_name" || exit 1
+  fi
   guest=(/bin/bash "/Volumes/My Shared Files/source/$guest_script")
   if [[ "$platform" == linux-vm ]]; then
     guest=(/bin/bash -ec 'mountpoint -q /mnt/kiln || sudo -n /usr/bin/mount -t virtiofs com.apple.virtio-fs.automount /mnt/kiln

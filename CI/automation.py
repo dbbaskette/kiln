@@ -183,14 +183,69 @@ def commands():
     p = command(images, "setup-builder", "Provision a new empty Ubuntu Docker Buildx Golden Image")
     p.add_argument("--name", default="Docker Buildx")
     confirm(p)
-    p = command(images, "build", "Run a trusted Docker recipe from stdin on a disposable Buildx clone")
+    path(command(images, "profiles", "Discover kiln.build.yaml and project defaults"))
+    p = command(images, "save-profile", "Save one reviewed JSON profile from stdin")
     path(p)
-    p.add_argument("--tag", required=True, help="Guest image:tag to export")
-    p.add_argument("--arch", choices=("amd64", "arm64"), default="amd64")
-    p.add_argument("--base", default="Docker Buildx", help="Protected Linux build appliance")
-    p.add_argument("--input", action="append", default=[], help="One ignored regular file relative to the root")
-    p.add_argument("--oci", help="Also write a new private OCI archive outside the repository")
-    p.add_argument("--timeout", type=int, default=3600)
+    p.add_argument("name")
+    p.add_argument(
+        "--revision",
+        default="",
+        help="Current revision from image profiles for existing files",
+    )
+    p.add_argument("--default", action="store_true")
+    confirm(p)
+    p = command(
+        images, "checkout", "Clone a public HTTPS Git repository to a new folder"
+    )
+    p.add_argument("url")
+    p.add_argument("directory")
+    confirm(p)
+    p = command(images, "clear-cache", "Clear only this project's reusable build layers")
+    path(p)
+    confirm(p)
+    p = command(images, "history", "List image builds, timings and local outputs")
+    p.add_argument("--path")
+    p.add_argument("--limit", type=int, default=100)
+    p = command(
+        images,
+        "build",
+        "Build a profile, Dockerfile or a piped Bash recipe in a disposable clone",
+    )
+    path(p)
+    p.add_argument("--tag", help="Guest image:tag to export")
+    p.add_argument("--arch", choices=("amd64", "arm64"))
+    p.add_argument("--base", help="Protected Linux builder")
+    p.add_argument("--profile")
+    p.add_argument(
+        "--spec-stdin",
+        action="store_true",
+        help="Read an explicit JSON build specification",
+    )
+    p.add_argument("--method", choices=("dockerfile", "compose", "script"))
+    p.add_argument("--file", help="Tracked file relative to the project")
+    p.add_argument("--service", help="Compose service")
+    p.add_argument("--cpus", type=int)
+    p.add_argument("--memory", type=int, help="MiB")
+    p.add_argument("--disk", type=int, help="Grow the clone to this many decimal GB")
+    p.add_argument("--cache", choices=("isolated", "fresh", "reuse"))
+    p.add_argument("--build-arg", action="append", help="Public NAME=value")
+    p.add_argument("--env", action="append", help="Public NAME=value")
+    p.add_argument("--secret", action="append", help="NAME=Keychain/reference")
+    p.add_argument(
+        "--allow-private",
+        action="store_true",
+        help="Allow reviewed profile input paths and Keychain references",
+    )
+    p.add_argument(
+        "--input", action="append", help="One ignored regular file relative to the root"
+    )
+    p.add_argument(
+        "--oci", help="Also write a new private OCI archive outside the repository"
+    )
+    p.add_argument("--timeout", type=int)
+    p.add_argument("--scan", action="store_true", default=None)
+    p.add_argument("--push", help="Publish to an explicit registry/repository:tag")
+    p.add_argument("--yes", action="store_true", help="Confirm --push")
     p.add_argument("--dry-run", action="store_true")
     packages = group("package", "Packages and dependencies")
     command(packages, "list", "Inspect the shared Package Library")
@@ -644,9 +699,38 @@ def execute(args, catalog):
     if cmd == "image setup-builder":
         import builder_setup
         return builder_setup.install(args.name), 0
-    if cmd == "image build":
+    if cmd in (
+        "image build",
+        "image history",
+        "image clear-cache",
+        "image profiles",
+        "image save-profile",
+        "image checkout",
+    ):
+        import build_profiles as profiles
+
+        if action == "clear-cache":
+            return profiles.clear_cache(args.path), 0
+        if action == "history":
+            return profiles.history(args.path, args.limit), 0
+        if action == "checkout":
+            return profiles.checkout(args.url, args.directory), 0
+        if action == "profiles":
+            return profiles.inspect(ci.project_root(args.path)), 0
+        if action == "save-profile":
+            return profiles.save(
+                ci.project_root(args.path),
+                args.name,
+                json.loads(stdin_text(65536)),
+                args.revision,
+                args.default,
+            ), 0
         import builder
-        result = builder.build(args, stdin_text(65536))
+
+        text = "" if sys.stdin.isatty() else sys.stdin.read(65537)
+        ci.check(len(text) <= 65536, "Recipe too large.")
+        options = profiles.resolve(args, text)
+        result = builder.build(options, profiles.command(options))
         return result, 0 if args.dry_run else outcome(result)
     if group == "image":
         command = [ci.ENGINE, action]

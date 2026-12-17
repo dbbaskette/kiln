@@ -29,6 +29,7 @@
   <a href="#storage">Storage</a> &nbsp; · &nbsp;
   <a href="#golden-images">Golden Images</a> &nbsp; · &nbsp;
   <a href="#linux-containers">Containers</a> &nbsp; · &nbsp;
+  <a href="#image-builder">Image Builder</a> &nbsp; · &nbsp;
   <a href="#kiln-stacks">Stacks</a> &nbsp; · &nbsp;
   <a href="#local-ci">Local CI</a> &nbsp; · &nbsp;
   <a href="#agent-workspaces">Agent workspaces</a> &nbsp; · &nbsp;
@@ -93,6 +94,27 @@
 
 [Storage guide, disk formats and scratch space requirements →](docs/storage.md)
 
+## Image Builder
+
+**New in 2.9** · Save a fast development build and a separate test build with Trivy enabled. Open **Containers → Builds** and choose a checkout or clone a public Git repository. Kiln discovers Dockerfiles, Compose services and named profiles in `kiln.build.yaml`. Build natively on ARM64 or use Rosetta for AMD64. The Docker engine lives inside a disposable Linux VM. Your Mac needs neither Docker Desktop nor a Docker socket.
+
+| In Kiln | What you can do |
+| --- | --- |
+| **Source** | Build a Dockerfile, one Compose service, a tracked Bash script or an inline recipe. Save each variant as a profile. |
+| **Builder** | Pick a Golden Image, set CPUs and memory, grow the clone disk and choose how to reuse layers. |
+| **Inputs** | Pass public arguments, attach individual ignored files and grant access to named Keychain secrets. |
+| **Output** | Keep versions locally, export OCI, check the image with Trivy, start it or explicitly publish to a registry. |
+| **Build history** | See progress, compare sizes and durations, read logs, open findings, clear cached layers or rebuild from the current checkout. |
+
+```sh
+kiln image build --dry-run
+kiln image build
+kiln image build --profile test
+kiln image history --path .
+```
+
+Set up the builder once. Every build uses a fresh clone, and your saved profile works in Terminal and coding assistants. **[Create your first profile →](docs/image-builder.md)**
+
 ## Kiln Stacks
 
 **New in 2.1** · Open a Compose project, start its services and give a disposable Mac a private connection to them. No Docker daemon is needed for prebuilt images. Your existing Compose services stay in place. Add a Mac under `x-kiln` when you need one.
@@ -134,7 +156,7 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
-**In the 2.7.2 source build** · Create independent APFS clones by default, [convert an existing Linked Clone](docs/storage.md#convert-a-linked-clone) without losing its changes and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
+**VM tools** · Create independent APFS clones by default, [convert an existing Linked Clone](docs/storage.md#convert-a-linked-clone) without losing its changes and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
 
 **New in 2.7** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
@@ -326,7 +348,7 @@ You can also paste a full OCI reference from another registry, such as `ghcr.io/
 
 ### Run a container
 
-**Build an image without Docker Desktop.** In **Containers → Images → Build Image**, choose a Git project, add just the private installers you need and run a Dockerfile or a multi-stage recipe. Kiln gives each build a disposable Ubuntu clone with Docker Buildx, then brings the finished ARM64 or AMD64 image back to your Mac. Run it, use it in a stack or keep a private OCI archive. [Set up Image Builder and automate it from the CLI →](docs/image-builder.md)
+**Bring your own build.** Open **[Containers → Builds](#image-builder)** to create an image, run a previous version or export an OCI archive. [See the profile format and CLI examples →](docs/image-builder.md)
 
 **Preview a website from a Mac folder.** Choose **Containers → New… → Use preset → Web server**. Under **Ports & folders**, drop in a folder containing `index.html`. Mount it read-only at `/usr/share/nginx/html` and keep the default `8080 → 80` mapping.
 
