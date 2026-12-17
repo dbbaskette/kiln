@@ -10,12 +10,15 @@ Press **⌘K** to jump to a VM, container, VM image, repository, recent run or t
 | --- | --- | --- |
 | ⌃⌘1 | VMs | Local machines, clone families, favorites, VM images and registry |
 | ⌃⌘2 | Containers | Linux workloads, terminals, logs, images and [Builds](image-builder.md) |
+| ⌃⌘8 | Stacks | Compose projects, Development Kits, Templates and Docker migration |
+| ⌃⌘9 | Kubernetes | [Local clusters](cloud-native.md), workloads, services, volumes, Helm, events and topology |
 | ⌃⌘3 | Projects | Local CI, repositories, dashboard, checkpoints, artifacts and GitHub runner |
 | ⌃⌘4 | Agents | Codex, Claude Code, workspace activity, Skill Library and [MCP tools](developer-lab.md#give-a-workload-a-small-set-of-tools) |
 | ⌃⌘5 | Develop | Environments, data services, [Observe, Detective, Mock and Gateway](developer-lab.md) |
 | ⌃⌘6 | Quality | Kiln Verify, Security, Performance and Dependencies |
-| ⌃⌘7 | Manage | What’s Running, Resources, Network & Ports, Kiln Secrets and Package Library |
-| ⌃⌘8 | Stacks | Compose projects, Development Kits and Templates |
+| ⌃⌘7 | Manage | What’s Running, Infrastructure, Resources, Network & Ports, Kiln Secrets and Package Library |
+
+The first four areas run workloads. **Stacks** starts a group of services from Compose. **Kubernetes** manages a local cluster and its namespaces. Use **Containers → Builds** for either destination. The rail groups related areas together and keeps the original keyboard shortcuts.
 
 Select a repository in **Projects** to see its runs and **Pipeline** settings. Project-aware tools carry the selection with you. Open **Local CI** for all runs. The initial page retains active jobs, the latest 100 completed runs, outstanding cleanup, pending agent patches and recent project results. Choose **Load older runs** to include earlier history in searches.
 

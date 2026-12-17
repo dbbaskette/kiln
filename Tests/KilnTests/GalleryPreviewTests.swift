@@ -21,6 +21,16 @@ final class GalleryPreviewTests: XCTestCase {
         let size = CGSize(width:960,height:640)
         let desk = CIDesk()
         desk.preview = true
+        let machine = InfraMachine(name: "dev", state: "ready", token: "test", driver: "k3s",
+                                   version: "1.37", memory: 6144, cpus: 4, idle: 30, bytes: 4194304000)
+        let report = ClusterReport(nodes: [.init(name: "kiln", arch: "arm64", version: "v1.37.3+k3s1")],
+            releases: [], namespaces: ["default"], objects: [
+                .init(id: "1", name: "web", kind: "Deployment", state: "Ready", detail: "1/1 ready", parents: []),
+                .init(id: "2", name: "web", kind: "Service", state: "ClusterIP", detail: "4174/TCP", parents: []),
+                .init(id: "3", name: "web-7f9775fdbf-l5flp", kind: "Pod", state: "Running",
+                      detail: "1/1 ready · 0 restarts", parents: ["2"])])
+        desk.previewCluster = (machine, report)
+        desk.snapshot.projects = (1...16).map { CIProject(id: "repo\($0)", name: "Project \($0)", path: "/demo/\($0)", text: "{}") }
         let library = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)
             .environmentObject(store).frame(width: size.width,height: size.height)
         let view = NSHostingView(rootView: library)
@@ -35,14 +45,10 @@ final class GalleryPreviewTests: XCTestCase {
         try await Task.sleep(nanoseconds:350_000_000)
         var first: NSRect?
         var railTop: Int?
-        let routes: [(String, StudioArea)] = [
-            ("vms", .machines), ("images", .machines), ("clones", .machines),
-            ("favorites", .machines), ("running", .machines), ("storage", .machines),
-            ("containers", .containers), ("builds", .containers), ("catalog", .containers),
-            ("runs", .projects), ("skills", .agents),
-            ("Environments", .develop), ("verify", .quality), ("Resources", .manage),
-            ("stacks", .stacks), ("vms", .machines)
-        ]
+        // Discover opens a sheet rather than replacing the current screen.
+        let routes = StudioTool.all.filter { $0.id != "discover" }.map { ($0.id, $0.area) }
+            + [("vms", StudioArea.machines)]
+        window.appearance = NSAppearance(named: .aqua)
         for (route, area) in routes {
             NotificationCenter.default.post(name:.studioRoute,object:route)
             try await Task.sleep(nanoseconds:350_000_000)
@@ -60,13 +66,20 @@ final class GalleryPreviewTests: XCTestCase {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
                 return color.redComponent - color.greenComponent > 0.24 && color.alphaComponent > 0.9
             }, route)
-            let top = Int(round(CGFloat(highlight) / scale)) - 60 * (try XCTUnwrap(StudioArea.allCases.firstIndex(of: area)))
+            let index = try XCTUnwrap(StudioArea.allCases.firstIndex(of: area))
+            let separators = (index >= 4 ? 10 : 0) + (area == .manage ? 10 : 0)
+            let top = Int(round(CGFloat(highlight) / scale)) - Int(StudioRail.stride) * index - separators
             if let railTop { XCTAssertEqual(top, railTop, accuracy: 1, route) }
             else { railTop = top }
             let button = try XCTUnwrap(window.standardWindowButton(.closeButton))
             XCTAssertGreaterThan(CGFloat(top), window.frame.height - button.convert(button.bounds, to: nil).minY, route)
             try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:temp.appendingPathComponent(route+".png"))
         }
+        desk.select("kubernetes")
+        let wide = CGSize(width: 1280, height: 820)
+        let dark = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)
+            .environmentObject(store).tint(LibraryTheme.berry).frame(width: wide.width, height: wide.height)
+        try await render(dark, size: wide, dark: true, output: temp.appendingPathComponent("cluster-dark.png"))
     }
 
     @MainActor

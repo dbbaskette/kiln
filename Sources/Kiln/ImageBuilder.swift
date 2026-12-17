@@ -211,12 +211,8 @@ struct ImageBuilderSheet: View {
           let data = try await CITool.invoke(["vm", "golden"], cli: true)
           builders = try JSONDecoder().decode([Base].self, from: data).filter { $0.os == "linux" }
             .map(\.name)
-          struct Machines: Decodable { let machines: [InfraMachine] }
-          if let inventory = try? await CITool.invoke(["infra", "list"], cli: true) {
-            clusters =
-              (try? JSONDecoder().decode(Machines.self, from: inventory))?.machines.filter {
-                $0.ready && $0.run == nil && $0.driver != "docker"
-              } ?? []
+          if let inventory = try? await InfraMachine.inventory() {
+            clusters = inventory.filter { $0.ready && $0.isCluster }
           }
           if let previous, let path = previous.path { await inspect(path, previous: previous) }
           if !ready { section = 1 }
@@ -503,7 +499,7 @@ struct ImageBuilderSheet: View {
       }
       if destination == "cluster" {
         if clusters.isEmpty {
-          Text("Start a cluster under Stacks → Kubernetes first.")
+          Text("Open Kubernetes (⌃⌘9) and start a cluster first.")
         } else {
           Picker("Cluster", selection: $request.cluster) {
             ForEach(clusters) { Text($0.name).tag($0.name) }

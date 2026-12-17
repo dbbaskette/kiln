@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ServiceCatalog: View {
+  var preview = false
   private struct Service: Decodable, Identifiable {
     let name, image, endpoint, health, secret, storage: String
     let memory: Int
@@ -18,14 +19,16 @@ struct ServiceCatalog: View {
         Label("Service templates", systemImage: "cylinder.split.1x2.fill").font(.title3.bold())
           .foregroundStyle(LibraryTheme.violet)
         Spacer()
-        Picker("Service", selection: $selected) {
-          ForEach(items) { item in
-            Text(item.name == "valkey" ? "Valkey · Recommended" : item.name).tag(item.name)
+        if !items.isEmpty {
+          Picker("Service", selection: $selected) {
+            ForEach(items) { item in
+              Text(item.name == "valkey" ? "Valkey · Recommended" : item.name).tag(item.name)
+            }
+          }.labelsHidden().fixedSize().onChange(of: selected) { _ in
+            reference = ""
+            copied = ""
+            persist = false
           }
-        }.labelsHidden().fixedSize().onChange(of: selected) { _ in
-          reference = ""
-          copied = ""
-          persist = false
         }
       }
       if let row = items.first(where: { $0.name == selected }) {
@@ -65,13 +68,22 @@ struct ServiceCatalog: View {
           }.buttonStyle(CIActionStyle())
           Text(copied).foregroundStyle(.secondary)
         }
+      } else if copied.isEmpty {
+        ProgressView("Loading service templates…")
       } else {
         Text(copied)
       }
     }.padding(18).modifier(LibraryGlassSurface()).task {
+      if preview {
+        items = [Service(name: "valkey", image: "valkey/valkey:9-alpine", endpoint: "redis://valkey:6379",
+                         health: "valkey-cli ping", secret: "", storage: "/data", memory: 512)]
+        return
+      }
       do {
         items = try JSONDecoder().decode(
           [Service].self, from: await CITool.invoke(["service", "list"], cli: true))
+        if items.isEmpty { copied = "No service templates available." }
+        else if !items.contains(where: { $0.name == selected }) { selected = items[0].name }
       } catch { copied = error.localizedDescription }
     }
   }

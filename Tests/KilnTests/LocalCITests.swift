@@ -6,6 +6,19 @@ final class LocalCITests: XCTestCase {
         let json = #"[{"id":"test","name":"demo","driver":"kind","state":"ready","trustedProjects":["abc"]},{"name":"orphan","state":"Needs attention"}]"#
         let machines = try JSONDecoder().decode([InfraMachine].self, from: Data(json.utf8))
         XCTAssertTrue(machines[0].ready)
+        XCTAssertTrue(machines[0].isLive)
+        XCTAssertTrue(machines[0].isCluster)
+        XCTAssertFalse(machines[1].isLive)
+        var image = ContainerImage(reference: "localhost/kiln-build/test/web:dev", digest: "demo", bytes: 100, command: [])
+        XCTAssertTrue(image.canDeploy(to: machines[0]))
+        XCTAssertFalse(image.canDeploy(to: machines[1]))
+        image.architecture = .amd64
+        XCTAssertFalse(image.canDeploy(to: machines[0]))
+        var intel = machines[0]
+        intel.intel = true
+        XCTAssertTrue(image.canDeploy(to: intel))
+        intel.run = "ci"
+        XCTAssertFalse(image.canDeploy(to: intel))
         XCTAssertEqual(machines[0].trustedProjects, ["abc"])
         XCTAssertFalse(machines[1].ready)
         XCTAssertNil(machines[1].token)
@@ -19,6 +32,11 @@ final class LocalCITests: XCTestCase {
         XCTAssertEqual(data.related(data.objects[0]).map(\.id), ["b"])
         XCTAssertEqual(data.related(data.objects[1]).map(\.id), ["a"])
         XCTAssertEqual(data.objects[2].resource, "ingresses")
+        XCTAssertEqual(data.resources(for: "kubernetes", matching: "").map(\.id), ["b"])
+        XCTAssertEqual(data.resources(for: "k8s-network", matching: "TCP 8080").map(\.id), ["a"])
+        XCTAssertEqual(data.resources(for: "k8s-network", matching: "").map(\.id), ["a", "c"])
+        XCTAssertEqual(data.resources(for: "k8s-topology", matching: "web").map(\.id), ["a", "b"])
+        XCTAssertTrue(data.resources(for: "k8s-events", matching: "").isEmpty)
     }
 
     func testPrivateImageRequestAndRun() throws {

@@ -30,6 +30,21 @@ final class WorkspaceTests: XCTestCase {
 
     func testStackWorkspaceAndLiveCounters() throws {
         XCTAssertEqual(StudioArea.stacks.first, "stacks")
+        XCTAssertEqual(StudioArea.projects.first, "runs")
+        XCTAssertEqual(StudioArea.kubernetes.first, "kubernetes")
+        XCTAssertEqual(StudioArea.kubernetes.tools.map(\.id), ["kubernetes", "k8s-network", "k8s-volumes", "k8s-helm", "k8s-events", "k8s-topology"])
+        XCTAssertEqual(StudioTool.find("migration")?.area, .stacks)
+        XCTAssertEqual(StudioArea.stacks.shortcut, "8")
+        XCTAssertEqual(StudioArea.kubernetes.shortcut, "9")
+        XCTAssertEqual(StudioArea.allCases.prefix(4).map(\.shortcut), Array("1289"))
+        for area in StudioArea.allCases {
+            XCTAssertFalse(area.related.contains(where: { $0.area == area }))
+        }
+        for (query, page) in ["k8s pods": "kubernetes", "Kubernetes port": "k8s-network",
+                              "valkey": "Data services", "buildpacks": "builds", "testcontainers": "infrastructure"] {
+            XCTAssertTrue(try XCTUnwrap(StudioTool.find(page)).matches(query), query)
+        }
+        XCTAssertTrue(try XCTUnwrap(StudioTool.find("kubernetes")).isExactMatch("K8s"))
         XCTAssertEqual(StudioTool.find("templates")?.area, .stacks)
         XCTAssertTrue(StackTemplate.test.yaml.contains("exitFrom: check"))
         let raw = #"{"id":"abc","project":"pid","mode":"stack","status":"Running","started":1,"name":"demo","directory":"/tmp","steps":[{"platform":"arm64","status":"Running","name":"web","networkBytes":5000000000,"ports":[{"host":8090,"guest":80}]}]}"#
@@ -41,7 +56,7 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testStudioMenuShortcutsAreDistinct() {
-        XCTAssertEqual(Set(StudioDestination.allCases.map { $0.key.character }), Set("12345678"))
+        XCTAssertEqual(Set(StudioDestination.allCases.map { $0.key.character }), Set("123456789"))
     }
 
     private func vm(_ name: String, running: Bool = false, source: String = "local") -> VM {

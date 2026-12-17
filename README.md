@@ -122,11 +122,11 @@ Set up the builder once. Every build uses a fresh clone, and your saved profile 
 
 | Where to go | What you can do |
 | --- | --- |
-| **Stacks → Kubernetes** | Keep a K3s cluster for development. Load a local image, check readiness, follow a Service to its pods and open the app in your browser. |
+| **Kubernetes → Workloads** | Keep a K3s cluster for development. Load a local image, check readiness, follow a Service to its pods and open the app in your browser. |
 | **Projects → Local CI** | Run a Job from a manifest or Helm chart on fresh kind or K3s clusters. Test two Kubernetes releases in sequence, keep diagnostics and remove the guests. |
 | **Develop → Data services** | Choose from 14 templates including Valkey, Redis, PostgreSQL and Kafka. Check the image architecture and choose whether to keep data. |
 | **Manage → Infrastructure** | Set memory and idle stop, checkpoint a cluster, or connect Docker CLI and Testcontainers to a dedicated guest through a private socket. |
-| **Manage → Docker migration** | Check Compose compatibility before moving data. Kiln leaves existing Docker contexts and volumes alone. |
+| **Stacks → Docker migration** | Check Compose compatibility before moving data. Kiln leaves existing Docker contexts and volumes alone. |
 
 [Build and deploy your first service, run cluster CI and connect Docker clients →](docs/cloud-native.md)
 
@@ -216,7 +216,7 @@ Kiln signs the app and its three native helpers with hardened runtime. The build
 
 **Already using Tart?** Open **VMs → Local VMs** to see the machines in your Tart library, including those started from Terminal. **New to Kiln?** Try **Containers → New… → Use preset → Linux shell**, choose **Create & Start**, then open **Terminal**. You’ll have an Alpine Linux shell without downloading an OS installer.
 
-[Upgrade from Tart Studio or Tart Library](#upgrading-to-kiln) · [Explore the eight areas of Kiln](docs/workspace.md#find-your-tools) · [Keyboard shortcuts](#reference)
+[Upgrade from Tart Studio or Tart Library](#upgrading-to-kiln) · [Explore the nine areas of Kiln](docs/workspace.md#find-your-tools) · [Keyboard shortcuts](#reference)
 
 ## Virtual machines
 
@@ -707,7 +707,8 @@ Kiln keeps the original preferences, Keychain service, container disks and CI hi
 | ⌃ ⌘ 1 / 2 | Virtual machines / Containers |
 | ⌃ ⌘ 3 / 4 | Projects / Agents |
 | ⌃ ⌘ 5 / 6 / 7 | Develop / Quality / Manage |
-| ⌘ N | Create a VM in VMs, a container in Containers, or add a project in other areas |
+| ⌃ ⌘ 8 / 9 | Stacks / Kubernetes |
+| ⌘ N | Create a VM, container, build, project, cluster or infrastructure machine in its workspace |
 | ⇧ ⌘ I | Import a VM |
 | ⌘ K | Search machines, images, projects, runs and tools |
 | ⌘ F / ⌘ R | Search / refresh |

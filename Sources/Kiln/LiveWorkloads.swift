@@ -51,7 +51,12 @@ struct LiveWorkloads: View {
     @ObservedObject var containers: ContainerDesk
     @ObservedObject var desk: CIDesk
     let query: String
+    let refreshRequest: Int
+    @Binding var selectedCluster: String
     let open: (String) -> Void
+    @State private var infrastructure: [InfraMachine] = []
+    @State private var inventoryError = ""
+    @State private var loaded = false
     @Environment(\.scenePhase) private var phase
     private var machines: [VM] { store.machines.filter { $0.isLocal && $0.Running } }
     private var guests: [ContainerItem] { containers.items.filter { $0.status.phase.active } }
@@ -65,9 +70,14 @@ struct LiveWorkloads: View {
                     let active = jobs.filter(\.inProgress).count
                     Text("\(machines.count) \(machines.count == 1 ? "VM" : "VMs")  ·  \(guests.count) \(guests.count == 1 ? "container" : "containers")  ·  \(active) \(active == 1 ? "job" : "jobs")")
                         .font(.title3.monospacedDigit())
+                    if loaded && inventoryError.isEmpty {
+                        let count = infrastructure.filter(\.isLive).count
+                        Text("\(count) active infrastructure \(count == 1 ? "machine" : "machines")").font(.callout)
+                    }
                     let footprint = StudioMemory.footprintMiB.map { "\($0) MiB" } ?? "usage unavailable"
                     Text("Kiln app \(footprint)  ·  GitHub runner \(desk.snapshot.agent.status)")
                     HStack {
+                        Button("Infrastructure") { open("infrastructure") }
                         Button("Resource limits") { open("Resources") }
                         Button("Network & Ports") { open("network") }
                     }.buttonStyle(.bordered)
@@ -75,8 +85,12 @@ struct LiveWorkloads: View {
                     .environment(\.colorScheme, .dark).foregroundStyle(.white)
                     .background(LinearGradient(colors: [.indigo, LibraryTheme.berry], startPoint: .leading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                 if let error = desk.error { Text(error).foregroundStyle(.orange) }
+                if !inventoryError.isEmpty {
+                    Label(inventoryError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                }
+                if !loaded && !desk.preview { ProgressView("Checking infrastructure…").controlSize(.small) }
                 let entries = workloads
-                if entries.isEmpty {
+                if entries.isEmpty && (loaded || desk.preview) && inventoryError.isEmpty && desk.error == nil {
                     if query.isEmpty {
                         Label("No workloads or pending cleanup found", systemImage: "checkmark.circle").padding()
                     } else {
@@ -87,11 +101,11 @@ struct LiveWorkloads: View {
                 ForEach(entries) { entry in
                     row(entry.name, entry.subtitle, entry.memory, entry.symbol, entry.destination)
                 }
-                Text("Open a workload to manage it. A job can also appear in the VM list. Memory shows reservations or configured limits, not resident usage.")
+                Text("Open a workload to manage it. Jobs may also appear as guests. Memory shows configured limits or reservations.")
                     .font(.caption).foregroundStyle(.secondary)
             }.padding(22)
         }.background(LibraryBackdrop())
-        .task(id: phase) {
+        .task(id: RefreshKey(phase: phase, revision: refreshRequest)) {
             guard !desk.preview else { return }
             while !Task.isCancelled {
                 await containers.refresh()
@@ -99,6 +113,33 @@ struct LiveWorkloads: View {
                 try? await Task.sleep(nanoseconds: phase == .active ? 4_000_000_000 : 25_000_000_000)
             }
         }
+        .task(id: RefreshKey(phase: phase, revision: refreshRequest)) {
+            if desk.preview {
+                if let machine = desk.previewCluster?.0 { infrastructure = [machine] }
+                loaded = true
+                return
+            }
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                do {
+                    let list = try await InfraMachine.inventory()
+                    guard !Task.isCancelled else { return }
+                    infrastructure = list.filter { $0.isLive || $0.token == nil }
+                    inventoryError = ""
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    infrastructure = []
+                    inventoryError = "Couldn’t verify infrastructure. Open Infrastructure to retry."
+                }
+                loaded = true
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+            }
+        }
+    }
+
+    private struct RefreshKey: Equatable {
+        let phase: ScenePhase
+        let revision: Int
     }
 
     private struct Entry: Identifiable {
@@ -112,6 +153,13 @@ struct LiveWorkloads: View {
             Entry(id: "job:" + job.id, name: job.name, subtitle: job.title + " · " + job.status + " · " + job.duration,
                   memory: job.estimate, symbol: job.needsCleanup ? "exclamationmark.triangle" : "hammer",
                   destination: job.mode == "stack" && !job.needsCleanup ? "stacks" : "job:" + job.id)
+        }
+        for machine in infrastructure {
+            let target = machine.isCluster ? "cluster:" + machine.name : "infrastructure"
+            let name = machine.isCluster ? "Kubernetes · " + machine.title : machine.title
+            rows.append(Entry(id: "infra:" + machine.id, name: machine.name,
+                              subtitle: machine.token == nil ? "Check infrastructure" : name + " · " + machine.state,
+                              memory: machine.memory, symbol: machine.icon, destination: target))
         }
         for vm in machines {
             let type = vm.isEmulated ? "QEMU" : store.preferences.machines[vm.key]?.cloneSource.map { "Clone of " + $0 } ?? "Tart"
@@ -128,7 +176,12 @@ struct LiveWorkloads: View {
     }
 
     private func row(_ name: String, _ subtitle: String, _ memory: Int?, _ symbol: String, _ destination: String) -> some View {
-        Button { open(destination) } label: {
+        Button {
+            if destination.hasPrefix("cluster:") {
+                selectedCluster = String(destination.dropFirst("cluster:".count))
+                open("kubernetes")
+            } else { open(destination) }
+        } label: {
             HStack(spacing: 14) {
                 Image(systemName: symbol).foregroundStyle(LibraryTheme.berry).font(.title2).frame(width: 32)
                 VStack(alignment: .leading) {

@@ -2,7 +2,7 @@
 
 Use **Help → Kiln Guide** in the app for the walkthrough that matches the screen you’re on. Search for a task, then use **Open** to jump to that tool. Opening a tool starts no jobs. **⌘K** searches tools and workloads, **⌘F** searches the current view where supported, and **⌘⇧A** opens VM Activity.
 
-[First steps](#first-steps) · [VMs](#vms) · [Containers](#containers) · [Projects](#projects) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage) · [Stacks](#stacks)
+[First steps](#first-steps) · [VMs](#vms) · [Containers](#containers) · [Stacks](#stacks) · [Kubernetes](#kubernetes) · [Projects](#projects) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage)
 
 **Shortcuts to common tasks** · [Test my working copy](#local-ci) · [Build an image](#builds) · [Find a build output](#artifacts) · [Use Codex or Claude](#agent-workspaces) · [Free up memory](#whats-running) · [Start a database](#data-services) · [Deploy locally](#kubernetes)
 
@@ -18,6 +18,7 @@ Pick the smallest environment that can answer your question. A container runs a 
 2. For a desktop, choose **VMs → Discover VMs**. Install a guest, then keep a clean version in **Image Library** if you’ll need fresh copies.
 3. To test code you already have, go to **Projects → Local CI**. Add a trusted Git folder, review the checks and run **Quick Test**.
 4. To test several services together, try **Stacks → Templates → Integration check** in a scratch folder.
+5. To deploy an app, open **Kubernetes** (⌃⌘9), create a cluster and choose **Deploy Image**. Use **Containers → Builds** to build from source.
 
 **Check** Open **Manage → What’s Running** when you finish. Stop the sample web server. Closing a window can leave workloads running.
 
@@ -177,6 +178,7 @@ Turn a Git project into a local Linux image without Docker Desktop. Kiln runs th
 2. Under **Source**, select Buildpacks, a Dockerfile, Compose service, tracked script or Bash recipe. Set a tag and platform. In **Builder**, check memory, disk and cache policy.
 3. In **Inputs**, attach only required ignored files or Keychain references. In **Output**, choose a Trivy scan or OCI export as needed. Registry publishing requires a separate decision.
 4. Use **Save Profile** to name the configuration. Review the file `kiln.build.yaml` before committing it. Choose **Review Build**, confirm and follow the job in history.
+5. Select a successful local build and choose **Deploy** to carry its exact image into Kubernetes. Start or create a compatible cluster, check the namespace and choose **Deploy Image**. Confirm the app’s listening port.
 
 **Check** Look for a local image reference and cleanup status. **Rebuild** reads the current checkout. **Clear Layers** removes reusable project layers while leaving finished images in place.
 
@@ -185,6 +187,112 @@ Turn a Git project into a local Linux image without Docker Desktop. Kiln runs th
 For a Node project without a Dockerfile, try **Buildpacks → paketo-node**. Choose Quick or Full CI, then pick a destination in **After build**. Trivy findings can block deployment while keeping the image for inspection.
 
 [Build profiles and automation](image-builder.md) · [Step-by-step deployment](cloud-native.md#first-run)
+
+## Stacks
+
+### Stacks
+
+Launch a group of services from a Compose file. Add a Tart guest when an integration check needs a real operating system alongside its services.
+
+1. Choose **Open project** and select a trusted folder. Pick the Compose file, profiles and branch, then choose **Preview**. Use **Templates** if you have no file.
+2. Check workloads, startup dependencies, writable mounts, grants, ports, memory and idle timeout. Review any build request separately. Only enable LAN access for a service you intend to share.
+3. Choose **Start stack** and confirm. Inspect service logs, open the published address or connect to the disposable VM.
+4. Choose **Stop** after your test. A stack with an exit service can finish automatically. Snapshot named volumes first if you need a recovery point.
+
+**Check** Inspect the exit service and cleanup status. Stopping removes disposable guest disks. Named volumes and changes to writable host folders can survive.
+
+[Compose support, VM extensions and lifecycle](stacks.md)
+
+### Development Kits
+
+Turn an existing project into a reusable stack recipe with the runtime and services it needs.
+
+1. Choose **Analyze project** and point Kiln at a trusted checkout. Confirm the detected runtime, command, port and data services.
+2. Select any test VM or skill profile you need. Review mounts, package sharing and MCP access. Leave unnecessary access off.
+3. Select **Review recipe**, read the generated YAML and choose **Save new kit & preview**. Review the stack plan before starting guests.
+
+**Check** Look for `kiln-kit.yaml` in the folder. Review its diff for local paths and private details before sharing. Use **Open existing kit** to reuse it.
+
+### Templates
+
+Try a small working Compose recipe before adapting it to a real application.
+
+1. Choose **Integration check → Use** and select a scratch directory without an existing compose.yaml. For a custom layout, choose **Build visually**.
+2. Review the web server and test client in the editor. Choose **Save and preview**. Check that the plan stops the guests when the test client finishes.
+3. Start the stack and open the check service’s logs. Try **Mac + web server** later if you have a suitable stopped Tart base.
+
+**Check** Look for a successful service exit and cleanup. Keep the generated Compose file if you want to rerun the experiment.
+
+![Stack recipes including the Integration check](images/stack-templates.png)
+
+[Stack examples and supported keys](stacks.md)
+
+### Docker migration
+
+Preview whether a Compose project can use Kiln and identify data that needs a separate transfer.
+
+1. Select **Review Compose Project** and choose a trusted folder. Review ports, mounts, architectures, build steps and any unsupported fields.
+2. Rebuild or pull your images, then test on new volumes. Transfer databases with their own backup and restore tools before switching applications.
+
+**Check** Compare app results and database contents before retiring the previous engine.
+
+## Kubernetes
+
+### Workloads
+
+Run Kubernetes on your Mac without changing the default kubectl context. K3s suits ongoing development. kind runs a Kubernetes node in Docker inside the guest.
+
+1. Choose **New Cluster**. Pick a Kubernetes version and enable Intel apps only when needed. The first start downloads verified tools.
+2. Select a namespace and choose **Deploy Image** to load a local build. Match the application port and wait for readiness. Kiln creates a Deployment and Service.
+3. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
+4. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
+
+**Check** The workload shows ready replicas. The forwarded address responds until the foreground process ends. [CLI examples, cluster lifecycle and troubleshooting](cloud-native.md#inspect-and-operate-a-cluster).
+
+### Network
+
+Find a cluster service and reach it from your Mac. Use Manage → Network & Ports for VM and container ports.
+
+1. Select your cluster and namespace. Find the Service and confirm its TCP port.
+2. Open the Service menu and choose **Open in Browser** for HTTP or **Forward** for a local client. Leave Terminal open during the session.
+
+**Check** Load the page or call its API. Press Control-C in Terminal to close the loopback port.
+
+### Volumes
+
+Check the persistent storage requested by applications in this namespace.
+
+1. Select the cluster and namespace that own the application. Filter by claim name.
+2. Check the claim state and inspect its YAML before replacing storage or deleting a cluster.
+
+**Check** A bound claim has storage. Back up needed data before deleting the guest.
+
+### Helm
+
+Review installed releases and install trusted charts.
+
+1. Choose the destination cluster and namespace. Search by release, chart or status.
+2. Use **Install Chart** with a release name and trusted OCI chart reference. A chart can change resources outside this namespace.
+
+**Check** Confirm the release status, then check the pods in Workloads.
+
+### Events
+
+Look for scheduling, image pull and startup errors.
+
+1. Select the namespace where the pod is failing and review recent warnings.
+2. Search for the affected resource or error, then open Workloads to inspect the pod logs.
+
+**Check** After fixing the cause, refresh with **⌘R** and confirm the workload is ready. Old warnings can remain visible.
+
+### Topology
+
+Trace a request from a Service to the pods behind it.
+
+1. Select the application namespace. Locate the Service and follow its relationships to the pods.
+2. Find the ReplicaSet and Deployment for those pods. Clear the search to see neighbors with other names.
+
+**Check** Compare the related pods with the ready replicas in Workloads before forwarding a service.
 
 ## Projects
 
@@ -446,7 +554,7 @@ Look for version drift, licenses and scan matches across indexed projects. Use P
 
 Identify what is occupying VM slots, memory or ports before starting or stopping a workload.
 
-1. Search by name or port. Check VM, container and job entries. One CI job can also appear as a guest VM.
+1. Search by name or port. Check VMs, containers, Kubernetes clusters, Docker engines and jobs. One CI job can also appear as a guest VM.
 2. Open the owning job to inspect its stage. Stop a service from its own screen or cancel the job you own. Avoid deleting a worker while its controller is running.
 3. Follow any cleanup warning back to its run and verify it has stopped before retrying cleanup.
 
@@ -471,15 +579,6 @@ Keep private Linux machines separate from your VM library. Kiln charges running 
 3. Stop a machine before saving or restoring its checkpoint. Restore replaces its current disk. Delete also removes the checkpoint.
 
 **Check** The machine shows its state, allocated memory and disk size. A stopped machine consumes no guest RAM.
-
-### Docker migration
-
-Preview whether a Compose project can use Kiln and identify data that needs a separate transfer.
-
-1. Select **Review Compose Project** and choose a trusted folder. Review ports, mounts, architectures, build steps and any unsupported fields.
-2. Rebuild or pull your images, then test on new volumes. Transfer databases with their own backup and restore tools before switching applications.
-
-**Check** Compare app results and database contents before retiring the previous engine.
 
 ### Network & Ports
 
@@ -518,53 +617,3 @@ Inspect downloaded dependencies, reuse supported caches and scan the inventory b
 ![Package versions, origin and cache controls](images/packages.png)
 
 [Supported package managers and cache sharing](local-ci.md#package-library)
-
-## Stacks
-
-### Stacks
-
-Launch a group of services from a Compose file. Add a Tart guest when an integration check needs a real operating system alongside its services.
-
-1. Choose **Open project** and select a trusted folder. Pick the Compose file, profiles and branch, then choose **Preview**. Use **Templates** if you have no file.
-2. Check workloads, startup dependencies, writable mounts, grants, ports, memory and idle timeout. Review any build request separately. Only enable LAN access for a service you intend to share.
-3. Choose **Start stack** and confirm. Inspect service logs, open the published address or connect to the disposable VM.
-4. Choose **Stop** after your test. A stack with an exit service can finish automatically. Snapshot named volumes first if you need a recovery point.
-
-**Check** Inspect the exit service and cleanup status. Stopping removes disposable guest disks. Named volumes and changes to writable host folders can survive.
-
-[Compose support, VM extensions and lifecycle](stacks.md)
-
-### Kubernetes
-
-Run Kubernetes on your Mac without changing the default kubectl context. K3s suits ongoing development. kind runs a Kubernetes node in Docker inside the guest.
-
-1. Choose **New Cluster**. Pick a Kubernetes version and enable Intel apps only when needed. The first start downloads verified tools.
-2. Select a namespace and choose **Deploy Image** to load a local build. Match the application port and wait for readiness. Kiln creates a Deployment and Service.
-3. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
-4. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
-
-**Check** The workload shows ready replicas. The forwarded address responds until the foreground process ends. [CLI examples, cluster lifecycle and troubleshooting](cloud-native.md#inspect-and-operate-a-cluster).
-
-### Development Kits
-
-Turn an existing project into a reusable stack recipe with the runtime and services it needs.
-
-1. Choose **Analyze project** and point Kiln at a trusted checkout. Confirm the detected runtime, command, port and data services.
-2. Select any test VM or skill profile you need. Review mounts, package sharing and MCP access. Leave unnecessary access off.
-3. Select **Review recipe**, read the generated YAML and choose **Save new kit & preview**. Review the stack plan before starting guests.
-
-**Check** Look for `kiln-kit.yaml` in the folder. Review its diff for local paths and private details before sharing. Use **Open existing kit** to reuse it.
-
-### Templates
-
-Try a small working Compose recipe before adapting it to a real application.
-
-1. Choose **Integration check → Use** and select a scratch directory without an existing compose.yaml. For a custom layout, choose **Build visually**.
-2. Review the web server and test client in the editor. Choose **Save and preview**. Check that the plan stops the guests when the test client finishes.
-3. Start the stack and open the check service’s logs. Try **Mac + web server** later if you have a suitable stopped Tart base.
-
-**Check** Look for a successful service exit and cleanup. Keep the generated Compose file if you want to rerun the experiment.
-
-![Stack recipes including the Integration check](images/stack-templates.png)
-
-[Stack examples and supported keys](stacks.md)

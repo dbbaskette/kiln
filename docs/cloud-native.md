@@ -6,15 +6,15 @@ A good first project is an HTTP service you already know how to test. The exampl
 | --- | --- | --- |
 | Run a database next to an app | Develop → Data services, then Stacks | Named volumes if selected |
 | Build an OCI image | Containers → Builds | Local image, build record and optional cache or archive |
-| Try a deployment, inspect logs and roll back | Stacks → Kubernetes | Cluster disk until you delete it |
+| Try a deployment, inspect logs and roll back | Kubernetes → Workloads | Cluster disk until you delete it |
 | Test a manifest or chart against multiple releases | Projects → Local CI | Run results and diagnostics |
 | Run Docker API clients or Testcontainers | Manage → Infrastructure | Guest disk, separate from the Kiln container library |
-| Check an existing Compose project | Manage → Docker migration | Read-only preview, no data copied |
+| Check an existing Compose project | Stacks → Docker migration | Read-only preview, no data copied |
 
 ## First run
 
 1. In **Containers → Builds** create the **Docker Buildx** Golden Image once. [Setup and prerequisites](image-builder.md#set-up-once) cover the Mac and Linux tools. Kiln uses stopped, protected Linux bases. Keep personal files and credentials out of them.
-2. Open **Stacks → Kubernetes → New Cluster**. Name it `dev`, choose K3s and start with 4 CPUs and 6 GiB. Wait for Ready. Select **Manage → Infrastructure** to inspect disk allocation and idle stop.
+2. Open **Kubernetes → Workloads → New Cluster**. Name it `dev`, choose K3s and start with 4 CPUs and 6 GiB. Wait for Ready. Select **Manage → Infrastructure** to inspect disk allocation and idle stop.
 3. In Builds choose your Git checkout. Select **Buildpacks** and **paketo-node**, or choose the project’s Dockerfile. Review public environment settings and the files Git tracks. Choose **Tests before build** if your checkout has a working pipeline. Enable Trivy to gate deployment on a clean scan.
 4. Select **After build → Kubernetes**, pick `dev`, the `default` namespace, a workload name and the listening port. Review and confirm. Kiln imports the image directly and waits for a TCP readiness probe. An existing workload managed outside Kiln blocks replacement.
 5. In **Kubernetes → Network** open the Service menu. **Open in Browser** uses a random Mac loopback port and HTTP. Use **Forward** for a different protocol or a command-line client. Keep that terminal open, then press Control-C to disconnect.
@@ -171,7 +171,7 @@ Hybrid checks in Claude Code and Codex can run the same saved pipeline. Choose a
 
 ## Docker CLI and Testcontainers
 
-Start with **Manage → Docker migration** to review Compose compatibility. [Stacks](stacks.md) supports a subset of Compose. Back up databases with application-native tools, restore into fresh volumes and compare results before switching. The preview never imports Docker Desktop’s disk, volumes or credentials.
+Start with **Stacks → Docker migration** to review Compose compatibility. [Stacks](stacks.md) supports a subset of Compose. Back up databases with application-native tools, restore into fresh volumes and compare results before switching. The preview never imports Docker Desktop’s disk, volumes or credentials.
 
 For projects that use the Docker API directly, provision a separate **Docker Engine** machine. It has an independent image store. The socket grants full control of that guest. Give access only to trusted clients. Leave it closed during ordinary Kiln work.
 

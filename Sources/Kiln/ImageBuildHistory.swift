@@ -42,6 +42,7 @@ struct ImageBuildHistory: View {
   @ObservedObject var desk: ContainerDesk
   let query: String
   var preview = false
+  let deploy: (ContainerImage) -> Void
   let create: (ImageBuildRecord?) -> Void
   @Environment(\.scenePhase) private var scenePhase
   @State private var records: [ImageBuildRecord] = []
@@ -295,7 +296,10 @@ struct ImageBuildHistory: View {
           } label: {
             Image(systemName: "doc.on.doc")
           }.help("Copy image reference")
-          if desk.images.contains(where: { $0.reference == ref }) {
+          if let image = desk.images.first(where: { $0.reference == ref }) {
+            if item.status == "Passed", item.manifest == image.digest, (item.imageFindings ?? 0) == 0 {
+              Button("Deploy…") { deploy(image) }.help("Deploy to Kubernetes")
+            }
             Button("Run…") {
               do { try desk.useBuild(ref, arch: item.architecture ?? "arm64", start: false) } catch
               { desk.error = error.localizedDescription }

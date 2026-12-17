@@ -168,8 +168,10 @@ final class ContainerDesk: ObservableObject {
     @Published var images: [ContainerImage] = []
     @Published var selection: UUID?
     @Published var editor: ContainerSpec?
-    enum Page: String {
+    enum Page: String, CaseIterable {
         case workloads = "containers", images = "catalog", builds
+        var title: String { self == .workloads ? "Workloads" : StudioTool.find(route)?.title ?? rawValue }
+        var icon: String { StudioTool.find(route)?.icon ?? "cube" }
         var route: String { rawValue }
     }
     @Published var historyRevision = 0

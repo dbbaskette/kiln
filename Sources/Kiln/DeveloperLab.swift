@@ -39,8 +39,9 @@ struct DeveloperLab: View {
             LabPage(desk: desk, project: project).id(project.id)
         } else {
             VStack(spacing: 14) {
-                Text("Developer lab").font(.largeTitle.bold())
-                Text("Add a project to trace requests, diagnose failures and simulate dependencies.")
+                Text(desk.labTab).font(.largeTitle.bold())
+                Text(GuideTopic.bundled.first { $0.id == desk.labTab }?.purpose ?? "Add a project to open the developer lab.")
+                    .multilineTextAlignment(.center).frame(maxWidth: 440)
                 Button("Add project…") { desk.add() }.buttonStyle(CIActionStyle())
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
