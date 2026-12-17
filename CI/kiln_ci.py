@@ -666,6 +666,44 @@ def mac_guests(home):
     return running, max(len(running), external)
 
 
+def step_record(step, config):
+    """Publish the ordered guest plan without commands, credentials or environment."""
+    platform = step.get("platform", "arm64")
+    row = dict(name=step["name"], platform=platform, status="Waiting")
+    if platform in VM_PLATFORMS:
+        row["base"] = vm_base(config, platform)
+    elif platform == "kubernetes":
+        row["driver"] = step.get("driver", "kind")
+        for key in ("cluster", "versions"):
+            if key in step:
+                row[key] = step[key]
+    elif platform in ("arm64", "amd64") and step.get("image"):
+        row["image"] = step["image"]
+    row["trivy"] = bool(step.get("scan"))
+    if platform not in ("stack", "kubernetes") and step.get("services", True) and config.get("services"):
+        row["serviceNames"] = sorted(config["services"])
+    return row
+
+
+def checkout_labels(repo, one_off):
+    """Only display hints. A clone must never inherit its origin's pipeline or grants."""
+    labels = {}
+    try:
+        branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").decode().strip()
+        if branch:
+            labels["branch"] = "Detached HEAD" if branch == "HEAD" else branch
+        if one_off:
+            # Git records local clone origins as paths. Never publish a remote URL.
+            origin = git(repo, "config", "--local", "--no-includes", "--get", "remote.origin.url").decode().strip()
+            path = Path(origin)
+            if path.is_absolute() and path.name and path != repo and not any(ord(c)<32 for c in origin):
+                labels["sourceName"] = path.name.removesuffix(".git")
+                labels["sourceID"] = hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
+    except (OSError, UnicodeError, sp.SubprocessError):
+        pass
+    return labels
+
+
 class Pipeline:
     step_offset = 0
 
@@ -683,7 +721,7 @@ class Pipeline:
                                    for v in service.get("env", {}).values() if len(v) > 5]
         self.record = dict(id=run.name, project=project, path=str(repo), name=repo.name,
                            mode=mode, status="Queued", started=time.time(), owned=[], cleaned=False,
-                           steps=[dict(name=s["name"], platform=s.get("platform", "arm64"), status="Waiting")
+                           steps=[step_record(s, config)
                                   for s in ([] if mode == "stack" else plan(config, mode))])
         if plan_digest:
             self.record['planDigest'] = plan_digest
@@ -1157,7 +1195,13 @@ class Pipeline:
         lock = (ROOT / "queue.lock").open("a")
         try:
             self.check_storage()
+            if not self.record.get("readiness") and not self.record.get("cacheScan"):
+                self.record.update(checkout_labels(self.repo, self.record.get("oneOff")))
+            self.record["queueStage"] = "Preparing source"
+            self.save()
             self.capture()
+            self.record["queueStage"] = "Waiting for the local runner"
+            self.save()
             while True:
                 self.watch()
                 try:
@@ -1165,6 +1209,8 @@ class Pipeline:
                     break
                 except BlockingIOError:
                     time.sleep(.4)
+            self.record.update(queueStage="Checking guest capacity")
+            self.save()
             for previous in (ROOT / "runs").glob("*/run.json"):
                 if previous.parent != self.dir:
                     record = load(previous)
@@ -1178,12 +1224,15 @@ class Pipeline:
                     fcntl.flock(guard,fcntl.LOCK_EX)
                     studio.admit(self)
                     self.save()
+            self.record.pop("queueStage", None)
+            self.record["admitted"] = time.time()
             self.execute()
             outcome = "Passed"
         except Exception as exc:
             outcome = "Cancelled" if isinstance(exc, Cancelled) else "Failed"
             self.log(f"\n{outcome} • {exc}\n")
         finally:
+            self.record.pop("queueStage", None)
             self.record["status"] = "Cleaning"
             self.save()
             for uid in reversed(self.record["owned"].copy()):
@@ -1337,6 +1386,9 @@ def history():
             if run.get("id") != file.parent.name:
                 continue
             run["directory"] = str(file.parent)
+            # Standalone scan responses use "scan" for the report object.
+            if isinstance(run.get("scan"), bool):
+                run["scanRequested"] = run["scan"]
             if "finished" not in run and not leased(file.parent):
                 run["status"] = "Interrupted"
             yield run
@@ -1420,7 +1472,11 @@ def windowed_runs(limit, compact=False):
     count = 0
     for run in history():
         if compact:
-            run = {k:run[k] for k in ("id","project","name","mode","status","directory","started","finished") if k in run}
+            title = run["steps"][0]["name"] if run.get("oneOff") and run.get("steps") else None
+            run = {k:run[k] for k in ("id","project","name","mode","status","directory","started","finished",
+                                       "oneOff","sourceName","branch","execution","client","readiness") if k in run}
+            if title:
+                run["jobName"] = title
             run["steps"] = []
         if run["status"] in ("Queued","Running","Cleaning","Allocated"):
             ongoing.append(run)
@@ -1511,7 +1567,7 @@ def preview(project, mode):
                 recipe_plan = stacks.check_plan(Path(project["path"]),s)
                 extra.append(recipe_plan["memory"])
     return dict(memory=reservation(steps, services, project["config"])+max(extra,default=0), checks=[
-        dict(name=s["name"], platform=s.get("platform","arm64"), image=s.get("manifest") or s.get("chart") or s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
+        dict(name=s["name"], platform=s.get("platform","arm64"), trivy=bool(s.get("scan")), image=s.get("manifest") or s.get("chart") or s.get("file") or s.get("image",vm_base(project["config"], s.get("platform"))),
              services=sorted(services) if s.get("services", True) and s.get("platform") not in ("stack","kubernetes") else [], secrets=sorted(s.get("secrets", {})))
         for s in steps])
 

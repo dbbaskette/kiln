@@ -109,14 +109,14 @@ struct ProjectHub: View {
                         limits
                     } else if page == "Dependencies" {
                         dependencyList
-                    } else if let project {
+                    } else if project != nil {
                         switch page {
                         case "Environments": environment
                         case "Checkpoints": checkpoints
                         case "Data services": database
                         case "Performance": performance
                         case "Artifacts": artifactList
-                        default: dashboard(project)
+                        default: EmptyView()
                         }
                     } else if page != "Data services" {
                         VStack(alignment: .leading, spacing: 12) {
@@ -214,104 +214,6 @@ struct ProjectHub: View {
         desk.studio(name, request) { value in
             notice = value
             revision += 1
-        }
-    }
-
-    private func dashboard(_ project: CIProject) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(project.name).font(.system(size: 28, weight: .bold, design: .rounded))
-                Text(
-                    live?.endpoint
-                        ?? "\(project.steps.count) pipeline checks · \(runs.filter(\.active).count) active runs"
-                )
-                .foregroundStyle(.white.opacity(0.85)).textSelection(.enabled)
-                HStack {
-                    Button {
-                        desk.visit("verify", project: pid)
-                    } label: {
-                        Label("Verify", systemImage: "checkmark.seal.fill")
-                    }.buttonStyle(CIActionStyle())
-                    Button("Open pipeline") { desk.select(pid) }
-                    Menu("Run CI") {
-                        Button("Quick Test") { desk.command(["run", pid, "quick"]) }.disabled(!project.supports("quick"))
-                        Button("Full CI") { desk.command(["run", pid, "full"]) }.disabled(!project.supports("full"))
-                        Button("Release Test") { desk.command(["run", pid, "release"]) }.disabled(!project.supports("release"))
-                    }.fixedSize()
-                    Button("Scan") { desk.startScan(pid) }.disabled(desk.scanning)
-                    Button("Environment") { desk.select("Environments") }
-                }
-            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.white).environment(
-                \.colorScheme, .dark
-            )
-            .background {
-                ZStack(alignment: .trailing) {
-                    Color(red: 0.095, green: 0.08, blue: 0.19)
-                    GuestLandscape(artwork: .harbor).frame(width: 460)
-                        .mask(
-                            LinearGradient(
-                                colors: [.clear, .white.opacity(0.85)], startPoint: .leading, endPoint: .trailing))
-                }.clipShape(RoundedRectangle(cornerRadius: 20))
-            }
-            HStack {
-                Label("\(data.total / 1024) GB memory", systemImage: "memorychip")
-                Spacer()
-                Label(bytes(data.free) + " free", systemImage: "internaldrive")
-                Spacer()
-                Label(data.battery ? "Battery" : "Plugged in", systemImage: data.battery ? "battery.50" : "powerplug")
-            }.foregroundStyle(.secondary)
-            let cleanup = runs.filter(\.needsCleanup)
-            let proposals = runs.filter { $0.patch != nil && $0.cleaned == true }
-            if !cleanup.isEmpty || !proposals.isEmpty {
-                HStack {
-                    if !cleanup.isEmpty {
-                        Button {
-                            desk.select(pid)
-                            desk.filter = "Cleanup"
-                        } label: {
-                            Label("\(cleanup.count) awaiting cleanup", systemImage: "exclamationmark.triangle")
-                        }.tint(.orange)
-                    }
-                    if let proposal = proposals.first {
-                        Button {
-                            desk.reviewing = proposal
-                        } label: {
-                            Label(proposals.count == 1 ? "Review patch" : "Review latest of \(proposals.count) patches",
-                                  systemImage: "doc.text.magnifyingglass")
-                        }
-                    }
-                }.buttonStyle(.link)
-            }
-            if let step = runs.lazy.flatMap(\.steps).first(where: { $0.findings != nil }) {
-                Button {
-                    desk.security(project: pid)
-                } label: {
-                    Label(
-                        "\(step.findings ?? 0) high or critical findings in the latest scan",
-                        systemImage: "shield.lefthalf.filled")
-                }.buttonStyle(.link)
-            }
-            if let last = runs.first(where: { $0.mode == "verify" }), last.status != "Passed" {
-                HStack {
-                    RunMark(status: last.status)
-                    Text("Verification · " + last.status).font(.headline)
-                    Spacer()
-                    Button("Open report") { desk.visit("verify", project: pid, run: last.id) }
-                }.padding().modifier(LibraryGlassSurface())
-            }
-            Button("What’s running on this Mac?") { desk.select("live") }.buttonStyle(.link)
-            if !history.isEmpty { chart }
-            HStack {
-                Text("Recent activity").font(.title3.bold())
-                Spacer()
-                Button("All runs") { desk.select(pid) }.buttonStyle(.link)
-            }
-            let visible = runs.filter { $0.matches(query) }.prefix(10)
-            ForEach(visible) { r in activity(r) }
-            if visible.isEmpty {
-                Text(runs.isEmpty ? "Run your first check to start a timeline." : "No runs match this search.")
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 

@@ -30,6 +30,30 @@ class LocalTests(unittest.TestCase):
     def pipeline(self):
         return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
 
+    def test_failure_types_and_waits_are_independent_of_outcome(self):
+        import failures
+        base = dict(project="project", name="app", mode="full", started=100, status="Passed")
+        step = dict(name="Test", platform="arm64", started=400, status="Failed", exit=1)
+        uid = self.directory.name
+        self.directory.mkdir(parents=True)
+        (self.directory / "console.log").write_text("Submodules and special files require a separate checkout.")
+        runs = [
+            dict(base, id=uid, status="Failed", steps=[dict(status="Skipped")]),
+            dict(base, id="scan", status="Failed", steps=[dict(step, trivy=True, blocked=1)], admitted=110),
+            dict(base, id="both", status="Cleanup failed", steps=[step], admitted=101),
+            dict(base, id="slow", steps=[dict(step, status="Passed")]),
+            dict(base, id="waiting", status="Queued"),
+            dict(base, id="cancel", status="Cancelled", steps=[step]),
+            dict(base, id="fast", admitted=399, steps=[dict(step, status="Passed")]),
+        ]
+        report = {g["category"]: g for g in failures.report(runs, now=480)}
+        self.assertEqual(set(report), {"Scan", "Setup", "Check", "Cleanup", "Delay"})
+        self.assertIn("submodule", report["Setup"]["title"])
+        self.assertIn("blocked", report["Scan"]["title"])
+        self.assertEqual(report["Check"]["items"][0]["id"], "both")
+        self.assertEqual({r["id"]: r["wait"] for r in report["Delay"]["items"]},
+                         {"slow": 300, "waiting": 380})
+
     def test_mac_admission_releases_gate_and_waits_for_capacity(self):
         job = self.pipeline()
         home = ci.HOME / ".tart"
@@ -130,6 +154,50 @@ class LocalTests(unittest.TestCase):
                 self.assertEqual(ci.ci_setting(key), "legacy")
                 with patch.dict("os.environ", {"KILN_CI_" + key: "new"}):
                     self.assertEqual(ci.ci_setting(key), "new")
+
+    def test_queued_steps_report_guest_order_without_commands_or_environment(self):
+        self.config.update(base="Golden Gate", security="report")
+        self.config["steps"].append(dict(name="Swift", when="full", platform="macos", run="swift test"))
+        job = self.pipeline()
+        scan, linux, mac = job.record["steps"]
+        self.assertEqual([r["status"] for r in job.record["steps"]], ["Waiting"] * 3)
+        self.assertTrue(scan["trivy"])
+        checks = ci.preview({"config": self.config}, "full")["checks"]
+        self.assertEqual([step["trivy"] for step in checks], [True, False, False])
+        self.assertEqual(scan["image"], ci.scan_step()["image"])
+        self.assertFalse(linux["trivy"])
+        self.assertEqual(linux["image"], self.step["image"])
+        self.assertEqual(mac["base"], "Golden Gate")
+        self.assertFalse(any("run" in row for row in job.record["steps"]))
+        import automation
+        linux["env"] = {"key": "not-public"}
+        summary = automation.summary(job.record, include_steps=True)
+        self.assertEqual(summary["steps"][1]["image"], self.step["image"])
+        self.assertNotIn("not-public", str(summary))
+        config = dict(services={"db": dict(env=dict(password="not-public"))})
+        row = ci.step_record(self.step, config)
+        self.assertEqual(row["serviceNames"], ["db"])
+        self.assertNotIn("not-public", str(row))
+        self.assertNotIn("serviceNames", ci.step_record(ci.scan_step(), config))
+
+    def test_clone_labels_never_reassign_pipeline_identity_or_publish_remote_urls(self):
+        ci.git(self.repo, "checkout", "-qb", "feature/video")
+        source = self.repo.parent / "Tanzu-Demos"
+        ci.git(self.repo, "remote", "add", "origin", str(source) + "/.")
+        labels = ci.checkout_labels(self.repo, True)
+        self.assertEqual(labels, dict(branch="feature/video", sourceName="Tanzu-Demos",
+                                      sourceID=ci.project_id(source)))
+        self.assertEqual(ci.checkout_labels(self.repo, False), dict(branch="feature/video"))
+        job = self.pipeline()
+        job.record.update(labels, oneOff=True, finished=4, cleaned=True, status="Passed")
+        job.save()
+        item = ci.activity_page()["runs"][0]
+        self.assertEqual(item["project"], self.id)
+        self.assertEqual(item["jobName"], "Test")
+        self.assertEqual(item["sourceName"], "Tanzu-Demos")
+        self.assertEqual(item["steps"], [])
+        ci.git(self.repo, "remote", "set-url", "origin", "https://example.invalid/private.git")
+        self.assertEqual(ci.checkout_labels(self.repo, True), dict(branch="feature/video"))
 
     def test_plan_order_and_scan_gate(self):
         mac = dict(name="Install", when="full", platform="macos", guest="scripts/ci/guest-test.sh")

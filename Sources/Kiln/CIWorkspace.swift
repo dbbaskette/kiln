@@ -11,7 +11,7 @@ struct CIActionStyle: ButtonStyle {
     }
 }
 
-private func statusColor(_ status: String) -> Color {
+func statusColor(_ status: String) -> Color {
     switch status {
     case "Passed": return LibraryTheme.mint
     case "Running", "Allocated": return .blue
@@ -63,7 +63,11 @@ struct CIWorkspace: View {
                 StudioSecrets(desk:desk,query:query)
             } else if desk.selection == "verify" {
                 StudioVerify(desk:desk,query:query)
-            } else if ["Dashboard","Environments","Checkpoints","Data services","Performance","Dependencies","Artifacts","Resources"].contains(desk.selection ?? "") {
+            } else if desk.selection == "failures" {
+                CIFailures(desk:desk,query:query)
+            } else if desk.selection == "Dashboard" || desk.selection == "pipelines" {
+                CIOverview(desk:desk,query:query,pipelines:desk.selection == "pipelines")
+            } else if ["Environments","Checkpoints","Data services","Performance","Dependencies","Artifacts","Resources"].contains(desk.selection ?? "") {
                 // Draft SQL, DB results and launch options belong to one repository.
                 ProjectHub(desk: desk, query: query).id(desk.studioProject?.id)
             } else if desk.selection == "security" {
@@ -157,7 +161,7 @@ struct CIWorkspace: View {
     private var header: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 7) {
-                Text(desk.agentSelected ? "GitHub runner" : desk.project?.name ?? "Local CI · All runs")
+                Text(desk.agentSelected ? "GitHub Runners" : desk.project?.name ?? "CI Runs")
                     .font(.system(size: 26, weight: .bold, design: .rounded)).lineLimit(1)
                 Text(subtitle).lineLimit(2).font(.callout).foregroundStyle(.white.opacity(0.88))
             }
@@ -177,7 +181,7 @@ struct CIWorkspace: View {
                 } label: { Label("Open repository", systemImage: "folder") }.fixedSize()
             }
         }.buttonStyle(.bordered).environment(\.colorScheme, .dark)
-            .foregroundStyle(.white).padding(.horizontal, 22).frame(height: 99)
+            .foregroundStyle(.white).padding(.horizontal, 22).frame(height: desk.agentSelected ? 99 : 76)
             .background {
                 ZStack(alignment: .trailing) {
                     Color(red: 0.105, green: 0.087, blue: 0.228)
@@ -215,7 +219,7 @@ struct CIWorkspace: View {
             Spacer()
             Menu {
                 Button("Kiln Verify") { desk.visit("verify",project:project.id) }
-                Button("Dashboard") { desk.visit("Dashboard",project:project.id) }
+                Button("CI Overview") { desk.visit("Dashboard",project:project.id) }
                 Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
                 Button("Import current settings from disk…") {
                     Task {
@@ -248,7 +252,7 @@ struct CIWorkspace: View {
     private func history(_ runs: [CIRun]) -> some View {
         VStack(spacing: 10) {
             HStack {
-                Text("Run history").font(.headline)
+                Text("Runs").font(.headline)
                 Text("\(runs.count)").foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
                 Picker("Filter", selection: $desk.filter) {
@@ -266,12 +270,15 @@ struct CIWorkspace: View {
                                         RunMark(status: run.status).font(.title3)
                                         VStack(alignment: .leading, spacing: 4) {
                                             HStack {
-                                                Text(desk.project == nil ? run.name : run.title).fontWeight(.semibold)
+                                                Text(desk.project == nil ? run.displayName : run.title).fontWeight(.semibold)
                                                 Spacer()
-                                                Text(run.duration).monospacedDigit().foregroundStyle(.secondary)
+                                                TimelineView(.periodic(from:.now, by:run.inProgress ? 1 : 3600)) { _ in
+                                                    Text(run.duration).monospacedDigit().foregroundStyle(.secondary)
+                                                }
                                             }
                                             Text((desk.project == nil ? run.title + "  •  " : "") + Date(timeIntervalSince1970: run.started).formatted(date: .abbreviated, time: .shortened))
                                                 .font(.caption).foregroundStyle(.secondary)
+                                            if !run.sourceLabel.isEmpty { Text(run.sourceLabel).font(.caption).foregroundStyle(.secondary).truncationMode(.middle) }
                                             Text(run.patch == nil ? run.status : "Review changes").font(.caption.weight(.semibold)).foregroundStyle(statusColor(run.status))
                                         }
                                     }.lineLimit(1).padding(10).contentShape(Rectangle())
@@ -282,7 +289,7 @@ struct CIWorkspace: View {
                             }
                         }.padding(.trailing, 9)
                     }.frame(minWidth: 200, idealWidth: 262, maxWidth: 340)
-                    runPanel(selected).padding(.leading, 14).frame(minWidth: 345)
+                    runPanel(selected).padding(.leading, 12).frame(minWidth: 304)
                 }
             } else {
                 Text("No runs match this filter.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -294,7 +301,7 @@ struct CIWorkspace: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 RunMark(status: run.status).font(.title2)
-                Text(run.title).font(.title3.bold())
+                Text(run.title).font(.title3.bold()).help(run.title)
                 Text(run.status).foregroundStyle(statusColor(run.status))
                 Spacer()
                 if run.active {
@@ -331,32 +338,10 @@ struct CIWorkspace: View {
                     Label("Review changes…", systemImage: "doc.text.magnifyingglass")
                 }.buttonStyle(LibraryPrimaryButtonStyle())
             }
-            if let detail = run.detail {
+            if let detail = run.detail, run.oneOff != true {
                 Text(detail).foregroundStyle(.secondary).font(.callout).lineLimit(2)
             }
-            if let commit = run.commit {
-                HStack {
-                    Label(String(commit.prefix(8)), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    if let fingerprint = run.fingerprint { Text("Files \(fingerprint.prefix(10))") }
-                    Spacer()
-                    if run.cleaned == true { Label("Cleaned", systemImage: "checkmark.circle").foregroundStyle(LibraryTheme.mint) }
-                }.font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(run.steps.enumerated()), id: \.offset) { _, step in
-                        HStack {
-                            RunMark(status: step.status)
-                            Text(step.name).lineLimit(1).help(step.name)
-                            if let findings = step.findings { Text("\(findings) findings").foregroundStyle(findings > 0 ? Color.orange : LibraryTheme.mint) }
-                            Spacer()
-                            if let cache = step.cache { Text(cache.contains("shared hits") ? cache : cache + " cache").font(.caption).foregroundStyle(.secondary) }
-                            Label(step.platform, systemImage: step.platform == "host" ? "laptopcomputer" : ["macos","linux-vm"].contains(step.platform) ? "desktopcomputer" : "shippingbox")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        }.lineLimit(1).help(step.image ?? step.base ?? step.status)
-                    }
-                }.padding(.vertical, 4)
-            }.frame(height: CGFloat(min(4, run.steps.count) * 26 + 6))
+            CIRunPlan(run: run)
             HStack {
                 Text("Console").font(.headline)
                 Spacer()
@@ -398,7 +383,7 @@ struct CIWorkspace: View {
                     desk.snapshot.projects.isEmpty ? "Test your working copy" : "Choose a repository to run checks")
                 .font(.title2.bold())
             if desk.agentSelected {
-                Text("Only jobs dispatched by GitHub appear here. For local checks, select a repository in Projects.")
+                Text("Only jobs dispatched by GitHub appear here. For local checks, select a repository in CI.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 390)
             } else if desk.project == nil, let project = desk.studioProject {
                 Text("Open a repository for Quick Test, Full CI and pipeline settings.")

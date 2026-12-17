@@ -344,6 +344,7 @@ class Stack(ci.Pipeline):
             self.parent.save()
         self.record.update(
             mode="stack",
+            scan=bool(self.scan),
             branch=self.instance,
             stackVMs={},
             steps=[],
@@ -832,7 +833,11 @@ class Stack(ci.Pipeline):
                         if n.get("build"):
                             self.build(n)
                     if self.scan:
+                        self.record["scanningImages"] = True
+                        self.save()
                         self.scan_images()
+                        self.record.pop("scanningImages", None)
+                        self.save()
                     self.network()
                     for n in self.stack["nodes"]:
                         self.start_node(n)

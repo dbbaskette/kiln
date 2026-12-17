@@ -2,11 +2,11 @@
 
 Use **Help → Kiln Guide** in the app for the walkthrough that matches the screen you’re on. Search for a task, then use **Open** to jump to that tool. Opening a tool starts no jobs. **⌘K** searches tools and workloads, **⌘F** searches the current view where supported, and **⌘⇧A** opens VM Activity.
 
-[First steps](#first-steps) · [VMs](#vms) · [Containers](#containers) · [Stacks](#stacks) · [Kubernetes](#kubernetes) · [Projects](#projects) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage)
+[First steps](#first-steps) · [VMs](#vms) · [Containers](#containers) · [Stacks](#stacks) · [Kubernetes](#kubernetes) · [CI](#ci) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage)
 
-**Shortcuts to common tasks** · [Test my working copy](#local-ci) · [Build an image](#builds) · [Find a build output](#artifacts) · [Use Codex or Claude](#agent-workspaces) · [Free up memory](#whats-running) · [Start a database](#data-services) · [Deploy locally](#kubernetes)
+**Shortcuts to common tasks** · [Test my working copy](#runs) · [Build an image](#builds) · [Find a build output](#artifacts) · [Use Codex or Claude](#agent-workspaces) · [Free up memory](#whats-running) · [Start a database](#data-services) · [Deploy locally](#kubernetes)
 
-![Help opens to the current topic. Open Local CI takes you to the app without submitting a job.](images/studio-guide.png)
+![Help opens to the current topic. Open CI Runs takes you to the app without submitting a job.](images/studio-guide.png)
 
 ## First steps
 
@@ -16,7 +16,7 @@ Pick the smallest environment that can answer your question. A container runs a 
 
 1. For a first experiment, open **Containers**, select **Web server** and keep its port on this Mac. Start it and open the displayed address.
 2. For a desktop, choose **VMs → Discover VMs**. Install a guest, then keep a clean version in **Image Library** if you’ll need fresh copies.
-3. To test code you already have, go to **Projects → Local CI**. Add a trusted Git folder, review the checks and run **Quick Test**.
+3. To test code you already have, go to **CI → Pipelines**. Add a trusted Git folder, review the checks and run **Quick Test**.
 4. To test several services together, try **Stacks → Templates → Integration check** in a scratch folder.
 5. To deploy an app, open **Kubernetes** (⌃⌘9), create a cluster and choose **Deploy Image**. Use **Containers → Builds** to build from source.
 
@@ -30,7 +30,7 @@ Use Activity when an install, clone or disk operation continues after its setup 
 
 1. Press **⌘⇧A** or click the clock in the toolbar. Check the current stage, elapsed time and any guests waiting for a macOS slot.
 2. If every slot is busy, leave Kiln open. A queued operation can start when a slot becomes available. Check who owns a running VM before stopping it.
-3. Enable **Notify when away** if you want a completion notification. For CI jobs use **Projects → Local CI** and for image builds use **Containers → Builds**.
+3. Enable **Notify when away** if you want a completion notification. For CI jobs use **CI → Overview** and for image builds use **Containers → Builds**.
 
 **Check** Follow the completed operation back to the VM library. If the job failed, read the last stage and resolve the reported issue before retrying.
 
@@ -38,7 +38,7 @@ Use Activity when an install, clone or disk operation continues after its setup 
 
 Use the CLI to repeat a saved pipeline from a terminal, script or coding assistant.
 
-1. Select a repository under **Projects**. In its **… → Copy CLI Command** menu choose **Preview Full CI**. The copied command includes the bundled CLI path.
+1. Select a repository under **CI**. In its **… → Copy CLI Command** menu choose **Preview Full CI**. The copied command includes the bundled CLI path.
 2. Run the preview at the trusted Git root. Check the platforms, services and access it requests. If the short command is on your PATH, the equivalent is `kiln --json ci plan --mode full`.
 3. Run `kiln --json ci run --mode full --detach` when ready. Use the returned ID with `kiln --json run wait ID` and `kiln run logs ID`.
 
@@ -305,16 +305,26 @@ Trace a request from a Service to the pods behind it.
 
 **Check** Compare the related pods with the ready replicas in Workloads before forwarding a service.
 
-## Projects
+## CI
 
-### Local CI
+### Overview
+
+See jobs from the app, Terminal and coding agents together. Open CI with ⌃⌘3. The badge counts in-progress jobs, including queued requests.
+
+1. Start with **All projects**. Search for a checkout, job, branch or commit. Live work appears above completed runs. Queued requests appear oldest first. Kiln checks for a free local runner after preparing the source, so another ready request can start first.
+2. Select a job to see its checkout, ordered steps, guest details and console. A one-off check uses the name its caller supplied. New local clones can show the source repository alongside the temporary folder. This grouping does not give the clone access to the original pipeline or its grants.
+3. Check the Trivy label. **No Kiln scan** means Kiln has no managed scan scheduled for that run. A custom script can invoke additional tools. Open **Run CI** to preview a configured test for a specific repository.
+
+**Check** Compare the path and commit with the work you expected. The recent trend includes up to 30 passed or failed results, with elapsed time from submission through cleanup.
+
+### Runs
 
 For Kubernetes tests choose the Kubernetes step, provide a relative manifest or chart path and identify the Job. Start with disposable kind. Use the [working example and access guide](cloud-native.md#a-cluster-per-ci-check) to test multiple versions or enable a trusted project.
 
 Test your working copy before pushing. A local run uses a disposable copy of tracked and non-ignored files. Its commands can reach the network and use explicitly granted credentials. You can leave the GitHub runner off.
 
-1. Choose **Projects → Add Project**. Select the root of a trusted Git repository with at least one commit. Check the detected commands, file paths and images. Choose **Save pipeline** to keep the plan on this Mac.
-2. Under **Repositories**, choose the project. **Local CI** shows history across repositories. The repository row opens its own tests and **Pipeline** settings. New projects can define checks in `.kiln-ci.yml` at the Git root.
+1. Choose **CI → Add Project**. Select the root of a trusted Git repository with at least one commit. Check the detected commands, file paths and images. Choose **Save pipeline** to keep the plan on this Mac.
+2. Under **Repositories**, choose the project. **Runs** shows history across repositories. The repository row opens its own tests and **Pipeline** settings. New projects can define checks in `.kiln-ci.yml` at the Git root.
 3. Use a Linux container for portable unit tests. Use a Linux VM for system services or a macOS VM for Xcode. For a VM step, select a clean, stopped base that passed **Check CI readiness**.
 4. Choose **Quick Test**. Check the guest, services and secret names in the preview, then select **Start run**. Select the run to follow the console and inspect each step.
 5. Use **Full CI** before a push. It adds the Full steps. **Release Test** adds configured release commands, which may have side effects. Read them before running. **Scan** runs Trivy separately.
@@ -343,15 +353,25 @@ Run **Quick Test → Start run**. Choose **Browse artifacts** on the finished ru
 
 [Pipeline file names and upgrades](local-ci.md#pipeline-files-and-upgrades) · [Pipeline syntax and policies](local-ci.md) · [VM prerequisites](ci-images.md) · [Run from a terminal](cli.md)
 
-### Dashboard
+### Failures
 
-Use the Dashboard to decide what needs attention before you run another job.
+Find recurring problems across all retained runs, including runs older than the current Runs list.
 
-1. Choose a repository in the project picker. Confirm its name before opening a patch or starting a command.
-2. Check recent activity, unresolved cleanup and the latest scan or verification. Select a run to read its evidence.
-3. Use **Open pipeline** for that repository’s test controls or **Environment** to try the app interactively.
+1. Search for a project, step, commit or run ID. Expand a group to compare occurrences. Use **Latest log** or open a specific log tail to check the cause. Categories are clues from run metadata and known log messages.
+2. Choose **Copy summary** to collect job details and run IDs without console text. Use **Mark reviewed** to move a group out of Open on this Mac. A new occurrence brings it back. **Reopen** restores it manually.
+3. Choose **Delays** for waits of at least five minutes, including queued and successful jobs. Time before start includes source preparation. Older records use the first recorded step start.
 
-**Check** Compare the selected project, commit and run time. A passing result from yesterday does not include edits you made today.
+**Check** Reviewing preserves logs and results. Deleting run history also removes its occurrences here.
+
+### Pipelines
+
+Review the checks and automatic scan policy saved for each repository.
+
+1. Open **CI → Pipelines** and find the checkout by name or path. Choose **Edit** to review the saved commands and guest settings.
+2. Use **Run CI** to preview a test. Quick runs quick checks. Full includes quick and full checks. Release adds release checks. A configured Trivy scan runs first for Full and Release.
+3. Open **Overview** or **Runs** to follow execution. For a failed saved pipeline, use **Resolve** to investigate or preview a retry on the current checkout. Rerun a one-off script from its original caller.
+
+**Check** The preview shows the intended repository and steps. A one-off check does not overwrite the saved pipeline.
 
 ### Checkpoints
 
@@ -377,11 +397,11 @@ Find a report, screenshot or installer from a past job on this Mac. This is a fi
 
 [What the artifact browser stores](guide.md#find-a-build-output)
 
-### GitHub runner
+### GitHub Runners
 
 Use this optional controller when a GitHub Actions workflow should send a matching job to your Mac. For tests you start yourself, use Local CI.
 
-1. Open **GitHub runner** and inspect the current status and allowed repositories. Leave it off if all you need is a local test.
+1. Open **GitHub Runners** and inspect the current status and allowed repositories. Leave it off if all you need is a local test.
 2. For an authorized private repository, review the workflow, labels, clean base and concurrency. Save the allowlist and install the controller. Installation and starting the service are separate actions.
 3. Only enable monitoring once you intend to accept matching jobs. The controller can continue after Kiln quits. Wait for active work to finish before stopping it.
 

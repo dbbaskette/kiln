@@ -2,6 +2,82 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testFailureReviewReopensOnAnyNewOccurrence() throws {
+        let data = #"""
+        {"id":"key","category":"Setup","title":"Source snapshot rejected","items":[
+        {"id":"new","project":"Video","checkout":"temp","job":"Integration","status":"Failed",
+        "revision":"abc","platform":"arm64","guest":"maven:3","started":123},
+        {"id":"old","project":"Video","checkout":"temp","job":"Integration","status":"Failed",
+        "revision":"def","platform":"arm64","guest":"maven:3","started":100,"wait":301}]}
+        """#
+        let group = try JSONDecoder().decode(CIFailureGroup.self, from: Data(data.utf8))
+        XCTAssertFalse(group.reviewed(["key":["new"]]))
+        XCTAssertTrue(group.reviewed(["key":["old","new"]]))
+        XCTAssertTrue(group.matches("video snapshot def"))
+        XCTAssertFalse(group.matches("abc def"))
+        XCTAssertTrue(group.summary.contains("301s before start"))
+    }
+
+    func testStandaloneScanCanStillDecodeItsReport() throws {
+        let json = #"""
+        {"id":"scan","project":"app","name":"App","status":"Passed","mode":"scan","started":1,
+         "directory":"/tmp/results","scan":{"blocked":0},"steps":[{"name":"Trivy security scan",
+         "platform":"arm64","status":"Passed","trivy":true,"findings":0}]}
+        """#
+        let value = try JSONDecoder().decode(CIRun.self, from: Data(json.utf8))
+        XCTAssertTrue(value.scanAttempt)
+        XCTAssertTrue(value.hasScan)
+        XCTAssertEqual(value.scanLabel, "Trivy · 0 high/critical")
+    }
+
+    func testCIActivityOrderAndOneOffIdentity() throws {
+        let data = #"""
+        {"id":"q","project":"copy","name":"temp-42","path":"/tmp/temp-42","branch":"feature/video",
+         "mode":"quick","oneOff":true,"sourceName":"Video Catalog","sourceID":"source",
+         "directory":"/tmp/run","started":100,"status":"Queued","queueStage":"Preparing source",
+         "steps":[{"name":"Video integration","platform":"arm64","status":"Waiting","image":"maven:3.9"}]}
+        """#
+        let clone = try JSONDecoder().decode(CIRun.self, from: Data(data.utf8))
+        XCTAssertEqual(clone.title, "Video integration")
+        XCTAssertEqual(clone.scanLabel, "No Kiln scan")
+        XCTAssertEqual(clone.project, "copy")
+        XCTAssertEqual(clone.scopeID, "source")
+        XCTAssertEqual(clone.progressLabel, "Preparing source")
+        XCTAssertTrue(clone.matches("catalog feature/video temp-42 maven"))
+        XCTAssertEqual(clone.location, "Linux ARM64 container · maven:3.9")
+        let running = CIRun(id:"live",project:"app",name:"App",mode:"full",status:"Running",directory:"",started:90,steps:[
+            CIStep(name:"Trivy security scan",platform:"arm64",status:"Passed",trivy:true,findings:0),
+            CIStep(name:"Xcode",platform:"macos",status:"Running",base:"Golden Gate")])
+        XCTAssertEqual(running.scanLabel, "Trivy · 0 high/critical")
+        XCTAssertEqual(running.progressLabel, "2/2 · Xcode")
+        XCTAssertEqual(running.location, "macOS VM · Golden Gate")
+        let wait = CIRun(id:"next",project:"app",name:"App",mode:"full",status:"Queued",directory:"",started:101,steps:[
+            CIStep(name:"Trivy security scan",platform:"arm64",status:"Waiting",trivy:true)])
+        XCTAssertEqual(wait.scanLabel, "Trivy planned")
+        let failed = CIRun(id:"last",project:"app",name:"App",mode:"full",status:"Failed",directory:"",started:102,cleaned:true,steps:[])
+        XCTAssertTrue(failed.retryable)
+        XCTAssertEqual([failed,wait,running,clone].sorted(by:CIRun.activityOrder).map(\.id),["live","q","next","last"])
+        let custom = CIRun(id:"custom",project:"app",name:"App",mode:"quick",status:"Failed",directory:"",started:123,cleaned:true,
+                           oneOff:true,steps:[CIStep(name:"Trivy security scan",platform:"arm64",status:"Failed")])
+        XCTAssertFalse(custom.retryable)
+        XCTAssertFalse(custom.scanAttempt)
+        XCTAssertFalse(custom.diagnosable)
+    }
+
+    @MainActor
+    func testOverviewScopeIsIndependentOfLastEditedPipeline() {
+        let desk = CIDesk()
+        desk.snapshot.projects = [CIProject(id:"x",name:"Kiln",path:"/tmp/x",text:"{}")]
+        desk.select("x")
+        desk.select("Dashboard")
+        XCTAssertEqual(desk.overviewScope, "")
+        desk.visit("Dashboard",project:"x")
+        XCTAssertEqual(desk.overviewScope, "x")
+        desk.openRun("job")
+        XCTAssertEqual(desk.selectedRun,"job")
+        XCTAssertNil(desk.project)
+    }
+
     func testPodContainerTargetAndContext() throws {
         let json = #"""
         {"containers":[{"uid":"pod-id","pod":"web-1","namespace":"team","name":"worker",

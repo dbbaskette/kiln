@@ -19,6 +19,11 @@ struct CIStep: Decodable {
     let name, platform, status: String
     var started, finished: Double?
     var cache, image, vm, base, container: String?
+    var driver, cluster: String?
+    var versions, serviceNames: [String]?
+    var trivy: Bool?
+    struct Cluster: Decodable { let driver, version, namespace: String }
+    var clusters: [Cluster]?
     var used, cpuMicros, networkBytes: UInt64?
     var paused, healthy: Bool?
     var imageFindings: Int?
@@ -37,6 +42,10 @@ struct CIRun: Decodable, Identifiable {
     var commit, fingerprint, detail: String?
     var execution, client, patch: String?
     var path, branch: String?
+    var oneOff, scanRequested, scanningImages, readiness: Bool?
+    var sourceName, sourceID, jobName, queueStage: String?
+    var admitted: Double?
+    var imageFindings: Int?
     var packageCount, estimate: Int?
     var verification: Verification?
     var services: [String:String]?
@@ -46,12 +55,14 @@ struct CIRun: Decodable, Identifiable {
     var replay: Bool?
     var bisect, reproducing: String?
     var diagnosable: Bool {
-        status == "Failed" && bisect == nil && reproducing == nil && ["quick","full","release"].contains(mode)
+        oneOff != true && status == "Failed" && bisect == nil && reproducing == nil && ["quick","full","release"].contains(mode)
     }
     var steps: [CIStep]
     var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment", "stack", "build"].contains(mode) }
     var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
     var title: String {
+        if readiness == true { return "CI readiness" }
+        if oneOff == true { return jobName ?? steps.first?.name ?? "One-off check" }
         if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
         return ["build": "Image Build", "quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment", "stack": "Stack"][mode] ?? mode
     }
@@ -69,9 +80,11 @@ struct CIRun: Decodable, Identifiable {
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return true }
         var fields = [id, name, mode, title, status, commit ?? "", detail ?? "", fingerprint ?? ""]
+        fields += [displayName, path ?? "", branch ?? "", scanLabel, progressLabel]
         if needsCleanup { fields.append("cleanup") }
         for step in steps {
-            fields += [step.platform, step.name, step.status, step.image ?? "", step.vm ?? "", step.base ?? ""]
+            fields += [step.platform, step.name, step.status, step.location, step.container ?? ""]
+            fields += step.serviceNames ?? []
         }
         let index = fields.joined(separator: " ")
         return terms.allSatisfy { index.localizedCaseInsensitiveContains(String($0)) }
@@ -158,6 +171,7 @@ final class CIDesk: ObservableObject {
     @Published var studioID: String?
     @Published var reportID: String?
     @Published var artifactRunID: String?
+    @Published var overviewScope = ""
     @Published var selection: String?
     @Published var selectedRun: String?
     @Published var log = ""
@@ -218,7 +232,7 @@ final class CIDesk: ObservableObject {
     }
 
     func runs(_ search: String = "") -> [CIRun] {
-        snapshot.runs.filter { run in
+        snapshot.runs.sorted(by: CIRun.activityOrder).filter { run in
             let scope = agentSelected ? run.mode == "GitHub" : selection == nil || run.project == selection
             let state = filter == "All" || (filter == "Active" && run.inProgress) ||
                 (filter == "Issues" && run.hasIssue) || (filter == "Cleanup" && run.needsCleanup)
@@ -233,6 +247,7 @@ final class CIDesk: ObservableObject {
 
     func select(_ id: String?) {
         artifactRunID = nil
+        if id == "Dashboard" { overviewScope = "" }
         if let id, snapshot.projects.contains(where: { $0.id == id }) { studioID = id }
         if let item = StudioTool.find(id), item.subpage {
             labTab = item.id

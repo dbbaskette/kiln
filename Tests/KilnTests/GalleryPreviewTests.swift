@@ -38,6 +38,23 @@ final class GalleryPreviewTests: XCTestCase {
                          exitCode:index==0 ? 137:nil,cpu:index==0 ? nil:4,memory:index==0 ? nil:32,memoryLimit:128)
         },events:[:])
         desk.snapshot.projects = (1...16).map { CIProject(id: "repo\($0)", name: "Project \($0)", path: "/demo/\($0)", text: "{}") }
+        let now = Date().timeIntervalSince1970
+        desk.snapshot.runs = [
+            CIRun(id:"live",project:"clone",name:"demo-ci-123",mode:"quick",status:"Running",
+                  directory:"",started:now-65,commit:"088ef0a12",path:"/private/tmp/demo-ci-123",oneOff:true,sourceName:"Video Catalog",
+                  steps:[CIStep(name:"Video integration",platform:"arm64",status:"Running",image:"maven:3.9-eclipse-temurin-21-noble")]),
+            CIRun(id:"wait",project:"repo2",name:"Project 2",mode:"full",status:"Queued",directory:"",started:now-25,
+                  commit:"780cf299a",branch:"feature/profile",steps:[
+                    CIStep(name:"Trivy security scan",platform:"arm64",status:"Waiting",image:"aquasec/trivy:0.77.0",trivy:true),
+                    CIStep(name:"App tests",platform:"macos",status:"Waiting",base:"Golden Gate")])
+        ]
+        for index in 1...20 {
+            let failed = index % 5 == 1
+            desk.snapshot.runs.append(CIRun(id:"old\(index)",project:"repo1",name:"Project 1",mode:"full",
+              status:failed ? "Failed":"Passed",directory:"",started:now-Double(index*180+90),
+              finished:now-Double(index*180),cleaned:true,commit:"00c31fdac",branch:"main",
+              steps:[CIStep(name:"App tests",platform:"macos",status:failed ? "Failed":"Passed",base:"Golden Gate")]))
+        }
         let library = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)
             .environmentObject(store).frame(width: size.width,height: size.height)
         let view = NSHostingView(rootView: library)
@@ -82,6 +99,9 @@ final class GalleryPreviewTests: XCTestCase {
             XCTAssertGreaterThan(CGFloat(top), window.frame.height - button.convert(button.bounds, to: nil).minY, route)
             try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:temp.appendingPathComponent(route+".png"))
         }
+        desk.select("Dashboard")
+        let ciView = LibraryView(previewContainers: ContainerDesk(), previewCI: desk).environmentObject(store)
+        try await render(ciView, size: CGSize(width:1280,height:820),dark:true,output:temp.appendingPathComponent("ci-dark.png"))
         desk.select("kubernetes")
         let wide = CGSize(width: 1280, height: 820)
         let dark = LibraryView(previewContainers: ContainerDesk(), previewCI: desk)

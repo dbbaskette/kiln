@@ -35,7 +35,7 @@ final class ActivityMonitor: ObservableObject {
             if lastPoll != nil && UserDefaults.standard.bool(forKey: "studioJobAlerts") {
                 for run in recent.prefix(4) {
                     let content = UNMutableNotificationContent()
-                    content.title = run.name
+                    content.title = run.displayName
                     content.body = run.title + " · " + run.status
                     try? await UNUserNotificationCenter.current().add(
                         UNNotificationRequest(identifier: run.id, content: content, trigger: nil))
@@ -74,7 +74,7 @@ struct StudioPalette: View {
         let runs = desk.snapshot.runs.filter {
             query.isEmpty ? $0.inProgress || $0.needsCleanup : $0.matches(query)
         }.prefix(12).map { run in
-            StudioTool(.projects, "job:" + run.id, run.name + " · " + run.title, "clock.arrow.circlepath",
+            StudioTool(.projects, "job:" + run.id, run.displayName + " · " + run.title, "clock.arrow.circlepath",
                        run.status + " · " + String(run.id.prefix(10)))
         }
         let library = (workloads + projects).filter { $0.matches(query) }
@@ -162,9 +162,9 @@ struct StudioMenu: View {
         Divider()
         Text(store.macSlots.summary)
         Text("\(desk.snapshot.runs.filter(\.inProgress).count) active jobs")
-        ForEach(desk.snapshot.runs.prefix(6)) { run in
+        ForEach(desk.snapshot.runs.sorted(by: CIRun.activityOrder).prefix(6)) { run in
             Button { jump("job:" + run.id) } label: {
-                Label(run.name + " · " + run.title + " · " + run.status, systemImage: RunMark(status: run.status).symbol)
+                Label(run.displayName + " · " + run.title + " · " + run.status, systemImage: RunMark(status: run.status).symbol)
             }
         }
         Divider()

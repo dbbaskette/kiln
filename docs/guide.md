@@ -8,7 +8,7 @@
 
 **Start with the task you want to do.** The pictures show Kiln’s native views with example data. The VM names, job results and package findings are examples. Some older screenshots use previous labels.
 
-[VMs](#virtual-machines) · [Containers](#containers) · [Stacks](#stacks) · [Projects](#projects-and-local-ci) · [Artifacts](#find-a-build-output) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage) · [Troubleshooting](#troubleshooting)
+[VMs](#virtual-machines) · [Containers](#containers) · [Stacks](#stacks) · [CI](#projects-and-local-ci) · [Artifacts](#find-a-build-output) · [Agents](#agents) · [Develop](#develop) · [Quality](#quality) · [Manage](#manage) · [Troubleshooting](#troubleshooting)
 
 ![The VM library with the workspace rail, filters and machine cards](images/gallery-light.png)
 
@@ -118,17 +118,17 @@ Start the stack, inspect its nodes, run the test and stop it as a unit. For CI, 
 
 ## Projects and Local CI
 
-**[Follow a first run from a Git folder to a report in Finder](getting-started.md#local-ci)**. Open **Help → Kiln Guide** for the same steps in Kiln. For repository checks, use [`.kiln-ci.yml`](local-ci.md#pipeline-files-and-upgrades).
+**[Follow a first run from a Git folder to a report in Finder](getting-started.md#runs)**. Open **Help → Kiln Guide** for the same steps in Kiln. For repository checks, use [`.kiln-ci.yml`](local-ci.md#pipeline-files-and-upgrades).
 
-Choose **Projects** and add a Git folder. Check the detected pipeline before saving. The Dashboard summarizes activity and offers shortcuts. Select the repository before using its project-specific pages.
+Choose **CI** and add a Git folder. Check the detected pipeline before saving. Overview shows live jobs, queued requests and recent results across projects. Select the repository before using its project-specific pages.
 
 ![Project dashboard](images/dashboard.png)
 
-Select the repository under **Projects → Repositories**, then choose **Pipeline** to choose the environment per step. Quick runs fast checks. Full includes quick steps plus integration checks. Release includes the earlier levels and explicit packaging steps. Set Trivy policy, add services, review the plan and start. Tests use a snapshot of tracked and non-ignored files. Changes made to the guest copy do not edit the checkout.
+Select the repository under **CI → Repositories**, then choose **Pipeline** to choose the environment per step. Quick runs fast checks. Full includes quick steps plus integration checks. Release includes the earlier levels and explicit packaging steps. Set Trivy policy, add services, review the plan and start. Tests use a snapshot of tracked and non-ignored files. Changes made to the guest copy do not edit the checkout.
 
 ![Edit a pipeline with separate Linux and macOS bases](images/pipeline.png)
 
-To drive checks from Terminal or a coding agent, use **Projects → your repository → … → Copy CLI Command**. Preview the plan, run it and use the returned ID to wait for cleanup or collect artifacts. [Automate Kiln](cli.md).
+To drive checks from Terminal or a coding agent, use **CI → your repository → … → Copy CLI Command**. Preview the plan, run it and use the returned ID to wait for cleanup or collect artifacts. [Automate Kiln](cli.md).
 
 Select a run to follow step status, logs, timing and cleanup. **Cancel** requests cleanup. A failed check and a failed cleanup are different problems. Handle a leftover worker before retrying. Use **Reproduce failure** when a saved source snapshot is available. **Checkpoints** stores project state, separately from VM checkpoints.
 
@@ -138,7 +138,7 @@ Select a run to follow step status, logs, timing and cleanup. **Cancel** request
 
 ### Find a build output
 
-**Projects → Artifacts** is a project-scoped browser of files produced on this Mac. Select **Browse artifacts** on a finished run to narrow it to that run. Clear the run chip for all runs. Search by filename, path, commit, status or run ID. Sort by newest, largest or name. **Run** goes back to the source job. **Reveal** opens the file’s location. The menu copies a path, filters a run or exports its evidence.
+**CI → Artifacts** is a project-scoped browser of files produced on this Mac. Select **Browse artifacts** on a finished run to narrow it to that run. Clear the run chip for all runs. Search by filename, path, commit, status or run ID. Sort by newest, largest or name. **Run** goes back to the source job. **Reveal** opens the file’s location. The menu copies a path, filters a run or exports its evidence.
 
 ![Artifact browser showing output names, paths, commits and sizes](images/artifacts.png)
 
@@ -154,14 +154,14 @@ The browser indexes up to 250 matching files per run, including declared outputs
 
 | What you want | Where to look | Scope |
 | --- | --- | --- |
-| A ZIP or report from yesterday’s build | Projects → Artifacts | Local run results |
+| A ZIP or report from yesterday’s build | CI → Artifacts | Local run results |
 | An npm version or Maven JAR already downloaded | Manage → Package Library | Shared dependency inventory |
 | A published VM or container image | Image Library or Container images | OCI repositories and tags |
 | A private versioned Maven or npm publishing endpoint | External package repository | Kiln does not host those publication APIs |
 
 ### GitHub runner
 
-**Projects → GitHub runner** manages an optional on-demand controller. A local run does not contact GitHub to register a runner. The service monitors explicitly configured jobs, starts disposable guests for matching work and cleans them up. Review the repository, workflow, labels, resource bounds and authorization before enabling. [Setup and policy](runner.md)
+**CI → GitHub Runners** manages an optional on-demand controller. A local run does not contact GitHub to register a runner. The service monitors explicitly configured jobs, starts disposable guests for matching work and cleans them up. Review the repository, workflow, labels, resource bounds and authorization before enabling. [Setup and policy](runner.md)
 
 ![GitHub runner setup and activity](images/github.png)
 

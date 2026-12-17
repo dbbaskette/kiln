@@ -7,7 +7,7 @@ A good first project is an HTTP service you already know how to test. The exampl
 | Run a database next to an app | Develop → Data services, then Stacks | Named volumes if selected |
 | Build an OCI image | Containers → Builds | Local image, build record and optional cache or archive |
 | Try a deployment, inspect logs and roll back | Kubernetes → Workloads | Cluster disk until you delete it |
-| Test a manifest or chart against multiple releases | Projects → Local CI | Run results and diagnostics |
+| Test a manifest or chart against multiple releases | CI → Overview | Run results and diagnostics |
 | Run Docker API clients or Testcontainers | Manage → Infrastructure | Guest disk, separate from the Kiln container library |
 | Check an existing Compose project | Stacks → Docker migration | Read-only preview, no data copied |
 

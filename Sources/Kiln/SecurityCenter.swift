@@ -40,7 +40,7 @@ struct SecurityReport: Decodable {
 extension CIRun {
     var hasScan: Bool { local && steps.contains { $0.findings != nil } }
     var scanAttempt: Bool {
-        local && (mode == "scan" || steps.contains { $0.name == "Trivy security scan" && $0.status != "Skipped" })
+        local && (mode == "scan" || steps.contains { ($0.trivy == true || ($0.trivy == nil && oneOff != true && $0.name == "Trivy security scan")) && $0.status != "Skipped" })
     }
 }
 

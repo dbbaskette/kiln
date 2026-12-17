@@ -5,7 +5,7 @@ enum StudioArea: String, CaseIterable, Identifiable {
     case containers = "Containers"
     case stacks = "Stacks"
     case kubernetes = "Kubernetes"
-    case projects = "Projects"
+    case projects = "CI"
     case agents = "Agents"
     case develop = "Develop"
     case quality = "Quality"
@@ -16,7 +16,7 @@ enum StudioArea: String, CaseIterable, Identifiable {
         case .kubernetes: return "helm"
         case .machines: return "desktopcomputer"
         case .containers: return "cube.transparent"
-        case .projects: return "folder"
+        case .projects: return "play.rectangle.on.rectangle"
         case .agents: return "sparkles"
         case .develop: return "hammer"
         case .quality: return "checkmark.seal"
@@ -116,18 +116,18 @@ struct StudioTool: Identifiable {
             .containers, "builds", "Builds", "hammer.fill", "Build images and inspect history", "image builder buildx dockerfile profiles recipe compose buildpacks paketo"),
         .init(
             .containers, "catalog", "Container images", "square.stack.3d.up", "Pull and browse images", "discover docker hub chainguard ghcr oci registry"),
-        .init(
-            .projects, "runs", "Local CI", "clock.arrow.circlepath", "Test projects and view runs",
-            "test history results build quick pipeline continuous integration add project repository"),
-        .init(
-            .projects, "Dashboard", "Dashboard", "rectangle.3.group", "Project activity and shortcuts", "overview home"),
-        .init(
-            .projects, "Checkpoints", "Checkpoints", "clock.arrow.2.circlepath", "Save or restore source",
-            "backup snapshot"),
+        .init(.projects, "Dashboard", "Overview", "rectangle.3.group", "Live jobs across projects",
+              "local CI projects dashboard queue overview tests builds scans"),
+        .init(.projects, "runs", "Runs", "clock.arrow.circlepath", "Steps, logs and results",
+              "CI test history results build quick pipeline continuous integration queue"),
+        .init(.projects, "failures", "Failures", "exclamationmark.triangle", "Recurring issues and delays",
+              "CI failures issues history triage wait timeouts blockers queue investigation"),
+        .init(.projects, "pipelines", "Pipelines", "list.number", "Configure checks and scans",
+              "test CI pipeline settings add project repository trivy"),
         .init(.projects, "Artifacts", "Artifacts", "archivebox", "Browse files from runs", "outputs report downloads build results"),
-        .init(
-            .projects, "github", "GitHub runner", "antenna.radiowaves.left.and.right", "On-demand Actions jobs",
-            "service workflows actions self hosted github ci"),
+        .init(.projects, "github", "GitHub Runners", "antenna.radiowaves.left.and.right", "On-demand Actions jobs",
+              "service workflows actions self hosted github ci"),
+        .init(.projects, "Checkpoints", "Checkpoints", "clock.arrow.2.circlepath", "Save or restore source", "backup snapshot"),
         .init(
             .agents, "skills", "Agent workspaces", "sparkles", "Connect Codex or Claude",
             "hybrid isolated local chat assistant agent workspace"),
@@ -181,6 +181,8 @@ struct StudioTool: Identifiable {
             "downloads storage npm Maven pip Gradle SwiftPM Cargo Go"),
     ]
     var destinationLabel: String {
+        if id == "Dashboard" { return "CI Overview" }
+        if id == "runs" { return "CI Runs" }
         if id == "k8s-containers" { return "Kubernetes Containers" }
         return area == .kubernetes && id == "kubernetes" ? "Kubernetes" : title
     }
@@ -200,6 +202,7 @@ struct StudioRail: View {
     static let width: CGFloat = 90
     static let stride: CGFloat = 51
     let selected: StudioArea
+    @ObservedObject var activity: CIDesk
     let choose: (StudioArea) -> Void
     let find: () -> Void
     var body: some View {
@@ -221,7 +224,19 @@ struct StudioRail: View {
                         .background {
                             if current { RoundedRectangle(cornerRadius: 14).fill(LibraryTheme.action.gradient) }
                         }
-                }.buttonStyle(.plain).frame(height: Self.stride).help(area.tools.map(\.title).joined(separator: " · ") + "  ⌃⌘\(area.shortcut)")
+                }.buttonStyle(.plain).frame(height: Self.stride)
+                    .overlay(alignment: .topTrailing) {
+                        if area == .projects {
+                            let count = activity.snapshot.runs.filter(\.inProgress).count
+                            if count > 0 {
+                                Text(String(count)).font(.caption2.bold()).monospacedDigit()
+                                    .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
+                                    .foregroundStyle(.white).background(.blue, in: Capsule())
+                                    .padding(.trailing, 8).allowsHitTesting(false)
+                                    .accessibilityLabel("\(count) active CI jobs")
+                            }
+                        }
+                    }.help(area.tools.map(\.title).joined(separator: " · ") + "  ⌃⌘\(area.shortcut)")
                     .accessibilityAddTraits(current ? .isSelected : [])
             }
             Spacer(minLength: 4)

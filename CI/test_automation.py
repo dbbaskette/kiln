@@ -44,6 +44,23 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(out.getvalue().splitlines()), 1)
         return json.loads(out.getvalue())
 
+    def test_failure_history_includes_retained_runs_and_no_raw_logs(self):
+        for index in range(103):
+            uid = f"{index:032x}"
+            directory = self.directory.parent / uid
+            step = dict(name="Integration", platform="arm64", status="Failed", image="maven:3")
+            ci.write(directory / "run.json", dict(id=uid, name="tmp", project="tmp", mode="quick",
+                     sourceName="Video", sourceID="original", started=index, finished=index+10,
+                     status="Failed", cleaned=True, steps=[step]))
+            (directory / "console.log").write_text("private value: ERROR: permission denied to create role")
+        report = self.invoke("run", "failures")
+        self.assertEqual(len(report), 1)
+        self.assertEqual(report[0]["category"], "Database")
+        self.assertEqual(len(report[0]["items"]), 103)
+        self.assertEqual(report[0]["items"][0]["started"], 102)
+        self.assertEqual(report[0]["items"][-1]["project"], "Video")
+        self.assertNotIn("private value", json.dumps(report))
+
     def cli(self, *args, code=0):
         result = sp.run(
             [sys.executable, "-I", "-B", Path(__file__).with_name("kiln").resolve(), *args, "--json"],
