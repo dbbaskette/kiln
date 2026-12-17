@@ -20,9 +20,26 @@ final class GoldenTests: XCTestCase {
         return VM(Source: "local", Name: name, Disk: 50, Size: 1, Accessed: "", Running: false, State: "stopped")
     }
 
-    private func promote(_ vm: VM, parent: UUID? = nil) throws -> GoldenCatalog {
+    private func promote(_ vm: VM, parent: UUID? = nil, note: String = "Release") throws -> GoldenCatalog {
         try vault.promote(vm, identity: XCTUnwrap(ToolCatalog.vm(vault.root.appendingPathComponent(vm.Name))),
-                          details: details, parent: parent, note: "Release")
+                          details: details, parent: parent, note: note)
+    }
+
+    func testInfrastructureDefaultsOnlyToAvailablePreparedBases() throws {
+        XCTAssertNil(try InfrastructureBases(vault: vault).suggested)
+        _ = try promote(fixture("Ubuntu Server"))
+        let manual = try InfrastructureBases(vault: vault)
+        XCTAssertNil(manual.suggested)
+        XCTAssertEqual(manual.other, ["Ubuntu Server"])
+
+        _ = try promote(fixture("Alternate"), note: GoldenImage.builderNote)
+        _ = try promote(fixture("Docker Buildx"), note: GoldenImage.builderNote)
+        XCTAssertEqual(try InfrastructureBases(vault: vault).suggested, "Docker Buildx")
+
+        try Data().write(to: vault.root.appendingPathComponent("Docker Buildx/state.vzvmsave"))
+        XCTAssertEqual(try InfrastructureBases(vault: vault).suggested, "Alternate")
+        try Data("changed".utf8).write(to: vault.root.appendingPathComponent("Alternate/disk.img"))
+        XCTAssertNil(try InfrastructureBases(vault: vault).suggested)
     }
 
     func testPreparedTemplateRejectsReplacementsAndUsesExclusiveNames() throws {

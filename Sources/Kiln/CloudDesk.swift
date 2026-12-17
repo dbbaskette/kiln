@@ -158,7 +158,10 @@ struct CloudDesk: View {
       if busy.isEmpty && pending == nil && !deploying && !installing && inspect.isEmpty { creating = true }
     }
     .sheet(isPresented: $creating) {
-      NewInfrastructure(manage: manage) { args in
+      NewInfrastructure(manage: manage, openBuilds: {
+        creating = false
+        open("builds")
+      }) { args in
         creating = false
         if !manage { selected = args[2] }
         namespace = "default"
@@ -203,7 +206,7 @@ struct CloudDesk: View {
           : "Choose New Cluster to start K3s for development or kind for version testing. For a disposable cluster per check, add a Kubernetes Job in Local CI."
       )
       Text(
-        "Start with the Docker Buildx Golden Image. Kiln takes a private copy, installs verified guest tools and keeps your Mac’s current context unchanged."
+        "Kiln automatically selects a prepared Linux Golden Image and makes a private copy. Your Mac’s current context stays unchanged."
       ).foregroundStyle(.secondary)
       HStack {
         Button("Open Image Builder") { open("builds") }
@@ -574,8 +577,27 @@ struct CloudDesk: View {
   }
 }
 
+struct InfrastructureBases {
+  let prepared: [String]
+  let other: [String]
+  var suggested: String? {
+    prepared.contains("Docker Buildx") ? "Docker Buildx" : prepared.first
+  }
+
+  init(vault: GoldenVault = GoldenVault(root: CloneInference.vmRoot, pcStorage: .standard)) throws {
+    let candidates = try vault.load().images.filter {
+      $0.pcID == nil && $0.os == "linux"
+        && $0.name.range(of: #"\A[A-Za-z0-9][A-Za-z0-9 ._-]{0,95}\z"#, options: .regularExpression) != nil
+        && vault.isIntact($0) && (try? VMInventory.state(at: vault.folder($0))) == "stopped"
+    }
+    prepared = candidates.filter { $0.note == GoldenImage.builderNote }.map(\.name).sorted()
+    other = candidates.filter { $0.note != GoldenImage.builderNote }.map(\.name).sorted()
+  }
+}
+
 private struct NewInfrastructure: View {
   var manage: Bool
+  var openBuilds: () -> Void
   var submit: ([String]) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var name = "dev"
@@ -584,7 +606,10 @@ private struct NewInfrastructure: View {
   @State private var memory = 6
   @State private var cpus = 4
   @State private var idle = 30
-  @State private var base = "Docker Buildx"
+  @State private var bases: InfrastructureBases?
+  @State private var base = ""
+  @State private var baseError: String?
+  @State private var advanced = false
   @State private var intel = false
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -601,7 +626,6 @@ private struct NewInfrastructure: View {
       ).foregroundStyle(.secondary)
       Form {
         TextField("Name", text: $name)
-        TextField("Linux builder", text: $base)
         if driver != "docker" {
           Picker("Kubernetes", selection: $version) {
             Text("1.37").tag("1.37")
@@ -618,6 +642,7 @@ private struct NewInfrastructure: View {
       Text(
         "Idle time counts from your last Kiln command. Background services can be interrupted. Choose 0 to stop manually."
       ).font(.callout).foregroundStyle(.secondary)
+      baseSettings
       HStack {
         Spacer()
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -630,6 +655,55 @@ private struct NewInfrastructure: View {
         }.buttonStyle(CIActionStyle()).disabled(name.isEmpty || base.isEmpty)
       }
     }.padding(24).frame(width: 500)
+      .task {
+        do {
+          let choices = try await Task.detached(priority: .userInitiated) {
+            try InfrastructureBases()
+          }.value
+          bases = choices
+          base = choices.suggested ?? ""
+          advanced = base.isEmpty
+        } catch { baseError = error.localizedDescription }
+      }
+  }
+
+  @ViewBuilder private var baseSettings: some View {
+    if let baseError {
+      Text(baseError).foregroundStyle(.red).textSelection(.enabled)
+    } else if let bases {
+      if base.isEmpty {
+        HStack {
+          Text("No prepared base image is available. Set up Docker Buildx in Build Image → Builder.")
+            .fixedSize(horizontal: false, vertical: true)
+          Button("Open Builds") { openBuilds() }
+        }
+      }
+      if !bases.prepared.isEmpty || !bases.other.isEmpty {
+        DisclosureGroup("Advanced", isExpanded: $advanced) {
+          VStack(alignment: .leading, spacing: 6) {
+            if bases.prepared.count == 1 && bases.other.isEmpty {
+              LabeledContent("Base image", value: base)
+            } else {
+              Picker("Base image", selection: $base) {
+                if base.isEmpty { Text("Choose an image").tag("") }
+                ForEach(bases.prepared, id: \.self) { Text($0).tag($0) }
+                if !bases.other.isEmpty {
+                  Section("Other Linux Golden Images") {
+                    ForEach(bases.other, id: \.self) { Text($0).tag($0) }
+                  }
+                }
+              }
+            }
+            Text(bases.prepared.contains(base)
+              ? "Kiln copies this Linux VM and leaves the original unchanged."
+              : "Use a dedicated Linux VM with Docker and the Tart guest agent installed.")
+              .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }.padding(.top, 6)
+        }
+      }
+    } else {
+      ProgressView("Checking base images…").controlSize(.small)
+    }
   }
 }
 
