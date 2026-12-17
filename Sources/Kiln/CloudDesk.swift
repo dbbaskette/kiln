@@ -8,18 +8,33 @@ struct InfraMachine: Decodable, Identifiable {
   var trustedProjects: [String]?
   var memory, cpus, idle: Int?
   var bytes: Int64?
-  var intel, checkpoint: Bool?
+  var intel, checkpoint, running: Bool?
   enum CodingKeys: String, CodingKey {
     case token = "id"
-    case name, state, driver, version, base, run, trustedProjects, memory, cpus, idle, bytes, intel, checkpoint
+    case name, state, driver, version, base, run, trustedProjects, memory, cpus, idle, bytes, intel, checkpoint, running
   }
   var ready: Bool { state == "ready" }
+  var isCluster: Bool { token != nil && run == nil && (driver == "kind" || driver == "k3s") }
+  var isLive: Bool { running == true || ready || state == "starting" }
+  static func inventory() async throws -> [Self] {
+    let data = try await CITool.invoke(["infra", "list"], cli: true)
+    return try JSONDecoder().decode(InfraInventory.self, from: data).machines
+  }
   var title: String { driver == "docker" ? "Docker Engine" : driver == "kind" ? "kind" : "K3s" }
   var icon: String { driver == "docker" ? "shippingbox.fill" : "helm" }
   var resources: String {
     "\(cpus ?? 0) CPU  ·  \((memory ?? 0)/1024) GiB RAM  ·  \(ByteCountFormatter.string(fromByteCount: bytes ?? 0, countStyle: .file)) disk"
   }
 }
+private struct InfraInventory: Decodable { let machines: [InfraMachine] }
+
+extension ContainerImage {
+  func canDeploy(to machine: InfraMachine) -> Bool {
+    machine.isCluster && machine.ready && reference.hasPrefix("localhost/kiln-build/")
+      && (architecture == .arm64 || (architecture == .amd64 && machine.intel == true))
+  }
+}
+
 struct ClusterReport: Decodable {
   struct Object: Decodable, Identifiable {
     let id, name, kind, state, detail: String
@@ -35,6 +50,20 @@ struct ClusterReport: Decodable {
   let releases: [Release]
   let namespaces: [String]
   let objects: [Object]
+  func resources(for route: String, matching search: String) -> [Object] {
+    let kinds: Set<String>
+    switch route {
+    case "kubernetes": kinds = ["Pod", "Deployment", "StatefulSet", "DaemonSet", "Job"]
+    case "k8s-network": kinds = ["Ingress", "Service"]
+    case "k8s-volumes": kinds = ["PersistentVolumeClaim"]
+    case "k8s-events": kinds = ["Event"]
+    case "k8s-topology": kinds = ["Service", "Deployment", "ReplicaSet", "Pod"]
+    default: return []
+    }
+    return objects.filter {
+      kinds.contains($0.kind) && "\($0.name) \($0.kind) \($0.detail) \($0.state)".containsSearchTerms(search)
+    }
+  }
   func related(_ item: Object) -> [Object] {
     objects.filter { $0.parents.contains(item.id) || item.parents.contains($0.id) }
   }
@@ -44,11 +73,16 @@ struct ClusterReport: Decodable {
 struct CloudDesk: View {
   var manage: Bool
   var search: String
+  let route: String
+  let refreshRequest, createRequest: Int
+  @Binding var pendingBuild: ContainerImage?
+  @Binding var selected: String
+  var preview = false
+  var sample: (InfraMachine, ClusterReport)?
   var open: (String) -> Void
   @State private var machines = [InfraMachine]()
-  @State private var selected = ""
   @State private var namespace = "default"
-  @State private var tab = "Workloads"
+  private var tab: String { StudioTool.find(route)?.title ?? "Workloads" }
   @State private var report: ClusterReport?
   @State private var error = ""
   @State private var busy = ""
@@ -61,27 +95,15 @@ struct CloudDesk: View {
   @State private var chart = ""
   @State private var installing = false
   @State private var builds: [ContainerImage] = []
-  private struct Inventory: Decodable { let machines: [InfraMachine] }
   private struct Prompt: Identifiable {
     let title, text: String
     let args: [String]
     var id: String { title }
   }
-  private var clusters: [InfraMachine] { machines.filter { $0.token != nil && $0.run == nil && $0.driver != "docker" } }
+  private var clusters: [InfraMachine] { machines.filter(\.isCluster) }
   private var active: InfraMachine? { clusters.first { $0.name == selected } }
-  private var sections: [String] {
-    ["Workloads", "Network", "Volumes", "Helm", "Events", "Topology"]
-  }
   private var visible: [ClusterReport.Object] {
-    let kinds = [
-      "Workloads": ["Pod", "Deployment", "StatefulSet", "DaemonSet", "Job"],
-      "Network": ["Ingress", "Service"], "Volumes": ["PersistentVolumeClaim"], "Events": ["Event"],
-      "Topology": ["Service", "Deployment", "ReplicaSet", "Pod"],
-    ]
-    return (report?.objects ?? []).filter {
-      (kinds[tab] ?? []).contains($0.kind)
-        && "\($0.name) \($0.kind) \($0.detail) \($0.state)".containsSearchTerms(search)
-    }
+    report?.resources(for: route, matching: search) ?? []
   }
   var body: some View {
     ScrollView {
@@ -98,31 +120,56 @@ struct CloudDesk: View {
           }
           Spacer()
           if !busy.isEmpty { ProgressView().controlSize(.small) }
-          Button {
-            refresh()
-          } label: {
-            Image(systemName: "arrow.clockwise")
-          }.help("Refresh")
           Button(manage ? "New Machine…" : "New Cluster…") { creating = true }.buttonStyle(
             CIActionStyle())
         }
         if !busy.isEmpty { Text(busy).foregroundStyle(.secondary) }
         if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-        if manage { infrastructure } else if clusters.isEmpty { introduction } else { dashboard }
+        if !manage, let image = pendingBuild {
+          HStack {
+            VStack(alignment: .leading, spacing: 4) {
+              Label("Selected build", systemImage: "hammer").font(.headline)
+              Text(image.reference).lineLimit(1).truncationMode(.middle).help(image.reference)
+              Text("\(image.architecture.title) · \(image.digest.prefix(19))").font(.caption.monospaced())
+              Text(active.map { image.canDeploy(to: $0) } == true
+                ? "Check the cluster and namespace, then choose Deploy Image."
+                : "Start or create a compatible cluster to deploy this build.").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Clear") { pendingBuild = nil }
+          }.padding(12).modifier(LibraryGlassSurface())
+        }
+        if manage { infrastructure }
+        else if clusters.isEmpty {
+          if busy.isEmpty && error.isEmpty { introduction }
+        } else { dashboard }
       }.padding(22).disabled(!busy.isEmpty)
     }
-    .task { refresh() }
+    .task {
+      if !preview { refresh() }
+      else if let sample {
+        machines = [sample.0]
+        selected = sample.0.name
+        report = sample.1
+      }
+    }
+    .onChange(of: refreshRequest) { _ in refresh() }
+    .onChange(of: createRequest) { _ in
+      if busy.isEmpty && pending == nil && !deploying && !installing && inspect.isEmpty { creating = true }
+    }
     .sheet(isPresented: $creating) {
       NewInfrastructure(manage: manage) { args in
         creating = false
-        selected = args[2]
+        if !manage { selected = args[2] }
         namespace = "default"
         run(args)
       }
     }
     .sheet(isPresented: $deploying) {
-      DeployLocalImage(builds: builds, machine: selected, namespace: namespace) { args in
+      DeployLocalImage(builds: builds, machine: selected, namespace: namespace,
+                       image: pendingBuild?.id ?? "") { args in
         deploying = false
+        open("kubernetes")
         run(args)
       }
     }
@@ -148,26 +195,31 @@ struct CloudDesk: View {
 
   private var introduction: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Label("Your first local cluster", systemImage: "helm").font(.title2.bold()).foregroundStyle(
-        .blue)
+      Label(manage ? "Set up a Linux machine" : "Your first local cluster",
+            systemImage: manage ? "server.rack" : "helm").font(.title2.bold())
       Text(
-        "Use K3s for a development cluster you can stop and resume. Choose kind for testing against a specific Kubernetes release. CI removes its own clusters after each check."
+        manage
+          ? "Choose Docker Engine for Docker CLI and Testcontainers. Manage disk, memory and checkpoints here for both engines and clusters."
+          : "Choose New Cluster to start K3s for development or kind for version testing. For a disposable cluster per check, add a Kubernetes Job in Local CI."
       )
       Text(
         "Start with the Docker Buildx Golden Image. Kiln takes a private copy, installs verified guest tools and keeps your Mac’s current context unchanged."
       ).foregroundStyle(.secondary)
-      Button("Open Image Builder") { open("builds") }
+      HStack {
+        Button("Open Image Builder") { open("builds") }
+        Button(manage ? "Kubernetes" : "Local CI") { open(manage ? "kubernetes" : "runs") }
+      }
     }.padding(22).frame(maxWidth: .infinity, alignment: .leading).modifier(LibraryGlassSurface())
   }
 
   @ViewBuilder private var infrastructure: some View {
-    let live = machines.filter(\.ready)
+    let live = machines.filter(\.isLive)
     HStack {
       Label("\(live.count) active", systemImage: "power").foregroundStyle(LibraryTheme.mint)
       Spacer()
       Text("\(live.reduce(0){$0+($1.memory ?? 0)}/1024) GiB allocated").monospacedDigit()
     }.font(.headline)
-    if machines.isEmpty { introduction }
+    if machines.isEmpty && busy.isEmpty && error.isEmpty { introduction }
     ForEach(machines.filter { "\($0.title) \($0.name)".containsSearchTerms(search) }) { machine in
       machineCard(machine)
     }
@@ -204,6 +256,10 @@ struct CloudDesk: View {
             }
           }
           Menu {
+            if manage && m.isCluster {
+              Button("Open Kubernetes") { selected = m.name; open("kubernetes") }
+              Divider()
+            }
             if m.driver != "docker" {
               Button("Trust CI Project…") { authorize(m, revoke: false) }
               Button("Revoke CI Project…") { authorize(m, revoke: true) }
@@ -225,7 +281,7 @@ struct CloudDesk: View {
             }
           } label: {
             Image(systemName: "ellipsis.circle")
-          }.menuStyle(.borderlessButton).fixedSize()
+          }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Actions for \(m.name)")
         }
       }
       if m.token != nil {
@@ -290,12 +346,29 @@ struct CloudDesk: View {
         }
         Spacer()
         Button("Deploy Image…") { loadBuilds() }.buttonStyle(CIActionStyle())
+          .disabled(pendingBuild.map { image in active.map { image.canDeploy(to: $0) } != true } ?? false)
       }
-      Picker("View", selection: $tab) { ForEach(sections, id: \.self) { Text($0).tag($0) } }
-        .labelsHidden().pickerStyle(.segmented)
-      if tab == "Helm" {
-        Button("Install Chart…") { installing = true }
-        ForEach(report.releases, id: \.name) { row in
+      Divider()
+      HStack {
+        // The menu remains available when the sidebar is hidden.
+        Menu {
+          ForEach(StudioArea.kubernetes.tools) { tool in
+            Button { open(tool.id) } label: { Label(tool.title, systemImage: tool.icon) }
+          }
+        } label: {
+          Text(tab).font(.title2.bold())
+        }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Kubernetes view, \(tab)")
+        Spacer()
+        if route == "k8s-helm" {
+          Button("Install Chart…") { installing = true }
+        } else if route == "kubernetes" {
+          Button("View Services") { open("k8s-network") }.buttonStyle(.link)
+        }
+      }
+      if route == "k8s-helm" {
+        let releases = report.releases.filter { "\($0.name) \($0.chart) \($0.status)".containsSearchTerms(search) }
+        if releases.isEmpty { Text(search.isEmpty ? "No Helm releases in \(namespace)." : "No matching releases.").foregroundStyle(.secondary) }
+        ForEach(releases, id: \.name) { row in
           HStack {
             Text(row.name).bold()
             Text(row.chart)
@@ -304,8 +377,12 @@ struct CloudDesk: View {
           }.padding().modifier(LibraryGlassSurface())
         }
       } else {
+        let visible = self.visible
         if visible.isEmpty {
-          Text("No matching resources in \(namespace).").foregroundStyle(.secondary)
+          Text(search.isEmpty ? "No resources in \(namespace) for this view." : "No matching resources in \(namespace).").foregroundStyle(.secondary)
+          if route == "kubernetes" && search.isEmpty {
+            Button("Build an Image…") { open("builds") }
+          }
         }
         LazyVStack(spacing: 9) {
           ForEach(visible) { item in objectRow(item, report) }
@@ -362,12 +439,12 @@ struct CloudDesk: View {
             }
           } label: {
             Image(systemName: "ellipsis.circle")
-          }.menuStyle(.borderlessButton).fixedSize()
+          }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Actions for \(item.kind) \(item.name)")
         }
       }
       Text(item.kind + "  ·  " + item.detail).font(.callout).foregroundStyle(.secondary)
         .textSelection(.enabled)
-      if tab == "Topology" {
+      if route == "k8s-topology" {
         ForEach(report.related(item)) { link in
           Label(
             link.kind + "   " + link.name,
@@ -432,6 +509,9 @@ struct CloudDesk: View {
       if !args.isEmpty {
         do {
           let data = try await CITool.invoke(args, cli: true)
+          if args.starts(with: ["k8s", "deploy"]) {
+            pendingBuild = nil
+          }
           if let title, let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             output = value["output"] as? String ?? ""
             inspect = title
@@ -439,13 +519,12 @@ struct CloudDesk: View {
         } catch { self.error = error.localizedDescription }
       }
       do {
-        let inventory = try await CITool.invoke(["infra", "list"], cli: true)
-        machines = try JSONDecoder().decode(Inventory.self, from: inventory).machines
-        if active == nil {
-          selected = clusters.first?.name ?? ""
+        report = nil
+        machines = try await InfraMachine.inventory()
+        if !manage && active == nil {
+          selected = (clusters.first(where: \.ready) ?? clusters.first)?.name ?? ""
           namespace = "default"
         }
-        report = nil
         if !manage, active?.ready == true {
           let data = try await CITool.invoke(
             ["k8s", "overview", selected, "-n", namespace], cli: true)
@@ -455,13 +534,21 @@ struct CloudDesk: View {
     }
   }
   private func loadBuilds() {
+    guard let active, busy.isEmpty else { return }
+    busy = "Checking local images…"
+    error = ""
     Task {
+      defer { busy = "" }
       do {
         let data = try await CITool.invoke(["image", "list"], cli: true)
-        builds = try JSONDecoder().decode([ContainerImage].self, from: data).filter {
-          $0.reference.hasPrefix("localhost/kiln-build/")
-            && ($0.architecture == .arm64 || active?.intel == true)
-        }
+        let choices = try JSONDecoder().decode([ContainerImage].self, from: data).filter { $0.canDeploy(to: active) }
+        if let pendingBuild {
+          guard let exact = choices.first(where: { $0.id == pendingBuild.id && $0.digest == pendingBuild.digest }) else {
+            error = "This build changed or is missing. Clear the selection and choose another local image."
+            return
+          }
+          builds = [exact]
+        } else { builds = choices }
         deploying = true
       } catch { self.error = error.localizedDescription }
     }
@@ -549,8 +636,8 @@ private struct NewInfrastructure: View {
 private struct DeployLocalImage: View {
   let builds: [ContainerImage]
   let machine, namespace: String
+  @State var image: String
   let submit: ([String]) -> Void
-  @State private var image = ""
   @State private var workload = "app"
   @State private var port = "8080"
   @Environment(\.dismiss) private var dismiss
@@ -569,6 +656,9 @@ private struct DeployLocalImage: View {
             Text("\(row.architecture.title) · \(row.reference.suffix(46))").tag(row.id)
           }
         }
+        if let row = builds.first(where: { $0.id == image }) {
+          Text(row.digest).font(.caption.monospaced()).textSelection(.enabled)
+        }
         TextField("Deployment", text: $workload)
         TextField("Container port", text: $port)
       }
@@ -583,7 +673,7 @@ private struct DeployLocalImage: View {
               "--yes",
             ])
           }
-        }.disabled(image.isEmpty || workload.isEmpty || Int(port) == nil)
+        }.disabled(image.isEmpty || workload.isEmpty || !(1...65535).contains(Int(port) ?? 0))
       }
     }.padding(22).frame(width: 500)
   }

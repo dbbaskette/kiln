@@ -61,7 +61,7 @@ struct StudioPalette: View {
         return StudioTool.all.first { url.path == "/" + $0.id.lowercased().replacingOccurrences(of: " ", with: "-") }?
             .id
     }
-    static func title(_ page: String) -> String { StudioTool.find(page)?.title ?? page }
+    static func title(_ page: String) -> String { StudioTool.find(page)?.destinationLabel ?? page }
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var cursor = 0
@@ -82,9 +82,9 @@ struct StudioPalette: View {
         if query.isEmpty {
             return runs + library.filter { $0.terms.hasPrefix("running ") } + tools + library.filter { !$0.terms.hasPrefix("running ") }
         }
-        let candidates = library + tools
-        let exact = candidates.filter { $0.title.localizedCaseInsensitiveCompare(query) == .orderedSame }
-        let rest = candidates.filter { $0.title.localizedCaseInsensitiveCompare(query) != .orderedSame }
+        let candidates = tools + library
+        let exact = candidates.filter { $0.isExactMatch(query) }
+        let rest = candidates.filter { !$0.isExactMatch(query) }
         return exact + rest.filter { $0.title.localizedCaseInsensitiveContains(query) }
             + rest.filter { !$0.title.localizedCaseInsensitiveContains(query) } + runs
     }
@@ -122,7 +122,7 @@ struct StudioPalette: View {
                                         Image(systemName: item.icon).font(.title3).frame(width: 24).foregroundStyle(
                                             item.area.tint)
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(item.title).font(.headline)
+                                            Text(item.title).font(.headline).lineLimit(1)
                                             Text(item.hint).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                                                 .truncationMode(.middle)
                                         }
@@ -168,7 +168,7 @@ struct StudioMenu: View {
             }
         }
         Divider()
-        ForEach(["Dashboard", "runs", "skills", "Environments", "verify", "network", "packages", "storage", "Resources"], id: \.self) { page in
+        ForEach(["Dashboard", "live", "builds", "stacks", "kubernetes", "runs", "skills", "Environments", "verify", "network", "packages", "storage", "Resources"], id: \.self) { page in
             Button(StudioPalette.title(page)) { jump(page) }
         }
         Divider()

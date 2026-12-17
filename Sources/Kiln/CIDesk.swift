@@ -182,6 +182,7 @@ final class CIDesk: ObservableObject {
     @Published var scanning = false
     var previewSecurity: SecurityReport?
     var preview = false
+    var previewCluster: (InfraMachine, ClusterReport)?
     var previewPackages: PackageInventory?
     private var refreshing = false
     @Published var historyLimit = 100

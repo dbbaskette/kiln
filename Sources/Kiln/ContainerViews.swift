@@ -15,10 +15,26 @@ extension ContainerStatus.Phase {
 struct ContainerSidebar: View {
     @ObservedObject var desk: ContainerDesk
     let search: String
-    var preview = false
+    let open: (String) -> Void
     var body: some View {
         let visible = desk.matches(desk.page != .workloads ? "" : search)
         VStack(spacing: 0) {
+            ForEach(ContainerDesk.Page.allCases, id: \.self) { page in
+                let selected = desk.page == page
+                Button { desk.page = page } label: {
+                    HStack {
+                        Label(page.title, systemImage: page.icon)
+                        Spacer()
+                        if page == .images { Text("\(desk.images.count)").monospacedDigit() }
+                        if page == .builds && desk.building { ProgressView().controlSize(.small) }
+                    }.padding(.vertical, 8).padding(.horizontal, 11).contentShape(Rectangle())
+                        .background(selected ? LibraryTheme.berry.opacity(0.12) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 10))
+                }.buttonStyle(.plain).padding(.horizontal, 9).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Divider().padding(.vertical, 8)
+            Text("Saved containers").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 17).padding(.bottom, 5)
             if visible.isEmpty {
                 Text(desk.page != .workloads ? "No saved containers." : search.isEmpty ? "Choose a starter to create a container." : "No matching containers.")
                     .font(.callout).foregroundStyle(.secondary).padding()
@@ -56,21 +72,15 @@ struct ContainerSidebar: View {
                 }
             }
             Divider()
-            Button { desk.page = .builds } label: {
-                HStack {
-                    Label("Builds", systemImage: "hammer.fill")
-                    Spacer()
-                    if desk.building { ProgressView().controlSize(.small) }
-                }.padding(10).background(desk.page == .builds ? LibraryTheme.berry.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-            }.buttonStyle(.plain).padding(.horizontal, 8).accessibilityAddTraits(desk.page == .builds ? .isSelected : [])
-            Button { desk.showImages = true } label: {
-                HStack {
-                    Label("Container images", systemImage: "square.stack.3d.up")
-                    Spacer()
-                    Text("\(desk.images.count)").monospacedDigit()
-                }.padding(10).background(desk.showImages ? LibraryTheme.berry.opacity(0.12) : Color.clear,
-                                          in: RoundedRectangle(cornerRadius: 10))
-            }.buttonStyle(.plain).padding(8).accessibilityAddTraits(desk.showImages ? .isSelected : [])
+            Menu {
+                Button("Data services") { open("Data services") }
+                Button("Compose Stacks") { open("stacks") }
+                Button("Kubernetes") { open("kubernetes") }
+                Button("Docker migration") { open("migration") }
+                Button("Network & Ports") { open("network") }
+            } label: {
+                Label("Related tools", systemImage: "arrow.up.right")
+            }.menuStyle(.borderlessButton).padding(12)
         }
     }
 }
@@ -90,7 +100,9 @@ struct ContainerWorkspace: View {
     let search: String
     var preview = false
     var sampleLog = ""
+    var sidebarVisible = true
     var published: [RegistryImage] = []
+    let deploy: (ContainerImage) -> Void
     let useInKit: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reference = ""
@@ -119,7 +131,7 @@ struct ContainerWorkspace: View {
                         HStack { ProgressView().controlSize(.small); Text(operation).lineLimit(1) }
                     }
                     if desk.page == .builds {
-                        ImageBuildHistory(desk: desk, query: search, preview: preview) { previous in
+                        ImageBuildHistory(desk: desk, query: search, preview: preview, deploy: deploy) { previous in
                             rebuild = previous
                             showBuilder = true
                         }
@@ -205,16 +217,20 @@ struct ContainerWorkspace: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Containers").font(.system(size: 26, weight: .bold, design: .rounded))
-                Text("\(desk.running) running  ·  \(desk.items.count) total  ·  Apple Containerization")
+                Text(desk.page.title).font(.system(size: 26, weight: .bold, design: .rounded))
+                Text(desk.page == .builds ? "Local images and build history" :
+                     desk.page == .images ? "Browse images and pull from a registry" :
+                     "\(desk.running) running  ·  \(desk.items.count) total  ·  Apple Containerization")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Picker("View", selection: $desk.page) {
-                Label("Workloads", systemImage: "cube").tag(ContainerDesk.Page.workloads)
-                Label("Images", systemImage: "shippingbox").tag(ContainerDesk.Page.images)
-                Label("Builds", systemImage: "hammer").tag(ContainerDesk.Page.builds)
-            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            if !sidebarVisible {
+                Picker("View", selection: $desk.page) {
+                    ForEach(ContainerDesk.Page.allCases, id: \.self) { page in
+                        Label(page.title, systemImage: page.icon).tag(page)
+                    }
+                }.labelsHidden().fixedSize()
+            }
         }
     }
 
@@ -323,6 +339,9 @@ struct ContainerWorkspace: View {
                     }
                     PlatformBadge(architecture: image.architecture, compact: true)
                     Menu {
+                        if image.reference.hasPrefix("localhost/kiln-build/") {
+                            Button("Deploy to Kubernetes…") { deploy(image) }
+                        }
                         Button("Copy image reference") { copy(image.reference) }
                         Button("Add to development kit…") {
                             useInKit(image.reference)

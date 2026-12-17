@@ -99,7 +99,7 @@ struct ProjectHub: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if page == "Data services" { ServiceCatalog() }
+                    if page == "Data services" { ServiceCatalog(preview: desk.preview) }
                     if page == "Resources" {
                         MemoryPanel(
                             overview: data,

@@ -78,7 +78,7 @@ struct KilnApp: App {
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                     .disabled(libraryActions == nil || store.isBusy)
                 Divider()
-                Button("Refresh library") { libraryActions?.refresh() }
+                Button("Refresh") { libraryActions?.refresh() }
                     .keyboardShortcut("r", modifiers: .command)
             }
             CommandGroup(after: .textEditing) {
@@ -188,6 +188,11 @@ struct LibraryView: View {
         _showGallery = State(initialValue: showGallery)
     }
     @State private var sidebarVisible = true
+    @State private var cloudRefresh = 0
+    @State private var cloudCreate = 0
+    @State private var selectedCluster = ""
+    @State private var pendingDeployment: ContainerImage?
+    private var cloudPage: Bool { filter == .ci && (ci.area == .kubernetes || ci.selection == "infrastructure") }
     @State private var filter: LibraryFilter = .all
     @State private var search = ""
     @State private var tab: DetailTab = .overview
@@ -341,6 +346,7 @@ struct LibraryView: View {
     }
 
     private var createTitle: String {
+        if cloudPage { return area == .kubernetes ? "New Cluster…" : "New Infrastructure Machine…" }
         if filter == .ci { return "Add Project…" }
         if filter == .containers { return containers.page == .builds ? "Build Image…" : "New Container…" }
         return "New Virtual Machine…"
@@ -352,7 +358,8 @@ struct LibraryView: View {
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
-            case "kubernetes": return "Find resources"
+            case "k8s-helm": return "Find releases"
+            case _ where area == .kubernetes: return "Find resources"
             case "infrastructure": return "Find a machine"
             case "migration", "stacks", "templates", "kits": return nil
             case "github": return "Search runner jobs"
@@ -438,11 +445,12 @@ struct LibraryView: View {
         .sheet(isPresented: $palette, onDismiss: { if filter != .ci { ci.releaseHistory() } }) { StudioPalette(desk: ci, workloads: paletteWorkloads, select: openPage)
             .task { if !previewContainers { await containers.refresh(); containers.library() } } }
         .focusedSceneValue(\.libraryActions, LibraryActions(
-            canCreate: ci.unsaved == nil && (filter != .ci || area == .projects)
+            canCreate: ci.unsaved == nil && (filter != .ci || area == .projects || cloudPage)
                 && (filter != .containers || (ContainerRuntime.problem == nil && (containers.page != .builds || !containers.building))),
             createTitle: createTitle, refresh: refreshLibrary,
             create: {
-                if filter == .ci {
+                if cloudPage { cloudCreate += 1 }
+                else if filter == .ci {
                     if ci.unsaved == nil { ci.add() }
                 }
                 else if filter == .containers && containers.page == .builds { containers.requestBuild() }
@@ -479,9 +487,9 @@ struct LibraryView: View {
                         if filter == .storage || filter == .images || filter == .containers || filter == .ci { openPage("vms") }
                         showGallery = true
                     } label: {
-                        Label("Library", systemImage: "chevron.backward")
+                        Label("VM Library", systemImage: filter == .ci || filter == .containers ? "desktopcomputer" : "chevron.backward")
                     }.labelStyle(.iconOnly).keyboardShortcut("0", modifiers: .command)
-                        .help("Back to library (⌘0)")
+                        .help(filter == .images && selectedImageID != "overview" ? "Image Library (⌘0)" : "VM Library (⌘0)")
                 } else {
                     Button { showGallery = false } label: {
                         Label("Show details", systemImage: "rectangle.split.2x1")
@@ -502,7 +510,7 @@ struct LibraryView: View {
                     Label("Kiln Guide", systemImage: "questionmark.circle")
                 }.help("Help for this screen")
                 Button(action: refreshLibrary) { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .help("Refresh library")
+                    .help(cloudPage ? "Refresh " + area.rawValue : "Refresh library")
                 if filter == .ci {
                     if ci.area == .projects { Button { ci.add() } label: { Label("Add Project", systemImage: "folder.badge.plus") }.labelStyle(.titleAndIcon) }
                 } else if filter == .containers {
@@ -522,6 +530,7 @@ struct LibraryView: View {
         }
         .task { if !previewContainers { await containers.refresh() } }
         .onChange(of: filter) { _ in selectVisibleItem() }
+        .onChange(of: area) { if $0 != .kubernetes { pendingDeployment = nil } }
         .onChange(of: containers.page) { page in
             if filter == .containers { search = containers.consumeSearch(for: page) }
         }
@@ -696,13 +705,11 @@ struct LibraryView: View {
                 Text(filter == .ci ? area.rawValue : filter == .containers ? "Containers" : filter == .images ? "Images" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if filter == .ci {
-                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
+                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.area != .kubernetes, ci.selection != nil, !ci.agentSelected, !["mcp","security"].contains(ci.selection ?? "") {
                         Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
                     }
                 } else if filter == .containers {
-                    if containers.page == .builds {
-                        Button("Workloads") { containers.page = .workloads }.font(.caption)
-                    } else {
+                    if containers.page != .builds {
                         Button("New…") { containers.new(ContainerRecipe.custom.spec) }.font(.caption)
                             .disabled(!previewContainers && ContainerRuntime.problem != nil)
                     }
@@ -715,7 +722,7 @@ struct LibraryView: View {
             if filter == .ci {
                 StudioSidebar(desk: ci, area: area, open: openPage)
             } else if filter == .containers {
-                ContainerSidebar(desk: containers, search: search, preview: previewContainers)
+                ContainerSidebar(desk: containers, search: search, open: openPage)
             } else if filter == .images {
                 let shelf = imageShelf
                 Menu {
@@ -790,8 +797,13 @@ struct LibraryView: View {
             }
             Divider()
             HStack {
-                Button { showAdvanced = true } label: { Label("Tart commands", systemImage: "terminal") }
-                    .buttonStyle(.plain)
+                if area == .machines {
+                    Button { showAdvanced = true } label: { Label("Tart commands", systemImage: "terminal") }
+                        .buttonStyle(.plain)
+                } else {
+                    Button { showGuide = true } label: { Label("Kiln Guide", systemImage: "book") }
+                        .buttonStyle(.plain).help("Help for this screen (⌘?)")
+                }
                 Spacer()
                 Text(resources.version)
                     .font(.caption).foregroundStyle(.secondary)
@@ -823,12 +835,16 @@ struct LibraryView: View {
         let filteredMachines = self.filteredMachines
         if filter == .storage {
             StorageDashboard(center:store.storage,query:search,open:openPage,cacheTools:{ showImageTools = true })
-        } else if filter == .ci, ci.selection == "kubernetes" || ci.selection == "infrastructure" {
-            CloudDesk(manage:ci.selection=="infrastructure",search:search,open:openPage).id(ci.selection)
+        } else if cloudPage {
+            // Switching Kubernetes resources keeps the current cluster and namespace.
+            CloudDesk(manage: area == .manage, search: search, route: ci.selection ?? "kubernetes",
+                      refreshRequest: cloudRefresh, createRequest: cloudCreate, pendingBuild: $pendingDeployment,
+                      selected: $selectedCluster, preview: ci.preview, sample: ci.previewCluster, open: openPage).id(area)
         } else if filter == .ci, ci.selection == "migration" {
             MigrationDesk(open:openPage)
         } else if filter == .ci, ci.selection == "live" {
-            LiveWorkloads(store: store, containers: containers, desk: ci, query: search, open: openPage)
+            LiveWorkloads(store: store, containers: containers, desk: ci, query: search,
+                          refreshRequest: cloudRefresh, selectedCluster: $selectedCluster, open: openPage)
         } else if filter == .ci, ci.selection == "network" {
             NetworkPanel(store: store, containers: containers, desk: ci, query: search, openVM: { vm in
                 openPage("vms")
@@ -841,7 +857,10 @@ struct LibraryView: View {
         } else if filter == .ci {
             CIWorkspace(desk: ci, query: search)
         } else if filter == .containers {
-            ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, published: store.registryContainers) { image in
+            ContainerWorkspace(desk: containers, search: search, preview: previewContainers, sampleLog: sampleLog, sidebarVisible: sidebarVisible, published: store.registryContainers, deploy: { image in
+                pendingDeployment = image
+                openPage("kubernetes")
+            }) { image in
                 ci.pendingImage = image
                 openPage("kits")
             }
@@ -907,7 +926,7 @@ struct LibraryView: View {
     }
 
     private func navigate(_ destination: StudioArea) {
-        openPage(destination == .projects ? "runs" : destination.first)
+        openPage(destination.first)
     }
 
     private func openPage(_ page: String) {
@@ -971,8 +990,10 @@ struct LibraryView: View {
     }
 
     private func refreshLibrary() {
-        if filter == .storage { store.storage.scan(store); store.refresh() }
+        if cloudPage { cloudRefresh += 1 }
+        else if filter == .storage { store.storage.scan(store); store.refresh() }
         else if filter == .ci {
+            if ci.selection == "live" { cloudRefresh += 1; return }
             if ci.selection == "network" {
                 store.refreshLocalState()
                 store.refreshRegistryRuntime()
