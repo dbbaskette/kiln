@@ -3,10 +3,12 @@ import SwiftUI
 
 enum ContainerRuntime {
     static var executable: URL {
-        if let helper = ProcessInfo.processInfo.environment["TART_CONTAINER_HELPER"] {
+        let environment = ProcessInfo.processInfo.environment
+        if let helper = [environment["KILN_CONTAINER_HELPER"], environment["TART_CONTAINER_HELPER"]]
+            .compactMap({ $0 }).first(where: { !$0.isEmpty }) {
             return URL(fileURLWithPath: helper)
         }
-        return Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/TartContainers")
+        return Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/KilnContainers")
     }
 
     static var problem: String? {
@@ -37,7 +39,7 @@ enum ContainerRuntime {
     }
 
     static func approveSecret(_ id: UUID) throws {
-        guard executable == Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/TartContainers") else {
+        guard executable == Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/KilnContainers") else {
             throw ContainerIssue("Use the bundled container runtime for Keychain approval.")
         }
         _ = try output(["authorize-secret", id.uuidString])
@@ -163,7 +165,27 @@ final class ContainerDesk: ObservableObject {
     @Published var images: [ContainerImage] = []
     @Published var selection: UUID?
     @Published var editor: ContainerSpec?
-    enum Page: String { case workloads, images, builds }
+    enum Page: String {
+        case workloads = "containers", images = "catalog", builds
+        var route: String { rawValue }
+    }
+    @Published var historyRevision = 0
+    @Published var buildRequest = 0
+    func requestBuild() {
+        guard !building, page == .builds else { return }
+        buildRequest += 1
+    }
+    // Page changes clear the previous view's query. Preserve an explicit palette selection once.
+    private var pendingDigest: String?
+    func revealImage(digest: String) -> String {
+        pendingDigest = page == .images ? nil : digest
+        page = .images
+        return digest
+    }
+    func consumeSearch(for page: Page) -> String {
+        defer { pendingDigest = nil }
+        return page == .images ? pendingDigest ?? "" : ""
+    }
     @Published var page = Page.workloads
     var showImages: Bool {
         get { page == .images }

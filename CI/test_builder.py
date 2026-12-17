@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import builder
 import builder_setup
-import tart_ci as ci
+import kiln_ci as ci
 import test_local
 
 

@@ -11,6 +11,10 @@ struct ImageBuildRecord: Decodable, Identifiable {
   let memory, cpus, disk, imageFindings: Int?
   let scan, cleaned, cacheHit: Bool?
   var active: Bool { ["Running", "Queued", "Cleaning"].contains(status) }
+  func matches(_ query: String) -> Bool {
+    [title, subtitle, status, id, commit ?? "", image ?? "", manifest ?? ""]
+      .joined(separator: " ").containsSearchTerms(query)
+  }
   var title: String { tag ?? image?.components(separatedBy: "/").last ?? name }
   var tint: Color {
     if active { return LibraryTheme.violet }
@@ -34,6 +38,7 @@ struct ImageBuildRecord: Decodable, Identifiable {
 struct ImageBuildHistory: View {
   @ObservedObject var desk: ContainerDesk
   let query: String
+  var preview = false
   let create: (ImageBuildRecord?) -> Void
   @Environment(\.scenePhase) private var scenePhase
   @State private var records: [ImageBuildRecord] = []
@@ -50,7 +55,7 @@ struct ImageBuildHistory: View {
       (filter == 0 || (filter == 1 && row.active)
         || (filter == 2 && !row.active && (row.status != "Passed" || (row.imageFindings ?? 0) > 0)))
         && (query.isEmpty
-          || (row.title + " " + row.subtitle + " " + row.status).containsSearchTerms(query))
+          || row.matches(query))
     }
   }
   private var focus: ImageBuildRecord? { visible.first { $0.id == selected } ?? visible.first }
@@ -62,11 +67,10 @@ struct ImageBuildHistory: View {
           colors: [.black.opacity(0.05), .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
         HStack(alignment: .bottom) {
           VStack(alignment: .leading, spacing: 6) {
-            Label("IMAGE BUILDER", systemImage: "hammer.fill").font(.caption.bold()).tracking(1)
             Text(
               records.isEmpty
                 ? "Build on your Mac"
-                : "\(records.filter(\.active).count) active  ·  \(records.count) recent"
+                : "Image builds · \(records.filter(\.active).count) active"
             )
             .font(.system(size: 24, weight: .bold, design: .rounded))
             Text(desk.buildMessage ?? "Dockerfile, Compose or Bash in a disposable Linux VM.")
@@ -77,11 +81,11 @@ struct ImageBuildHistory: View {
             create(nil)
           } label: {
             Label("Build Image…", systemImage: "plus")
-          }.buttonStyle(LibraryPrimaryButtonStyle()).disabled(desk.building)
+          }.buttonStyle(CIActionStyle()).disabled(desk.building)
         }.padding(20)
       }.frame(height: 154).clipShape(RoundedRectangle(cornerRadius: 20))
       HStack {
-        Text("Build history").font(.title3.bold())
+        Text("Build history · \(visible.count)").font(.title3.bold())
         Spacer()
         Picker("Show", selection: $filter) {
           Text("All").tag(0)
@@ -125,13 +129,7 @@ struct ImageBuildHistory: View {
               }.padding(12).background(
                 row.id == item.id ? LibraryTheme.berry.opacity(0.1) : Color.primary.opacity(0.035),
                 in: RoundedRectangle(cornerRadius: 13))
-            }.buttonStyle(.plain)
-          }
-          if records.count == limit && limit < 500 {
-            Button("Show more") {
-              limit += 50
-              refresh += 1
-            }
+            }.buttonStyle(.plain).accessibilityAddTraits(row.id == item.id ? .isSelected : [])
           }
         }
       } else {
@@ -142,8 +140,15 @@ struct ImageBuildHistory: View {
         )
         .padding(18).modifier(LibraryGlassSurface())
       }
+      if records.count == limit && limit < 500 {
+        Button("Load older builds") {
+          limit += 50
+          refresh += 1
+        }
+      }
     }
-    .task(id: "\(refresh)-\(desk.building)-\(scenePhase == .active)") {
+    .task(id: "\(refresh)-\(desk.historyRevision)-\(desk.building)-\(scenePhase == .active)") {
+      guard !preview else { return }
       repeat {
         if scenePhase == .active {
           do {
@@ -217,6 +222,7 @@ struct ImageBuildHistory: View {
       Text(item.subtitle).foregroundStyle(.secondary)
       HStack(spacing: 14) {
         Label(item.elapsed, systemImage: "timer")
+        Text(item.id.prefix(8)).textSelection(.enabled).help(item.id)
         if let bytes = item.imageBytes {
           Label(
             ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file),
@@ -284,7 +290,7 @@ struct ImageBuildHistory: View {
       }
       DisclosureGroup("Build log") {
         ScrollView {
-          Text(log.isEmpty ? "Waiting for output…" : log).font(.caption.monospaced()).textSelection(
+          Text(log.isEmpty ? (item.active ? "Waiting for output…" : "No retained log for this build.") : log).font(.caption.monospaced()).textSelection(
             .enabled
           )
           .frame(maxWidth: .infinity, alignment: .leading)

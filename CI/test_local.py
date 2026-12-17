@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-import tart_ci as ci
+import kiln_ci as ci
 
 
 class LocalTests(unittest.TestCase):
@@ -116,13 +116,20 @@ class LocalTests(unittest.TestCase):
         self.assertFalse(ci.PLIST.exists())
 
     def test_yaml_and_stored_plan_by_path(self):
-        config = self.repo / ".tart-ci.yml"
+        config = self.repo / ".kiln-ci.yml"
         config.write_text("steps:\n  - name: Verify\n    image: alpine:3.22\n    run: echo test\n")
         ci.dispatch("add", str(self.repo), "quick")
         config.write_text("steps: []")
         self.assertEqual(ci.dispatch("plan", str(self.repo), "quick")[0]["name"], "Verify")
         with self.assertRaises(ci.Issue):
             ci.detect(self.repo)
+
+    def test_only_legacy_settings_fall_back_and_kiln_overrides_win(self):
+        for key in ("HOME", "BASE", "SUITE"):
+            with patch.dict("os.environ", {"TART_CI_" + key: "legacy"}, clear=True):
+                self.assertEqual(ci.ci_setting(key), "legacy")
+                with patch.dict("os.environ", {"KILN_CI_" + key: "new"}):
+                    self.assertEqual(ci.ci_setting(key), "new")
 
     def test_plan_order_and_scan_gate(self):
         mac = dict(name="Install", when="full", platform="macos", guest="scripts/ci/guest-test.sh")

@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 import test_local
-import tart_ci as ci
+import kiln_ci as ci
 import verify
 
 

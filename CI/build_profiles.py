@@ -13,7 +13,7 @@ import subprocess as sp
 import tempfile
 from urllib.parse import urlsplit
 
-import tart_ci as ci
+import kiln_ci as ci
 
 FILE = "kiln.build.yaml"
 DEFAULT = dict(

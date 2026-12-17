@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 import shlex
-import tart_ci as ci
+import kiln_ci as ci
 
 FILES = (
     "compose.yaml",

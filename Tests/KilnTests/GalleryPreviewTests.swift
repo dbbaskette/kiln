@@ -38,7 +38,8 @@ final class GalleryPreviewTests: XCTestCase {
         let routes: [(String, StudioArea)] = [
             ("vms", .machines), ("images", .machines), ("clones", .machines),
             ("favorites", .machines), ("running", .machines), ("storage", .machines),
-            ("containers", .containers), ("runs", .projects), ("skills", .agents),
+            ("containers", .containers), ("builds", .containers), ("catalog", .containers),
+            ("runs", .projects), ("skills", .agents),
             ("Environments", .develop), ("verify", .quality), ("Resources", .manage),
             ("stacks", .stacks), ("vms", .machines)
         ]
@@ -191,6 +192,10 @@ final class GalleryPreviewTests: XCTestCase {
         store.selectedID = vms[3].id
         store.preferences.machines[names[4]]?.cloneSource = names[1]
         if ProcessInfo.processInfo.environment["KILN_GOLDEN_PREVIEW"] != nil { return }
+        let walkthrough = StudioGuide(resources: resources, initial: "runs", navigate: { _ in })
+            .background(LibraryBackdrop())
+        try await render(walkthrough, size: CGSize(width: 808,height: 552), dark: false,
+                         output: file.appendingPathExtension("guide-ci.png"))
         let guide = StudioGuide(resources: resources, navigate: { _ in }).background(LibraryBackdrop())
         try await render(guide, size: NSHostingView(rootView: guide).fittingSize, dark: true,
                          output: file.appendingPathExtension("studio.png"))
@@ -201,6 +206,11 @@ final class GalleryPreviewTests: XCTestCase {
             CIProject(id: $0, name: $0, path: "/Users/demo/Projects/" + $0, text: ciConfig)
         }
         ci.snapshot.projects = projects
+        ci.select("runs")
+        let firstCI = LibraryView(resources: resources, previewCI: ci).environmentObject(store)
+            .defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width: 960,height: 640)
+        try await render(firstCI, size: CGSize(width: 960,height: 640), dark: false,
+                         output: file.appendingPathExtension("first-ci.png"))
         let checks = [CIStep(name: "Trivy security scan", platform: "arm64", status: "Passed", findings: 0),
                       CIStep(name: "Unit tests", platform: "arm64", status: "Passed", cache: "Reused"),
                       CIStep(name: "Redis integration", platform: "amd64", status: "Passed"),
@@ -387,13 +397,27 @@ final class GalleryPreviewTests: XCTestCase {
                 .frame(width:size.width,height:size.height)
             try await render(panel,size:size,dark:narrow,output:file.appendingPathExtension(narrow ? "ports-dark.png":"ports.png"))
         }
+        ci.select("live")
+        let live = LibraryView(resources: resources, previewContainers: desk, previewCI: ci)
+            .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width: 960,height: 640)
+        try await render(live, size: CGSize(width: 960,height: 640), dark: true, output: file.appendingPathExtension("live.png"))
         ci.snapshot.runs.removeFirst()
+        desk.page = .builds
+        let builds = LibraryView(resources: resources, previewContainers: desk)
+            .environmentObject(store).defaultAppStorage(defaults).tint(LibraryTheme.berry).frame(width: 960,height: 640)
+        try await render(builds, size: CGSize(width: 960,height: 640), dark: true, output: file.appendingPathExtension("builds.png"))
+        for section in 0...3 {
+            let builder = ImageBuilderSheet(desk: desk, previous: nil, previewSection: section)
+                .background(LibraryBackdrop()).tint(LibraryTheme.berry)
+            try await render(builder, size: CGSize(width: 640,height: 580), dark: section % 2 == 1,
+                             output: file.appendingPathExtension("builder-\(section).png"))
+        }
         var intel = ContainerRecipe.shell.spec
         intel.architecture = .amd64
         intel.name = "intel-shell"
         let editor = ContainerEditor(desk: desk, initial: intel).tint(LibraryTheme.berry)
         try await render(editor, size: CGSize(width: 630, height: 570), dark: false, output: file.appendingPathExtension("container-editor.png"))
-        let prepared = try ArtworkLibrary.prepare(project.appendingPathComponent("Resources/TartMascot.png"))
+        let prepared = try ArtworkLibrary.prepare(project.appendingPathComponent("Resources/KilnMascot.png"))
         store.preferences = try store.artworkLibrary.replacing(name: names[0], in: store.preferences,
             choice: .custom, image: prepared, fit: true, save: { _ in })
         for (name, dark) in [("artwork", false), ("artwork-dark", true)] {

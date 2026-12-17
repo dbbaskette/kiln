@@ -7,7 +7,7 @@ import math
 import time
 from urllib.parse import quote
 
-import tart_ci as ci
+import kiln_ci as ci
 
 CACHE_ID = "0" * 32
 FIELDS = ("rule", "severity", "target", "package", "installed", "fixed")

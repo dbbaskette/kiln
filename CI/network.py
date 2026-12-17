@@ -14,7 +14,7 @@ import subprocess as sp
 import threading
 import time
 
-import tart_ci as ci
+import kiln_ci as ci
 
 
 class Route(BaseHTTPRequestHandler):

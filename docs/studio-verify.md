@@ -28,7 +28,7 @@ Select **Settings** for global defaults or an independent project policy. Choose
 [Connect the skills](agent-workspaces.md#set-up-once). Try `$kiln-review --reviewer same --focus correctness,security Check cancellation during export` or `/kiln-verify --no-agent`. Both commands accept `--author`, `--reviewer`, `--depth` and `--focus`. Supply a base when reviewing commits. The CLI can use a saved project or detect checks from a trusted checkout. A review alone can run without a pipeline.
 
 ```sh
-ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
+ci="/Applications/Kiln.app/Contents/Resources/CI/kiln_ci.py"
 "$ci" verify-policy "$PWD"
 echo '{"author":"human","options":{"reviewer":"none"}}' | "$ci" verify "$PWD"
 echo '{"author":"codex","reviewOnly":true,"options":{"reviewer":"same"}}' | "$ci" verify "$PWD"

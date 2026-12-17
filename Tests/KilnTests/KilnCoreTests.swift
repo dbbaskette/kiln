@@ -1,7 +1,7 @@
 import XCTest
 @testable import Kiln
 
-final class TartCoreTests: XCTestCase {
+final class KilnCoreTests: XCTestCase {
     func testArgumentTokenizerPreservesSpacesWithoutShellExpansion() throws {
         XCTAssertEqual(
             try ArgumentTokenizer.parse("tart run --dir 'sources:/Users/me/My Project:ro' vm"),

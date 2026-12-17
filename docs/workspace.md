@@ -1,4 +1,6 @@
-# Kiln user guide
+# Kiln workspace reference
+
+[Getting started with Kiln](getting-started.md) has task walkthroughs for every workspace. Open **Help → Kiln Guide** in the current app to find the same instructions offline.
 
 ## Find your tools
 
@@ -7,9 +9,9 @@ Press **⌘K** to jump to a VM, container, VM image, repository, recent run or t
 | Shortcut | Area | What lives here |
 | --- | --- | --- |
 | ⌃⌘1 | VMs | Local machines, clone families, favorites, VM images and registry |
-| ⌃⌘2 | Containers | Linux workloads, terminals, logs and images |
+| ⌃⌘2 | Containers | Linux workloads, terminals, logs, images and [Builds](image-builder.md) |
 | ⌃⌘3 | Projects | Local CI, repositories, dashboard, checkpoints, artifacts and GitHub runner |
-| ⌃⌘4 | Agents | Codex, Claude Code, workspace activity and [MCP tools](developer-lab.md#give-a-workload-a-small-set-of-tools) |
+| ⌃⌘4 | Agents | Codex, Claude Code, workspace activity, Skill Library and [MCP tools](developer-lab.md#give-a-workload-a-small-set-of-tools) |
 | ⌃⌘5 | Develop | Environments, data services, [Observe, Detective, Mock and Gateway](developer-lab.md) |
 | ⌃⌘6 | Quality | Kiln Verify, Security, Performance and Dependencies |
 | ⌃⌘7 | Manage | What’s Running, Resources, Network & Ports, Kiln Secrets and Package Library |

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import guest_storage
 import storage as disk
-import tart_ci as ci
+import kiln_ci as ci
 
 
 class StorageTests(unittest.TestCase):

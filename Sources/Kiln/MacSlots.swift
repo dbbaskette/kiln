@@ -48,7 +48,7 @@ struct MacOccupancy: Equatable {
         let suite = name.replacingOccurrences(of: #"-test-\d{14}-\d+-[a-f0-9]{8}$"#, with: "", options: .regularExpression)
         let components = suite.split(separator: "-")
         let prefix: String?
-        if suite.range(of: #"^tart-ci-[0-9a-f]{10}$"#, options: .regularExpression) != nil {
+        if suite.range(of: #"^(?:kiln|tart)-ci-[0-9a-f]{10}$"#, options: .regularExpression) != nil {
             prefix = components.last.map(String.init)
         } else if suite.range(of: #"^kiln-[0-9a-f]{32}-[0-9a-f]{8}$"#, options: .regularExpression) != nil {
             prefix = String(components[1])

@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discovery  # noqa: E402
 import hub  # noqa: E402
-import tart_ci as ci  # noqa: E402
+import kiln_ci as ci  # noqa: E402
 
 MODES = ("local", "hybrid", "isolated")
 CLIENTS = {"codex": "Codex", "claude": "Claude Code"}
@@ -49,8 +49,8 @@ def client_env():
     env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL") if k in os.environ}
     env["PATH"] = ci.environment()["PATH"] + ":" + str(ci.HOME / ".local/bin")
     env["TERM"] = "dumb"
-    if "TART_CI_HOME" in os.environ:
-        env["TART_CI_HOME"] = str(ci.ROOT)
+    if ci.ci_setting("HOME"):
+        env["KILN_CI_HOME"] = str(ci.ROOT)
     return env
 
 

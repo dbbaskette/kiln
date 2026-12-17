@@ -13,11 +13,7 @@ func deliverBuildSecrets(run: String, vm: String) throws {
   let home = FileManager.default.homeDirectoryForCurrentUser
   let support = home.appendingPathComponent("Library/Application Support/Tart Library")
   let denied = ContainerIssue("Build secrets require a live local build with an authorized clone.")
-  guard run.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
-    vm.hasPrefix("tart-ci-" + run.prefix(10) + "-test-"),
-    vm.range(
-      of: #"\Atart-ci-[a-f0-9]{10}-test-[0-9]+-[0-9]+-[a-f0-9]{8}\z"#, options: .regularExpression)
-      != nil,
+  guard BuildWorker.matches(vm, run: run),
     ProcessInfo.processInfo.environment["TART_HOME"] == nil,
     paths.root.path == support.appendingPathComponent("Containers").path
   else { throw denied }

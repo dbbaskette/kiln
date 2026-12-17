@@ -21,6 +21,48 @@ final class VerifyTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(StudioMemory.footprintMiB), 0)
     }
 
+    func testAllScreensHaveInstructionsAndSafeDestinations() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/getting-started.md")
+        let topics = GuideTopic.parse(try String(contentsOf: url, encoding: .utf8))
+        XCTAssertEqual(Set(topics.map(\.id)).count, topics.count)
+        XCTAssertEqual(Set(topics.compactMap { $0.tool?.id }), Set(StudioTool.all.map(\.id)))
+        for topic in topics {
+            XCTAssertFalse(topic.purpose.isEmpty, topic.title)
+            XCTAssertGreaterThanOrEqual(topic.steps.count, 2, topic.title)
+            XCTAssertFalse(topic.check.isEmpty, topic.title)
+            if let route = topic.destination {
+                XCTAssertTrue(route == "activity" || StudioTool.find(route) != nil, topic.title)
+            }
+        }
+        XCTAssertTrue(try XCTUnwrap(topics.first { $0.id == "runs" }).matches("CI quick test"))
+        XCTAssertTrue(try XCTUnwrap(topics.first { $0.id == "builds" }).matches("dockerfile profile"))
+    }
+
+    @MainActor
+    func testHelpUsesTheActivePageAndContainerDeepLinksKeepTheSelection() {
+        let desk = CIDesk()
+        desk.snapshot.projects = [CIProject(id: "repo", name: "App", path: "/tmp/app", text: "{}")]
+        for page in ["runs", "repo", "Detective", "Gateway", "Mock", "Observe", "github", "Dashboard", "Artifacts"] {
+            desk.select(page)
+            XCTAssertEqual(desk.guideTopic, page == "repo" ? "runs" : page)
+        }
+        let containers = ContainerDesk()
+        XCTAssertEqual(containers.page.route, "containers")
+        containers.requestBuild()
+        XCTAssertEqual(containers.buildRequest, 0)
+        containers.page = .builds
+        containers.requestBuild()
+        XCTAssertEqual(containers.buildRequest, 1)
+        XCTAssertEqual(containers.revealImage(digest: "sha256:abc"), "sha256:abc")
+        XCTAssertEqual(containers.page.route, "catalog")
+        XCTAssertEqual(containers.consumeSearch(for: .images), "sha256:abc")
+        XCTAssertEqual(containers.consumeSearch(for: .images), "")
+        XCTAssertEqual(containers.revealImage(digest: "sha256:def"), "sha256:def")
+        XCTAssertEqual(containers.consumeSearch(for: .workloads), "")
+    }
+
     func testEveryToolHasOneReachableArea() throws {
         XCTAssertEqual(Set(StudioTool.all.map(\.id)).count, StudioTool.all.count)
         for area in StudioArea.allCases {

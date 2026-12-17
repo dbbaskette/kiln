@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""On-demand Tart CI. Default invocation validates and prints a plan only."""
+"""On-demand Kiln CI. Default invocation validates and prints a plan only."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import fcntl

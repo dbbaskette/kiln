@@ -14,7 +14,7 @@ Use one local development credential in several trusted workloads. Kiln saves it
    ```
 
 3. In **Secrets**, choose **Attach → demo/password**. Use `PASSWORD` as the key and **File** for delivery. Confirm **Grant Container access** for this container. A grant takes effect immediately, even if you later cancel the editor.
-4. Start the container. If macOS prompts you, verify the requesting helper is TartContainers. Look for “Password file is ready” in Logs. The test exits without printing the password.
+4. Start the container. If macOS prompts you, verify the requesting helper is KilnContainers. Look for “Password file is ready” in Logs. The test exits without printing the password.
 5. Return to **Kiln Secrets** and select the item to see its use count and latest access. Revoke access and start the same container again to see the denial. Delete the demo item and container when finished.
 
 ## Move off a .env file
@@ -36,7 +36,7 @@ File delivery uses standard input during startup. The file belongs to the initia
 
 Choose **Manage** to grant access for each purpose. **Development** covers the project’s environment application. **Local CI** covers its ordinary Linux checks. **Agent CI** covers managed agent checks, including Hybrid. Giving an agent permission to run a check with a credential means the code it runs can access that credential. The host agent does not receive it directly from the vault. These grants apply to the project path and purpose across future code and configuration changes. Use only trusted projects, images and branches.
 
-The Linux pipeline editor offers **Secrets** per step. Or use a mapping under a Linux step in `.tart-ci.yml`. Save or refresh the registered pipeline after changing it.
+The Linux pipeline editor offers **Secrets** per step. Or use a mapping under a Linux step in `.kiln-ci.yml`. Save or refresh the registered pipeline after changing it.
 
 ```yaml
 steps:

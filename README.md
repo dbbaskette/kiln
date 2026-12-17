@@ -156,11 +156,22 @@ Choose **Stacks → Templates → Integration check** for a first run without a 
 
 ## Get started
 
+**[Choose your first task →](docs/getting-started.md)** The new **Help → Kiln Guide** opens on the tool you’re using. Search by task, follow the steps offline, then jump to the screen. These walkthroughs cover the current source build. The [38-page user manual](output/pdf/Kiln-User-Guide.pdf) covers the source build. The older 2.7 installer predates Builds, the expanded guide and the new pipeline filename.
+
+| Try this | Follow it through |
+| --- | --- |
+| [Run a local check](docs/getting-started.md#local-ci) | Add a checkout, test its README and find the report in Artifacts. GitHub can stay off. |
+| [Make a clean test Mac](docs/getting-started.md#image-library) | Protect a base, check CI readiness and start an independent clone. |
+| [Serve a site](docs/getting-started.md#containers) | Start a web server, open its port, follow a request and stop the guest. |
+| [Build a project image](docs/getting-started.md#builds) | Save a build profile, scan the result and run a local version. |
+| [Work from chat](docs/getting-started.md#agent-workspaces) | Connect a client, choose a workspace and follow the run ID. |
+| [Reproduce an API failure](docs/getting-started.md#mock) | Return a simulated 503 and compare the retry in Observe. |
+
 **VM tools** · Create independent APFS clones by default, [convert an existing Linked Clone](docs/storage.md#convert-a-linked-clone) without losing its changes and [repair clipboard sharing](docs/connections-and-guest-login.md#clipboard).
 
 **New in 2.7** · [Check a Golden Image for CI](docs/ci-images.md), run jobs in Linux VMs and [browse your build outputs](docs/guide.md#find-a-build-output).
 
-**[Download Kiln 2.7.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.7.0)** · [Installer (.dmg)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.dmg) · [User guide (.pdf)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-User-Guide.pdf) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/SHA256SUMS)
+**[Download Kiln 2.7.0 for Apple silicon](https://github.com/dbbaskette/kiln/releases/tag/v2.7.0)** · [Installer (.dmg)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.dmg) · [2.7 guide (.pdf)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-User-Guide.pdf) · [App bundle (.zip)](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/Kiln-2.7.0-arm64.zip) · [SHA-256 checksums](https://github.com/dbbaskette/kiln/releases/download/v2.7.0/SHA256SUMS)
 
 Finish active jobs and quit Kiln before upgrading. Open the disk image and drag Kiln to Applications, replacing the existing app. The disk image also includes the 55-page guide.
 
@@ -422,7 +433,7 @@ Choose a Linux container for fast checks, a Linux VM for system services, or a m
 <details>
 <summary><strong>Try a two-step pipeline for a Node project</strong></summary>
 
-Save this as <code>.tart-ci.yml</code> in a project with a lockfile, a test script and a build script. Review it when you add the project. For a project you already registered, reimport the configuration from its menu.
+Save this as <code>.kiln-ci.yml</code> in a project with a lockfile, a test script and a build script. Review it when you add the project. For a project you already registered, reimport the configuration from its menu.
 
 ```yaml
 steps:
@@ -439,10 +450,10 @@ steps:
 Quick Test runs the first step on ARM64. Full CI also builds on Linux AMD64 through Rosetta. To preview the saved plan and run a quick check from the project root, use the bundled CLI.
 
 ```sh
-ci="/Applications/Kiln.app/Contents/Resources/CI/tart_ci.py"
-"$ci" plan "$PWD" full
-"$ci" run "$PWD" quick
-"$ci" latest "$PWD"
+export PATH="/Applications/Kiln.app/Contents/Resources/CI:$PATH"
+kiln --json ci plan --mode full
+kiln ci run --mode quick
+kiln ci latest
 ```
 
 </details>
@@ -451,7 +462,7 @@ Local CI uses Xcode’s Python 3 and system Ruby for YAML. Linux containers use 
 
 The optional [GitHub runner](docs/runner.md) handles approved Actions jobs on demand. It holds zero worker VMs while idle. A local run leaves GitHub’s required checks unchanged.
 
-[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.tart-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/kiln/SKILL.md)
+[Build a pipeline](docs/local-ci.md) · [See this repository’s checks](.kiln-ci.yml) · [Configure Trivy](docs/local-ci.md#trivy) · [Read the assistant skill](skills/kiln/SKILL.md)
 
 ## Agent workspaces
 
@@ -486,7 +497,7 @@ $kiln-hybrid Fix the crash when importing an empty CSV. Add a regression test.
 
 1. [Install Kiln](#get-started), then sign in to [Claude Code](https://code.claude.com/docs/en/overview) or [Codex CLI](https://developers.openai.com/codex/cli/) with `claude auth login` or `codex login`.
 2. In **Agents → Agent workspaces**, select the client and choose **Connect**. This installs personal skills and registers the local server. [Terminal setup](docs/agent-workspaces.md#set-up-once) works too.
-3. Start a fresh chat in a trusted Git checkout with at least one commit. Kiln reads `.tart-ci.yml` or detects tests on the first run. Existing projects keep their saved settings. Include the details in your command because the worker receives the task text only.
+3. Start a fresh chat in a trusted Git checkout with at least one commit. Kiln reads `.kiln-ci.yml` or detects tests on the first run. Existing projects keep their saved settings. Include the details in your command because the worker receives the task text only.
 
 Ask your assistant to check or cancel a run by ID, even after reopening the chat in the same client and project. For an isolated change, open **Workspace activity → Review changes** to apply or discard the patch.
 
@@ -662,7 +673,7 @@ Local servers run as your Mac user. Remote calls can send data off your Mac. Con
 
 1. Let active runs finish and quit Tart Studio or Tart Library. Move **Kiln.app** to Applications and open it. Only run one version at a time.
 2. In **Agent workspaces**, choose **Connect** for each assistant and open a fresh chat. Try `$kiln-hybrid` in Codex or `/kiln-hybrid` in Claude Code. Kiln keeps the `tart-workspaces` server name and skips customized legacy shortcuts.
-3. Update scripts to use `/Applications/Kiln.app`. Old `tart-studio://open/` links still work. Put new environment definitions in `.kiln.yml`. Kiln reads `.tart-studio.yml` when the new file is absent. CI pipelines still use `.tart-ci.yml`.
+3. Update scripts to use `/Applications/Kiln.app`. Old `tart-studio://open/` links still work. Put new environment definitions in `.kiln.yml`. Kiln reads `.tart-studio.yml` when the new file is absent. Use [`.kiln-ci.yml` for CI pipelines](docs/local-ci.md#pipeline-files-and-upgrades). Kiln still reads `.tart-ci.yml` if the new file is absent. Saved plans keep their settings.
 4. For older clones, run `git remote set-url origin https://github.com/dbbaskette/kiln.git`.
 
 Kiln keeps the original preferences, Keychain service, container disks and CI history in place. Leave the existing **Tart Library** support folder and registry images where they are. macOS may ask you to reapprove Accessibility for [guest sign-in](docs/connections-and-guest-login.md).
@@ -673,7 +684,7 @@ Kiln keeps the original preferences, Keychain service, container disks and CI hi
 <summary><strong>Keyboard shortcuts and files</strong></summary>
 
 <p align="center">
-  <img src="docs/images/studio-guide.png" width="518" alt="The Kiln Guide with the eight destinations and their keyboard shortcuts">
+  <img src="docs/images/studio-guide.png" width="518" alt="The searchable Kiln Guide open to the Local CI walkthrough">
 </p>
 
 | Shortcut | Action |

@@ -16,7 +16,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import shared
-import tart_ci as ci
+import kiln_ci as ci
 
 LIMIT = 262144
 VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")

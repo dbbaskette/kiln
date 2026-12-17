@@ -225,7 +225,15 @@ final class StorePipelineTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try JSONEncoder().encode(["id":id,"name":"Notes"]).write(to: dir.appendingPathComponent("run.json"))
         XCTAssertEqual(MacOccupancy.owner("kiln-" + id + "-12345678", runs: home), "Notes · Kiln")
-        XCTAssertEqual(MacOccupancy.owner("tart-ci-cccccccccc-test-20261214202010-88197-a9e2a175", runs: home), "Notes · Kiln")
+        for prefix in ["kiln-ci-", "tart-ci-"] {
+            let vm = prefix + "cccccccccc-test-20261214202010-88197-a9e2a175"
+            XCTAssertEqual(MacOccupancy.owner(vm, runs: home), "Notes · Kiln")
+            XCTAssertTrue(BuildWorker.matches(vm, run: id))
+            XCTAssertFalse(BuildWorker.matches(vm, run: String(repeating: "d", count: 32)))
+            XCTAssertFalse(BuildWorker.matches(vm, run: "cccccccccc"))
+            XCTAssertFalse(BuildWorker.matches(vm + "/other", run: id))
+            XCTAssertFalse(BuildWorker.matches(vm + "\n", run: id))
+        }
     }
 
     func testPromotionConfirmsMediaAndPreservesInstallerAndLaunchOptions() async throws {

@@ -13,7 +13,7 @@ import uuid
 import guesthost
 import hub
 import mcp_remote as remote
-import tart_ci as ci
+import kiln_ci as ci
 import test_local
 
 

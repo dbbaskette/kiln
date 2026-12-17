@@ -74,7 +74,7 @@ private struct LabPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Developer lab").font(.system(.largeTitle, design: .rounded).bold())
+                Text(page).font(.system(.largeTitle, design: .rounded).bold())
                 Spacer()
                 Picker(
                     "Project",
@@ -119,8 +119,11 @@ private struct LabPage: View {
                         Button("Save changes") { save() }.buttonStyle(CIActionStyle()).disabled(saving)
                     }
                 }
+            } else if !issue.isEmpty {
+                Button("Retry loading") { issue = ""; revision += 1 }
+                Spacer()
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView("Loading project…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onChange(of: changed) { desk.unsaved = $0 ? "Developer lab" : nil }

@@ -18,7 +18,7 @@ import uuid
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tart_ci as ci  # noqa: E402
+import kiln_ci as ci  # noqa: E402
 import hub  # noqa: E402
 import workspace as work  # noqa: E402
 
@@ -190,7 +190,10 @@ def worker(uid):
 def launch(directory, payload):
     # Do not inherit API keys, project-specific Git variables or client MCP configuration.
     env = work.client_env()
-    for key in ("TART_CI_HOME", "TART_CONTAINER_HOME", "TART_CI_SUITE", "TART_CONTAINER_HELPER"):
+    for setting in ("BASE", "SUITE"):
+        if ci.ci_setting(setting):
+            env["KILN_CI_" + setting] = ci.ci_setting(setting)
+    for key in ("TART_CONTAINER_HOME", "KILN_CONTAINER_HELPER", "TART_CONTAINER_HELPER"):
         if key in os.environ:
             env[key] = os.environ[key]
     with (directory / "startup.log").open("ab") as errors, tempfile.TemporaryFile() as stdin:

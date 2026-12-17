@@ -43,7 +43,7 @@ A job can use an explicitly selected stopped test base even without a badge. CI 
 
 ![Pipeline with separate macOS and Linux base pickers](images/pipeline.png)
 
-Save this as `.tart-ci.yml` at the root of a trusted Git project, then review the detected plan in Kiln. Replace names with exact local names. Spaces are supported. Quick runs only the container. Full adds Linux and macOS. Release needs an explicit release step.
+Save this as `.kiln-ci.yml` at the root of a trusted Git project, then review the detected plan in Kiln. Replace names with exact local names. Spaces are supported. Quick runs only the container. Full adds Linux and macOS. Release needs an explicit release step.
 
 ```yaml
 base: Golden Gate
@@ -67,7 +67,7 @@ artifacts:
   - swift.txt
 ```
 
-Set `linuxBase: Ubuntu Desktop` to test that desktop instead. Both VM types inherit CPU and RAM. Omit `image`, `memory`, `cpus` and container secret bindings on VM steps. Use `run` for normal commands. An advanced `guest` script runs directly from the read-only share and must write PASS to `$CI_RESULTS/result.txt` itself. The default runner is bundled with Kiln. A custom `TART_CI_SUITE` needs to honor the same contract including Linux mounts, exact names and cleanup.
+Set `linuxBase: Ubuntu Desktop` to test that desktop instead. Both VM types inherit CPU and RAM. Omit `image`, `memory`, `cpus` and container secret bindings on VM steps. Use `run` for normal commands. An advanced `guest` script runs directly from the read-only share and must write PASS to `$CI_RESULTS/result.txt` itself. The default runner is bundled with Kiln. A custom `KILN_CI_SUITE` needs to honor the same contract including Linux mounts, exact names and cleanup.
 
 ## If a check stops
 

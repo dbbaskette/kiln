@@ -13,7 +13,7 @@ import subprocess as sp
 import uuid
 import tempfile
 
-import tart_ci as ci
+import kiln_ci as ci
 
 
 def inputs(root, names):

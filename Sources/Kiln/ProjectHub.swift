@@ -117,15 +117,15 @@ struct ProjectHub: View {
                         default: dashboard(project)
                         }
                     } else {
-                        Text("Add a Git folder to start a project.").font(.title3)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("Start with a Git folder", systemImage: "folder.badge.plus").font(.title2.bold())
+                            Text(GuideTopic.bundled.first { $0.id == page }?.purpose ?? "Choose a trusted project.")
+                            Text("Use Add a project above to review its checks. Saving a pipeline keeps the settings on this Mac.")
+                                .foregroundStyle(.secondary)
+                        }.padding(.vertical, 20)
                     }
                 }.padding(2).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-        .onChange(of: pid) { _ in
-            access = .mac
-            desk.artifactRunID = nil
-            artifactRun = nil
         }
         .task(id: page + pid + String(revision)) {
             artifactRun = page == "Artifacts" ? desk.artifactRunID : nil
@@ -142,6 +142,7 @@ struct ProjectHub: View {
                 return
             }
             result = ""
+            guard page == "Resources" || page == "Dependencies" || project != nil else { return }
             dependencies = []
             artifacts = []
             do {
@@ -158,11 +159,6 @@ struct ProjectHub: View {
                     data = try decoder.decode(ProjectOverview.self, from: raw)
                 }
             } catch { if !Task.isCancelled { desk.error = error.localizedDescription } }
-        }
-        .onChange(of: pid) { _ in
-            result = ""
-            notice = ""
-            data = ProjectOverview()
         }
         .alert(
             "Run dependency tools in a guest?",
@@ -184,14 +180,19 @@ struct ProjectHub: View {
                 + (access == .mac ? "" : " Other devices can access the app via \(access.label) until the environment stops.")
             )
         }
-        .alert("Run SQL on the development database?", isPresented: $confirmSQL) {
+        .onChange(of: live?.id) { _ in
+            confirmSQL = false
+            restoreDB = nil
+            result = ""
+        }
+        .alert("Run SQL on \(project?.name ?? "this project")?", isPresented: $confirmSQL) {
             Button("Run") { databaseAction("sql", ["sql": sql]) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This can modify data in the current disposable PostgreSQL guest.")
         }
         .alert(
-            "Restore into this development database?",
+            "Restore into \(project?.name ?? "this project")’s development database?",
             isPresented: Binding(get: { restoreDB != nil }, set: { if !$0 { restoreDB = nil } }), presenting: restoreDB
         ) { id in
             Button("Restore") { databaseAction("restore-db", ["snapshot": id]) }
@@ -527,6 +528,7 @@ struct ProjectHub: View {
         fields["run"] = run.id
         fields["project"] = pid
         desk.studio(action, fields) { value in
+            guard self.live?.id == run.id else { return }
             if action == "dump" {
                 revision += 1
                 notice = "Database snapshot saved."
@@ -539,13 +541,16 @@ struct ProjectHub: View {
     @ViewBuilder private var database: some View {
         if live?.services?["postgres"] != nil {
             Text("PostgreSQL").font(.title2.bold())
+            if let project, let live {
+                Text("\(project.name) · Environment \(live.id.prefix(8))").foregroundStyle(.secondary)
+            }
             HStack {
                 Button("List tables") {
                     databaseAction(
                         "sql",
                         ["sql": "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2 LIMIT 250"])
                 }
-                Button("Sample data") {
+                Button("Insert sample SQL") {
                     sql =
                         "CREATE TABLE studio_demo AS SELECT i AS id, 'Item ' || i AS name FROM generate_series(1,100) i;"
                 }
@@ -553,6 +558,7 @@ struct ProjectHub: View {
             }
             TextEditor(text: $sql).font(.body.monospaced()).frame(height: 100)
             Button("Execute SQL…") { confirmSQL = true }.buttonStyle(CIActionStyle())
+                .disabled(sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Text(result).font(.callout.monospaced()).textSelection(.enabled)
         } else {
             Text(

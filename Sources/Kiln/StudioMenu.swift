@@ -78,14 +78,15 @@ struct StudioPalette: View {
                        run.status + " · " + String(run.id.prefix(10)))
         }
         let library = (workloads + projects).filter { $0.matches(query) }
-        let tools = StudioTool.all.filter { $0.matches(query) }
+        let tools = StudioArea.allCases.flatMap { area in StudioTool.all.filter { $0.area == area && $0.matches(query) } }
         if query.isEmpty {
             return runs + library.filter { $0.terms.hasPrefix("running ") } + tools + library.filter { !$0.terms.hasPrefix("running ") }
         }
-        return library.filter { $0.title.localizedCaseInsensitiveContains(query) }
-            + tools.filter { $0.title.localizedCaseInsensitiveContains(query) }
-            + library.filter { !$0.title.localizedCaseInsensitiveContains(query) }
-            + tools.filter { !$0.title.localizedCaseInsensitiveContains(query) } + runs
+        let candidates = library + tools
+        let exact = candidates.filter { $0.title.localizedCaseInsensitiveCompare(query) == .orderedSame }
+        let rest = candidates.filter { $0.title.localizedCaseInsensitiveCompare(query) != .orderedSame }
+        return exact + rest.filter { $0.title.localizedCaseInsensitiveContains(query) }
+            + rest.filter { !$0.title.localizedCaseInsensitiveContains(query) } + runs
     }
     private func open(_ tool: StudioTool) {
         dismiss()
@@ -107,7 +108,7 @@ struct StudioPalette: View {
             }.padding(.horizontal, 6)
             Divider()
             if results.isEmpty {
-                Text("Try a name, run ID, port or “running”.").foregroundStyle(.secondary)
+                Text("No matches. Try a name, run ID, port or “running”.").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in

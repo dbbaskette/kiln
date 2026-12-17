@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hub  # noqa: E402
 import packages  # noqa: E402
-import tart_ci as ci  # noqa: E402
+import kiln_ci as ci  # noqa: E402
 
 
 def grant_for(data):

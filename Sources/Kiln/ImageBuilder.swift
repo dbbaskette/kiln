@@ -75,6 +75,8 @@ struct BuildProfileCatalog: Decodable {
 struct ImageBuilderSheet: View {
   @ObservedObject var desk: ContainerDesk
   let previous: ImageBuildRecord?
+  // Gallery fixtures render the same controls without querying the host.
+  var previewSection: Int? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var request = ImageBuildRequest()
   @State private var catalog: BuildProfileCatalog?
@@ -152,13 +154,24 @@ struct ImageBuilderSheet: View {
         if !ready {
           Button("Set Up Builder…") { section = 1 }
         } else {
-          Button("Review Build") { review() }.buttonStyle(LibraryPrimaryButtonStyle())
+          Button("Review Build") { review() }.buttonStyle(CIActionStyle())
             .disabled(
               !hasProject || settings.tag.isEmpty || (request.publish && request.registry.isEmpty))
         }
       }
     }.padding(22).frame(width: 640).disabled(working)
       .task {
+        if let previewSection {
+          builders = ["Docker Buildx"]
+          let sample = ImageBuildSettings(tag: "web-preview:dev", arguments: ["MODE=development"])
+          let demo = BuildProfileCatalog(
+            profiles: ["dev": sample], suggested: sample, project: "demo",
+            path: "/Users/demo/Projects/web-preview", revision: "demo", default: "dev")
+          catalog = demo
+          apply("dev", demo)
+          section = previewSection
+          return
+        }
         do {
           struct Base: Decodable { let name, os: String }
           let data = try await CITool.invoke(["vm", "golden"], cli: true)
@@ -435,7 +448,7 @@ struct ImageBuilderSheet: View {
           confirm = false
           launch(setup: false)
         }
-        .buttonStyle(LibraryPrimaryButtonStyle())
+        .buttonStyle(CIActionStyle())
       }
     }.padding(24).frame(width: 520)
   }

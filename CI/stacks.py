@@ -18,7 +18,7 @@ import uuid
 import compose
 import discovery
 import studio
-import tart_ci as ci
+import kiln_ci as ci
 
 
 def vm_root():

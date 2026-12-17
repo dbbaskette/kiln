@@ -7,7 +7,7 @@ command_pid=0
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/tart-test-vm.sh --project PATH --name SLUG --guest SCRIPT --base VM [--auto] [--keep] [--dry-run]
+Usage: bash CI/kiln-test-vm.sh --project PATH --name SLUG --guest SCRIPT --base VM [--auto] [--keep] [--dry-run]
 
 Clone a stopped Tart base VM, mount the project read-only and a persistent
 results directory read-write, then open the clone. With --auto, run the guest

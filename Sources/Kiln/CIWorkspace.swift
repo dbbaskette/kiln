@@ -64,7 +64,8 @@ struct CIWorkspace: View {
             } else if desk.selection == "verify" {
                 StudioVerify(desk:desk,query:query)
             } else if ["Dashboard","Environments","Checkpoints","Data services","Performance","Dependencies","Artifacts","Resources"].contains(desk.selection ?? "") {
-                ProjectHub(desk:desk,query:query)
+                // Draft SQL, DB results and launch options belong to one repository.
+                ProjectHub(desk: desk, query: query).id(desk.studioProject?.id)
             } else if desk.selection == "security" {
                 SecurityCenter(desk: desk, query: query)
             } else if desk.selection == "packages" {
@@ -168,8 +169,12 @@ struct CIWorkspace: View {
                 Button { desk.editingError = nil; desk.editing = project } label: {
                     Label("Pipeline", systemImage: "slider.horizontal.3")
                 }
-            } else if !desk.agentSelected {
-                Button("Add project…") { desk.add() }
+            } else if !desk.agentSelected, !desk.snapshot.projects.isEmpty {
+                Menu {
+                    ForEach(desk.snapshot.projects) { project in
+                        Button(project.name) { desk.select(project.id) }.help(project.path)
+                    }
+                } label: { Label("Open repository", systemImage: "folder") }.fixedSize()
             }
         }.buttonStyle(.bordered).environment(\.colorScheme, .dark)
             .foregroundStyle(.white).padding(.horizontal, 22).frame(height: 99)
@@ -236,6 +241,7 @@ struct CIWorkspace: View {
                 Divider()
                 Button("Remove from Local CI…", role: .destructive) { remove = true }
             } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel("Project actions").help("Project settings, CLI commands and cache")
         }.controlSize(.regular)
     }
 
@@ -272,6 +278,7 @@ struct CIWorkspace: View {
                                         .background(selected.id == run.id ? LibraryTheme.berry.opacity(0.10) : .clear,
                                                     in: RoundedRectangle(cornerRadius: 11))
                                 }.buttonStyle(.plain)
+                                    .accessibilityAddTraits(selected.id == run.id ? .isSelected : [])
                             }
                         }.padding(.trailing, 9)
                     }.frame(minWidth: 200, idealWidth: 262, maxWidth: 340)
@@ -387,13 +394,29 @@ struct CIWorkspace: View {
     private var empty: some View {
         VStack(spacing: 13) {
             Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 39)).foregroundStyle(LibraryTheme.berry)
-            Text(desk.project == nil ? "No runs yet" : "Ready for a first run").font(.title2.bold())
-            if desk.project == nil && !desk.agentSelected {
+            Text(desk.agentSelected ? "No runner jobs yet" : desk.project != nil ? "Ready for a first run" :
+                    desk.snapshot.projects.isEmpty ? "Test your working copy" : "Choose a repository to run checks")
+                .font(.title2.bold())
+            if desk.agentSelected {
+                Text("Only jobs dispatched by GitHub appear here. For local checks, select a repository in Projects.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 390)
+            } else if desk.project == nil, let project = desk.studioProject {
+                Text("Open a repository for Quick Test, Full CI and pipeline settings.")
+                    .foregroundStyle(.secondary)
+                Button("Open \(project.name)") { desk.select(project.id) }
+                    .buttonStyle(CIActionStyle()).help(project.path)
+            } else if desk.project == nil {
+                Text("Choose a trusted Git folder, review the detected steps and save your pipeline. You can run checks without pushing to GitHub.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 390)
                 Button("Choose a Git folder…") { desk.add() }.buttonStyle(CIActionStyle())
             } else if let project = desk.project {
-                ForEach(Array(project.steps.enumerated()), id: \.offset) { _, step in
-                    Text("\(step["name"] as? String ?? "")  •  \(step["platform"] as? String ?? "arm64")")
-                }
+                Text("Choose a test above to review its plan before starting.")
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    ForEach(Array(project.steps.enumerated()), id: \.offset) { _, step in
+                        Text("\(step["name"] as? String ?? "")  •  \(step["platform"] as? String ?? "arm64")")
+                    }
+                }.frame(maxHeight: 116)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

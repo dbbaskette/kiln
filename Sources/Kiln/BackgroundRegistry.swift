@@ -7,7 +7,7 @@ enum BackgroundRegistry {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Tart Library", isDirectory: true)
     }
-    static var helperURL: URL { supportDirectory.appendingPathComponent("TartRegistryRelay") }
+    static var helperURL: URL { supportDirectory.appendingPathComponent("KilnRegistryRelay") }
     static var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(label).plist")
@@ -25,7 +25,7 @@ enum BackgroundRegistry {
     }
 
     static func enable() throws {
-        let source = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/TartRegistryRelay")
+        let source = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/KilnRegistryRelay")
         guard FileManager.default.isExecutableFile(atPath: source.path) else { throw Error.missingHelper }
         try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
