@@ -14,7 +14,7 @@ A good first project is an HTTP service you already know how to test. The exampl
 ## First run
 
 1. In **Containers → Builds** create the **Docker Buildx** Golden Image once. [Setup and prerequisites](image-builder.md#set-up-once) cover the Mac and Linux tools. Kiln uses stopped, protected Linux bases. Keep personal files and credentials out of them.
-2. Open **Kubernetes → Workloads → New Cluster**. Name it `dev`, choose K3s and start with 4 CPUs and 6 GiB. Wait for Ready. Select **Manage → Infrastructure** to inspect disk allocation and idle stop.
+2. Open **Kubernetes → Workloads → New Cluster**. Name it `dev` and choose K3s with 4 CPUs and 6 GiB. Kiln selects **Docker Buildx** automatically when available. Use **Advanced → Base image** to choose another prepared Linux VM. Kiln copies it and leaves the original unchanged. Choose **Create & Start** and wait for Ready. Select **Manage → Infrastructure** to inspect disk allocation and idle stop.
 3. In Builds choose your Git checkout. Select **Buildpacks** and **paketo-node**, or choose the project’s Dockerfile. Review public environment settings and the files Git tracks. Choose **Tests before build** if your checkout has a working pipeline. Enable Trivy to gate deployment on a clean scan.
 4. Select **After build → Kubernetes**, pick `dev`, the `default` namespace, a workload name and the listening port. Review and confirm. Kiln imports the image directly and waits for a TCP readiness probe. An existing workload managed outside Kiln blocks replacement.
 5. In **Kubernetes → Network** open the Service menu. **Open in Browser** uses a random Mac loopback port and HTTP. Use **Forward** for a different protocol or a command-line client. Keep that terminal open, then press Control-C to disconnect.

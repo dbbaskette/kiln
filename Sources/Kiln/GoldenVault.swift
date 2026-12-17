@@ -2,6 +2,9 @@ import Foundation
 import Darwin
 
 struct GoldenImage: Codable, Identifiable, Equatable {
+    // Existing builders, including those created with --name, carry this setup note.
+    static let builderNote = "Docker Buildx · Ubuntu ARM64 · disposable OCI builds"
+
     let id: UUID
     let family: UUID
     let version: Int

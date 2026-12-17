@@ -21,7 +21,7 @@ enum KilnMain {
             }
             let vault = GoldenVault(root: root, pcStorage: .standard)
             _ = try vault.promote(vm, identity: identity, details: details, parent: nil,
-                                  note: "Docker Buildx · Ubuntu ARM64 · disposable OCI builds")
+                                  note: GoldenImage.builderNote)
         } catch {
             fputs("Builder protection failed: \(error.localizedDescription)\n", stderr)
             exit(1)
