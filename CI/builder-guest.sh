@@ -34,6 +34,28 @@ export DOCKER_DEFAULT_PLATFORM="linux/$arch" BUILDKIT_PROGRESS=plain
 work=$(mktemp -d)
 cd "$work"
 cp -R --preserve=mode "$src/context/." .
+if [[ -f "$src/grow" ]]; then
+    phase "Growing the disposable root filesystem"
+    rootdev=$(findmnt -no SOURCE /)
+    parent=$(lsblk -ndo PKNAME "$rootdev")
+    part=$(cat "/sys/class/block/${rootdev##*/}/partition")
+    sudo -n growpart "/dev/$parent" "$part" >/dev/null || [[ $? == 1 ]]
+    sudo -n resize2fs "$rootdev" >/dev/null
+    test "$(df -B1 --output=size / | tail -1)" -ge "$(( $(cat "$src/grow") * 900000000 ))"
+fi
+if [[ -f "$src/compose" ]] && ! docker compose version >/dev/null 2>&1; then
+    phase "Installing Compose in this clone"
+    sudo -n apt-get -qq update >/dev/null 2>&1
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker-compose-v2 >/dev/null 2>&1
+fi
+if [[ -f "$src/cache" ]]; then
+    phase "Preparing the project layer cache"
+    if [[ -f "$src/layers.tar" ]]; then
+        mkdir /tmp/old-cache
+        tar xf "$src/layers.tar" -C /tmp/old-cache
+    fi
+    docker buildx create --driver docker-container --name kiln-cache >/dev/null
+fi
 phase "Running guest recipe"
 # Report only known lifecycle events. Do not pass through user-controlled lines.
 bash -eo pipefail "$src/recipe" 2>&1 | awk '
@@ -44,6 +66,10 @@ bash -eo pipefail "$src/recipe" 2>&1 | awk '
     /Illegal instruction/ {print "Unsupported CPU instruction"; fflush()}
     /No space left/ {print "Builder disk full"; fflush()}
 '
+if [[ -f "$src/cache" ]]; then
+    phase "Saving project layers"
+    tar cf "$out/layers.tar" -C /tmp/new-cache .
+fi
 phase "Verifying and exporting local image"
 tag=$(cat "$src/tag")
 test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = "$DOCKER_DEFAULT_PLATFORM"

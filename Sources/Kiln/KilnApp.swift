@@ -323,7 +323,7 @@ struct LibraryView: View {
 
     private var searchLabel: String? {
         switch filter {
-        case .containers: return containers.showImages ? "Search images" : "Search containers"
+        case .containers: return containers.page == .builds ? "Search builds" : containers.showImages ? "Search images" : "Search containers"
         case .images: return "Search images"
         case .ci:
             switch ci.selection {
@@ -354,7 +354,7 @@ struct LibraryView: View {
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
                         .onSubmit {
-                            if filter == .containers, !containers.showImages, let item = containers.matches(search).first {
+                            if filter == .containers, containers.page == .workloads, let item = containers.matches(search).first {
                                 containers.selection = item.id
                                 searchFocused = false
                             } else if filter != .ci, filter != .images, let match = filteredMachines.first, filteredMachines.count == 1 {
@@ -485,7 +485,7 @@ struct LibraryView: View {
         }
         .task { if !previewContainers { await containers.refresh() } }
         .onChange(of: filter) { _ in selectVisibleItem() }
-        .onChange(of: containers.showImages) { _ in if filter == .containers { search = "" } }
+        .onChange(of: containers.page) { _ in if filter == .containers { search = "" } }
         .onChange(of: search) { value in
             if filter == .images { selectedImageID = "overview" }
             if !value.isEmpty && filter != .images && filter != .containers && filter != .ci { showGallery = true }
@@ -667,7 +667,7 @@ struct LibraryView: View {
             if filter == .ci {
                 StudioSidebar(desk: ci, area: area, open: openPage)
             } else if filter == .containers {
-                ContainerSidebar(desk: containers, search: search)
+                ContainerSidebar(desk: containers, search: search, preview: previewContainers)
             } else if filter == .images {
                 let shelf = imageShelf
                 Menu {
@@ -905,6 +905,7 @@ struct LibraryView: View {
         case "running": filter = .running
         case "storage": filter = .storage
         case "images": selectedImageID = "overview"; filter = .images
+        case "builds": containers.page = .builds; filter = .containers
         case "containers", "catalog":
             containers.showImages = page == "catalog"
             filter = .containers

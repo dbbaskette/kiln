@@ -48,7 +48,7 @@ struct SecretGrant: Codable, Hashable, Identifiable {
     let label: String
     var id: String { scope + ":" + target }
     var title: String {
-        ["container": "Container", "environment": "Development", "ci": "Local CI", "agent": "Agent CI"][scope] ?? scope
+        ["build": "Image builds", "container": "Container", "environment": "Development", "ci": "Local CI", "agent": "Agent CI"][scope] ?? scope
     }
 }
 
@@ -265,7 +265,7 @@ extension ContainerSpec {
         return scope + ":" + context.project
     }
 
-    private static func hasActiveLease(_ file: URL) -> Bool {
+    static func hasActiveLease(_ file: URL) -> Bool {
         let fd = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return false }
         defer { close(fd) }

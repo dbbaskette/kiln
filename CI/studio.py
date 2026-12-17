@@ -48,6 +48,8 @@ def admit(job):
         estimate = max(job.stack["memory"], ci.scan_step()["memory"] + 128 if job.scan else 0)
     else:
         estimate = ci.reservation(job.planned_steps(), job.config.get("services", {}), job.config)
+    if job.record["mode"] == "build":
+        estimate = max(job.record.get("memory", estimate), ci.scan_step()["memory"] + 128 if job.record.get("scan") else 0)
     if job.record.get("execution") == "hybrid":
         estimate = max(estimate, 1152)  # isolated npm resolution runs before checks
     used = 0

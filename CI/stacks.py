@@ -110,6 +110,40 @@ def unpack_layout(archive, output):
     )
 
 
+def scan_layout(job, layout, results):
+    scanner = ci.scan_step()
+    cache = ci.ROOT / "cache" / "scanner" / ci.cache_key(None, None, scanner)
+    cache.mkdir(parents=True, exist_ok=True)
+    spec = ci.recipe(
+        scanner["image"],
+        memory=scanner["memory"],
+        mounts=[
+            ci.mount(layout, "/image"),
+            ci.mount(results, "/results", False),
+            ci.mount(cache, "/cache", False),
+        ],
+        command=[
+            "trivy",
+            "image",
+            "--input",
+            "/image",
+            "--cache-dir",
+            "/cache/db",
+            "--no-progress",
+            "--scanners",
+            "vuln",
+            "--severity",
+            "HIGH,CRITICAL",
+            "--format",
+            "json",
+            "--output",
+            "/results/report.json",
+        ],
+    )
+    job.run_container(spec, results, {}, auxiliary=lambda peer: None)
+    return ci.read_findings(results / "report.json", image=True)
+
+
 def host_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -457,9 +491,6 @@ class Stack(ci.Pipeline):
 
     def scan_images(self):
         # Export the exact local platform manifest. Trivy gets no project access.
-        scanner = ci.scan_step()
-        cache = ci.ROOT / "cache" / "scanner" / ci.cache_key(None, None, scanner)
-        cache.mkdir(parents=True, exist_ok=True)
         for node in self.stack["nodes"]:
             self.watch()
             key = (node["image"], node.get("platform"))
@@ -481,34 +512,7 @@ class Stack(ci.Pipeline):
                     re.fullmatch(r"sha256:[a-f0-9]{64}", digest),
                     "Unexpected image digest.",
                 )
-                spec = ci.recipe(
-                    scanner["image"],
-                    memory=scanner["memory"],
-                    mounts=[
-                        ci.mount(layout, "/image"),
-                        ci.mount(results, "/results", False),
-                        ci.mount(cache, "/cache", False),
-                    ],
-                    command=[
-                        "trivy",
-                        "image",
-                        "--input",
-                        "/image",
-                        "--cache-dir",
-                        "/cache/db",
-                        "--no-progress",
-                        "--scanners",
-                        "vuln",
-                        "--severity",
-                        "HIGH,CRITICAL",
-                        "--format",
-                        "json",
-                        "--output",
-                        "/results/report.json",
-                    ],
-                )
-                self.run_container(spec, results, {}, auxiliary=lambda peer: None)
-                findings = ci.read_findings(results / "report.json", image=True)
+                findings = scan_layout(self, layout, results)
                 ci.write(self.dir / (node["name"] + ".findings.json"), findings)
                 self.scanned[key] = (digest, len(findings))
                 self.log(

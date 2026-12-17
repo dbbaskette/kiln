@@ -76,6 +76,8 @@ struct StudioTool: Identifiable {
             .containers, "containers", "Containers", "cube.transparent", "Start and inspect Linux guests",
             "logs terminal ports"),
         .init(
+            .containers, "builds", "Builds", "hammer.fill", "Build images and inspect history", "buildx dockerfile profiles recipe compose"),
+        .init(
             .containers, "catalog", "Container images", "square.stack.3d.up", "Pull and browse images", "discover docker hub chainguard ghcr oci registry"),
         .init(
             .projects, "Dashboard", "Dashboard", "rectangle.3.group", "Project activity and shortcuts", "overview home"),

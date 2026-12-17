@@ -30,7 +30,7 @@ struct StudioSecrets: View {
     private var current: SecretInfo? { matches.first { $0.id == selected } ?? matches.first }
     private var destinations: [SecretGrant] {
         desk.snapshot.projects.flatMap { project in
-            ["environment", "ci", "agent"].map { SecretGrant(scope: $0, target: project.id, label: project.name) }
+            ["environment", "ci", "agent", "build"].map { SecretGrant(scope: $0, target: project.id, label: project.name) }
         } + containers.map { SecretGrant(scope: "container", target: $0.id.uuidString, label: $0.name) }
     }
     private var warnings: [String] {

@@ -7,16 +7,51 @@ final class LocalCITests: XCTestCase {
         let file = URL(fileURLWithPath: "/tmp/my project/files/selected.rpm")
         try request.add(file)
         try request.add(file)
-        XCTAssertEqual(request.inputs, ["files/selected.rpm"])
+        XCTAssertEqual(request.settings.inputs, ["files/selected.rpm"])
         XCTAssertThrowsError(try request.add(URL(fileURLWithPath: "/tmp/my project-other/files/secret")))
         XCTAssertTrue(request.arguments.contains("/tmp/my project"))
-        XCTAssertFalse(request.script.contains("selected.rpm"))
-        XCTAssertTrue(request.script.contains("$KILN_IMAGE"))
+        XCTAssertFalse(request.arguments.contains("selected.rpm"))
+        XCTAssertTrue(request.arguments.contains("--spec-stdin"))
         let build = CIRun(id: "fixture", project: "example", name: "App", mode: "build",
                           status: "Running", directory: "", started: 1, steps: [])
         XCTAssertEqual(build.title, "Image Build")
         XCTAssertTrue(build.active)
         XCTAssertFalse(build.diagnosable)
+    }
+
+    func testBuildProfilesDoNotAuthorizeSideEffects() throws {
+        var request = ImageBuildRequest(project: "/tmp/demo")
+        request.profile = "test"
+        request.settings.tag = "demo:dev"
+        request.settings.cache = "reuse"
+        try request.add(URL(fileURLWithPath: "/tmp/demo/files/private"))
+        XCTAssertEqual(request.settings.cache, "isolated")
+        request.registry = "localhost:5001/demo:test"
+        request.run = true
+        request.archive = "/tmp/output.tar"
+        XCTAssertFalse(request.arguments.contains("--push"))
+        request.publish = true
+        XCTAssertTrue(request.arguments.contains(request.registry))
+        XCTAssertFalse(request.arguments.contains("--yes"))
+        let profile = try request.settings.json
+        XCTAssertFalse(profile.contains(request.archive))
+        XCTAssertFalse(profile.contains(request.registry))
+        XCTAssertFalse(profile.contains("run\""))
+        XCTAssertEqual(try JSONDecoder().decode(ImageBuildSettings.self, from: Data(profile.utf8)), request.settings)
+        request.settings.select("compose")
+        XCTAssertEqual(request.settings.file, "compose.yaml")
+        request.settings.arguments = ["VERSION=1"]
+        request.settings.select("bash")
+        XCTAssertTrue(request.settings.arguments.isEmpty)
+    }
+
+    func testHistoryHandlesLegacyAndActiveBuilds() throws {
+        let text = #"{"id":"fixture","name":"Demo","directory":"/tmp/run","status":"Passed","started":1,"finished":66,"image":"localhost/kiln-build/id/name:v1"}"#
+        let record = try JSONDecoder().decode(ImageBuildRecord.self, from: Data(text.utf8))
+        XCTAssertEqual(record.title, "name:v1")
+        XCTAssertEqual(record.elapsed, "1m 5s")
+        XCTAssertFalse(record.active)
+        XCTAssertEqual(record.profileLabel, "Custom")
     }
 
     func testCopiedCommandQuotesProjectAndKeepsCheckpointNameConsistent() {

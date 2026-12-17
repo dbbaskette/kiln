@@ -208,6 +208,7 @@ struct SecretBindingsEditor: View {
                 row(entry.index, entry.binding)
             }
             Text(
+                grant.scope == "build" ? "The clone receives files in /dev/shm/kiln-secrets/NAME. For Dockerfiles use RUN --mount=type=secret,id=NAME. Recipes can read these files." :
                 "File creates /run/secrets/NAME and sets NAME_FILE. Requires /bin/sh, base64 and chmod. Variable sets NAME directly."
             ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
@@ -262,6 +263,7 @@ struct SecretBindingsEditor: View {
             )
             .font(.body.monospaced()).frame(minWidth: 75)
             Text(binding.reference).lineLimit(1).truncationMode(.middle).help(binding.reference)
+            if grant.scope != "build" {
             Picker(
                 "Delivery",
                 selection: Binding(
@@ -270,6 +272,7 @@ struct SecretBindingsEditor: View {
                 Text("File").tag(true)
                 Text("Variable").tag(false)
             }.labelsHidden().frame(width: 95)
+            }
             Button {
                 if bindings.indices.contains(i), bindings[i].reference == binding.reference { bindings.remove(at: i) }
             } label: {

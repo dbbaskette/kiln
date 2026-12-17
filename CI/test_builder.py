@@ -135,3 +135,180 @@ class BuilderTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
         for name in ("builder-guest.sh", "builder-setup.sh"):
             subprocess.run(["bash", "-n", Path(__file__).with_name(name)], check=True)
+
+
+class ProfileTests(unittest.TestCase):
+    setUp = test_local.LocalTests.setUp
+
+    def args(self, *args):
+        import automation
+
+        return automation.commands()[0].parse_args(
+            ["image", "build", "--path", str(self.repo), *args]
+        )
+
+    def test_profile_round_trip_and_conflict(self):
+        import build_profiles as profiles
+
+        first = profiles.save(
+            self.repo, "main", dict(tag="hello:v1", file="file"), "", True
+        )
+        self.assertEqual(first["project"], self.id)
+        with self.assertRaises(ci.Issue):
+            profiles.save(self.repo, "replace", dict(tag="demo:dev"), "", True)
+        second = profiles.save(
+            self.repo,
+            "script",
+            dict(tag="hello:v2", method="script", file="file"),
+            first["revision"],
+            True,
+        )
+        self.assertEqual(second["default"], "script")
+        self.assertEqual(set(second["profiles"]), {"main", "script"})
+        self.assertEqual(profiles.resolve(self.args(), "").method, "script")
+        p = profiles.resolve(self.args("--profile", "main", "--cpus", "3"), "")
+        self.assertEqual(p.cpus, 3)
+        self.assertIn("docker buildx build", profiles.command(p))
+        self.assertEqual(profiles.inspect(self.repo), second)
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(self.args("--profile", "missing"), "")
+
+    def test_discovery_compose_and_legacy(self):
+        import build_profiles as profiles
+
+        (self.repo / "compose.yaml").write_text("services:\n  app:\n    build: .\n")
+        ci.git(self.repo, "add", "compose.yaml")
+        p = profiles.resolve(self.args(), "")
+        self.assertEqual((p.method, p.service), ("compose", "app"))
+        self.assertIn("docker compose", profiles.command(p))
+        (self.repo / "Dockerfile").write_text("FROM scratch\n")
+        ci.git(self.repo, "add", "Dockerfile")
+        self.assertEqual(profiles.resolve(self.args(), "").method, "dockerfile")
+        legacy = profiles.resolve(self.args("--tag", "image:dev"), "echo hello")
+        self.assertEqual((legacy.method, legacy.arch), ("bash", "amd64"))
+        self.assertEqual(profiles.command(legacy), "echo hello")
+
+    def test_private_inputs_require_explicit_access_and_stay_uncached(self):
+        import build_profiles as profiles
+
+        private = dict(
+            tag="image:test",
+            file="file",
+            inputs=["files/test"],
+            secrets=[dict(key="KEY", reference="fixture/token")],
+        )
+        profiles.save(self.repo, "default", private, "", True)
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(self.args(), "")
+        p = profiles.resolve(self.args("--dry-run"), "")
+        self.assertIn("id=KEY,src=/dev/shm/kiln-secrets/KEY", profiles.command(p))
+        self.assertNotIn("fixture/token", profiles.command(p))
+        self.assertEqual(
+            profiles.resolve(self.args("--allow-private"), "").input, ["files/test"]
+        )
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(self.args("--cache", "reuse", "--allow-private"), "")
+        app = profiles.resolve(
+            self.args("--profile", "default", "--spec-stdin"), json.dumps(private)
+        )
+        self.assertEqual(app.profile, "default")
+
+    def test_profile_cannot_publish_run_or_redirect_exports(self):
+        import build_profiles as profiles
+
+        for extra in [
+            dict(push="localhost:5001/x:v1"),
+            dict(run=True),
+            dict(oci="/tmp/a"),
+            dict(arguments=["API_KEY=test"]),
+            dict(environment=["PATH=other"]),
+            dict(inputs=["../key"]),
+            dict(cpus=0),
+            dict(memory=1),
+            dict(method="invalid"),
+            dict(secrets=[dict(key="KEY", reference="../secret")]),
+        ]:
+            with self.subTest(extra=extra), self.assertRaises(ci.Issue):
+                profiles.settings(dict(tag="a:dev", **extra))
+        (self.repo / profiles.FILE).symlink_to(self.repo / "file")
+        with self.assertRaises(ci.Issue):
+            profiles.inspect(self.repo)
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(
+                self.args(
+                    "--push", "localhost:5001/team/demo:dev", "--tag", "demo:dev"
+                ),
+                "true",
+            )
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(
+                self.args(
+                    "--push", "user:pass@remote/repo:x", "--yes", "--tag", "demo:dev"
+                ),
+                "true",
+            )
+        with self.assertRaises(ci.Issue):
+            profiles.checkout(
+                "https://user:pass@example.org/project", self.repo / "clone"
+            )
+
+    def test_untrusted_values_are_literal_and_files_must_be_tracked(self):
+        import build_profiles as profiles
+        import shlex
+
+        value = "NAME=$(touch unexpected); echo 'danger'"
+        p = profiles.resolve(
+            self.args("--file", "file", "--build-arg", value, "--env", "A=x y"), ""
+        )
+        cmd = profiles.command(p)
+        self.assertIn("export A='x y'", cmd)
+        self.assertIn(value, shlex.split(cmd))
+        (self.repo / "untracked").write_text("echo no\n")
+        with self.assertRaises(ci.Issue):
+            profiles.resolve(self.args("--method", "script", "--file", "untracked"), "")
+
+    def test_clear_project_layers_is_scoped_and_requires_an_idle_queue(self):
+        import build_profiles as profiles
+        import fcntl
+
+        folder = ci.ROOT / "cache" / "buildx" / self.id
+        folder.mkdir(parents=True)
+        layer = folder / ("a" * 64 + ".tar")
+        layer.write_bytes(b"test")
+        other = folder.parent / "other"
+        other.mkdir()
+        target = other / layer.name
+        target.write_bytes(b"other")
+        (folder / ("b" * 64 + ".tar")).symlink_to(target)
+        (folder / "save.tar").touch()
+        with (ci.ROOT / "queue.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(ci.Issue):
+                profiles.clear_cache(self.repo)
+        self.assertEqual(profiles.clear_cache(self.repo), dict(cleared=1, bytes=4))
+        self.assertFalse(layer.exists())
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        folder.rename(folder.parent / "old")
+        folder.symlink_to(other)
+        with self.assertRaises(ci.Issue):
+            profiles.clear_cache(self.repo)
+        self.assertEqual(target.read_bytes(), b"other")
+
+    def test_history_filters_and_limits(self):
+        import build_profiles as profiles
+
+        for i in range(4):
+            uid = str(i) * 32
+            ci.write(
+                ci.ROOT / "runs" / uid / "run.json",
+                dict(
+                    id=uid,
+                    project=self.id if i != 3 else "other",
+                    mode="build" if i else "quick",
+                    started=i,
+                    finished=i + 1,
+                    steps=[],
+                ),
+            )
+        self.assertEqual([r["started"] for r in profiles.history(self.repo, 1)], [2])
+        self.assertEqual(len(profiles.history(None, 10)), 3)

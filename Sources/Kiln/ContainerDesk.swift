@@ -163,7 +163,19 @@ final class ContainerDesk: ObservableObject {
     @Published var images: [ContainerImage] = []
     @Published var selection: UUID?
     @Published var editor: ContainerSpec?
-    @Published var showImages = false
+    enum Page: String { case workloads, images, builds }
+    @Published var page = Page.workloads
+    var showImages: Bool {
+        get { page == .images }
+        set { page = newValue ? .images : .workloads }
+    }
+    func useBuild(_ reference: String, arch: String, start: Bool) throws {
+        let slug = String(reference.split(separator: "/").last?.prefix { $0 != ":" } ?? "image")
+            .replacingOccurrences(of: "[^a-z0-9-]+", with: "-", options: .regularExpression)
+        let name = String(slug.prefix(45)) + "-" + String(UUID().uuidString.prefix(6)).lowercased()
+        let spec = ContainerSpec(name: name, image: reference, architecture: ContainerArchitecture(rawValue: arch))
+        if start { try save(spec, start: true) } else { new(spec) }
+    }
     @Published var error: String?
     @Published var operation: String?
     @Published var pending: Set<UUID> = []
@@ -249,7 +261,7 @@ final class ContainerDesk: ObservableObject {
     }
 
     func reconcileSelection(_ search: String) {
-        guard !showImages else { return }
+        guard page == .workloads else { return }
         let visible = matches(search)
         if !visible.contains(where: { $0.id == selection }) { selection = visible.first?.id }
     }

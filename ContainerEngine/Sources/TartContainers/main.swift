@@ -399,6 +399,16 @@ func main() async throws {
     }
     try ContainerPaths.makeFolder(paths.root)
     let value = args.dropFirst().first ?? ""
+    if action == "build-secrets" {
+        guard args.count == 3 else { throw ContainerIssue("Missing build clone.") }
+        return try deliverBuildSecrets(run: value, vm: args[2])
+    }
+    if action == "publish-layout" {
+        guard args.count == 4, let arch = ContainerArchitecture(rawValue: args[2]), arch != .automatic else {
+            throw ContainerIssue("Missing publish layout.")
+        }
+        return try await publishBuild(value, architecture: arch, layout: URL(fileURLWithPath:args[3]))
+    }
     if action == "group" {
         guard args.count == 3 else { throw ContainerIssue("Missing stack owner.") }
         let owner = args[2]

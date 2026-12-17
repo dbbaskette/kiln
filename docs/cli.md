@@ -89,7 +89,7 @@ Use one of `--image` or `--base`. The latter must match a protected Tart Golden 
 
 ## Build a local image
 
-Use [Image Builder](image-builder.md) to run a Dockerfile or multi-stage recipe on a disposable Golden Image clone. It supports explicit ignored files and private OCI export. For a fresh runtime check, use the returned image with `ci exec --image` and optionally `--memory 4096 --cpus 4`.
+Use [Image Builder](image-builder.md) to build a Dockerfile, Compose service, tracked script or inline recipe on a disposable Golden Image clone. Inspect the project with `kiln --json image profiles`, preview `kiln image build --profile dev --dry-run`, then remove `--dry-run` to build. Use `kiln image history --path .` to retrieve local versions and run IDs. For a fresh runtime check, use the returned image with `ci exec --image` and optionally `--memory 4096 --cpus 4`.
 
 ## Command map
 
@@ -104,7 +104,8 @@ Use [Image Builder](image-builder.md) to run a Dockerfile or multi-stage recipe 
 | Scanning | `scan project`, `scan cache`, `scan report ID` |
 | Verification | `verify policy`, `verify run`, `verify review --reviewer codex`, `verify merge-check --base COMMIT` |
 | Workspaces | `workspace clients`, `workspace plan`, `workspace run`, `workspace patch ID`, `workspace apply ID --digest HASH --yes`, `workspace discard ID --digest HASH --yes` |
-| Images and resources | `vm list`, `vm golden`, `vm check NAME`, `image list`, `image pull IMAGE`, `image setup-builder --yes`, `image build`, `storage` |
+| Images and resources | `vm list`, `vm golden`, `vm check NAME`, `image list`, `image pull IMAGE`, `storage` |
+| Image Builder | `image setup-builder --yes`, `image profiles`, `image save-profile`, `image checkout`, `image build`, `image history`, `image clear-cache` |
 | Caches and dependencies | `package list`, `package dependencies`, `package sbom` |
 | Multi-service environments | [Stack commands](stacks.md#cli-local-ci-and-assistants) for planning, startup, status, logs, lifecycle and volume snapshots |
 | Skills and image discovery | `discover list` or `discover ACTION` with a JSON object on stdin. See [Discover](discover.md) |
