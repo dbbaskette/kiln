@@ -425,6 +425,7 @@ def commands():
     )
     p.add_argument("--dry-run", action="store_true")
     packages = group("package", "Packages and dependencies")
+    command(packages, "storage", "Show managed cache usage, retention limits and cleanup preview")
     command(packages, "list", "Inspect the shared Package Library")
     command(packages, "dependencies", "Compare project dependencies")
     command(packages, "sbom", "Export a local CycloneDX inventory")
@@ -985,6 +986,8 @@ def execute(args, catalog):
             command += [args.reference, args.arch]
         return json.loads(sp.check_output(command, stderr=sp.PIPE, timeout=1800)), 0
     if group == "package":
+        if action == "storage":
+            return ci.dispatch("package-storage", "", "quick"), 0
         if action == "list":
             return ci.dispatch("packages", "", "quick"), 0
         import studio

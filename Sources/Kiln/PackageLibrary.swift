@@ -106,6 +106,7 @@ struct PackageLibrary: View {
     @State private var busy = false
     @State private var error: String?
     @State private var clearing: String?
+    @State private var showingStorage = false
     @State private var showingSetup = false
     @State private var showingGuide = false
     @State private var copied: String?
@@ -128,6 +129,9 @@ struct PackageLibrary: View {
                 Button { Task { await refresh() } } label: {
                     Image(systemName: "arrow.clockwise")
                 }.disabled(busy).help("Refresh packages")
+                Button { showingStorage = true } label: {
+                    Label("Storage & limits", systemImage: "internaldrive")
+                }.disabled(desk.preview || busy)
                 Button { desk.startScan(CIDesk.cacheProject) } label: {
                     Label("Scan Cache", systemImage: "shield.lefthalf.filled")
                 }.buttonStyle(CIActionStyle()).disabled(desk.scanning || inventory?.packages.isEmpty != false)
@@ -148,6 +152,9 @@ struct PackageLibrary: View {
                 summary(inventory)
                 browser(inventory)
             }
+        }
+        .sheet(isPresented: $showingStorage) {
+            PackageStorage(desk: desk) { Task { await refresh() } }
         }
         .task { await refresh() }
         .onChange(of: active) { value in if !value { Task { await refresh() } } }
@@ -273,11 +280,11 @@ struct PackageLibrary: View {
                 Color(red: 0.28, green: 0.20, blue: 0.49), Color(red: 0.48, green: 0.28, blue: 0.67)],
                 startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
         HStack(spacing: 12) {
-            Toggle("Use Mac caches for Local CI", isOn: Binding(
+            Toggle("Prefer Mac caches for Local CI", isOn: Binding(
                 get: { data.enabled == true },
                 set: { value in Task { await refresh(sharing: value) } }
             )).toggleStyle(.switch).font(.headline).disabled(busy)
-                .help("Automatically route supported public dependencies for eligible CI steps and Hybrid npm lockfiles")
+                .help("Read verified Mac downloads first, then Kiln storage. Only missing public packages are downloaded.")
             Spacer()
             Button { showingSetup.toggle() } label: {
                 Label("Connect a guest", systemImage: "desktopcomputer")

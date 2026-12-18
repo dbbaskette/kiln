@@ -35,7 +35,19 @@ final class PackageLibraryTests: XCTestCase {
         XCTAssertEqual(PackageInventory.sources.count, 7)
     }
 
-    func testSharingIsOptInAndCloneInheritsNetworkChoice() throws {
+    func testManagedStorageExcludesTrivyAndTotalsOnlyEligibleBytes() throws {
+        let data = Data(#"""
+        {"policy":{"days":30,"limitMiB":2048},"scanner":999999,"duplicateNpm":30,"groups":[
+        {"id":"shared","bytes":50,"lastUsed":1,"count":2,"eligible":10},
+        {"id":"project","bytes":80,"lastUsed":2,"count":3,"eligible":30}]}
+        """#.utf8)
+        let report = try JSONDecoder().decode(PackageStorageReport.self, from: data)
+        XCTAssertEqual(report.total, 130)
+        XCTAssertEqual(report.eligible, 40)
+        XCTAssertEqual(report.policy.limitMiB, 2048)
+    }
+
+    func testSharingIsOptInAndCloneResetsNetworkChoice() throws {
         let original = try JSONDecoder().decode(VMRunOptions.self, from: Data("{}".utf8))
         XCTAssertFalse(original.sharedPackages)
         var network = original

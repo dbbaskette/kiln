@@ -655,8 +655,9 @@ Store a credential in the Mac Keychain and authorize a particular workload to us
 Inspect downloaded dependencies, reuse supported caches and scan the inventory before clearing anything.
 
 1. Search for a package and expand its versions. Check the source to distinguish downloads on the Mac from those stored by Kiln.
-2. Review **Use Mac caches for Local CI**. For a manual VM or container, choose **Connect a guest** and follow the instructions for the package manager.
-3. Use **Scan Cache** to check supported packages. Review the source and scope under **Manage** before clearing an ecosystem’s downloads.
+2. Review **Prefer Mac caches for Local CI**. For a manual VM or container, choose **Connect a guest** and follow the instructions for the package manager.
+3. Open **Storage & limits** for each project's use and cache setting. Kiln reads verified Mac files first. The default cleanup settings expire unused downloads and working caches after 30 days and target 2 GiB, oldest first. **Clean now** also verifies and removes redundant npm caches within the same project. The Trivy database is shown separately and stays on disk.
+4. Use **Scan Cache** to check supported packages. Review the source and scope under **Manage** before clearing an ecosystem’s downloads.
 
 **Check** Compare a repeat run with the first run. Different lockfiles may require several versions. Installed dependencies and compiled outputs can remain separate per guest.
 

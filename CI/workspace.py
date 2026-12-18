@@ -532,6 +532,7 @@ class Workspace(ci.Pipeline):
             cache = ci.ROOT / "cache/public-npm/node22"
             cache.mkdir(parents=True, exist_ok=True)
             # Keep npm logs and configuration on the disposable disk.
+            cache.touch()
             mounts.append(ci.mount(cache, "/cache/_cacache", False))
             env.append("npm_config_cache=/cache")
         command = ci.script({}, {"run": NPM_SETUP + (NPM_CHECK if action == "check" else NPM_LOCK)})

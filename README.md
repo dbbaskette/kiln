@@ -627,11 +627,11 @@ Open **Manage → Kiln Secrets** to generate a password or import selected names
 
 **npm · Maven · pip · Gradle · SwiftPM · Cargo · Go**
 
-1. In **Manage → Package Library**, turn on **Use Mac caches for Local CI**. Eligible checks and Hybrid npm lockfile updates connect automatically.
+1. In **Manage → Package Library**, turn on **Prefer Mac caches for Local CI**. Eligible checks and Hybrid npm lockfile updates connect automatically.
 2. For your own Tart VM, clone or container, enable **Share public packages from this Mac** before starting it. **Connect a guest** gives you a command to paste into the guest shell.
 3. See what came from your Mac, what Kiln downloaded and how much traffic you saved. Search for a dependency, expand its versions or run **Scan Cache** to look for known vulnerabilities with Trivy.
 
-Kiln verifies public artifacts on demand and reads matching downloads in place. Missing files and public Git mirrors live in Kiln’s library. Guests get a temporary connection with no write access to your Mac’s package caches. Clearing Kiln’s downloads leaves your own caches alone.
+Open **Storage & limits** for a cleanup preview, per-project usage and automatic retention settings. Kiln verifies public artifacts on demand and reads matching downloads in place. Missing files and public Git mirrors live in Kiln’s library. Guests get a temporary connection with no write access to your Mac’s package caches. Clearing Kiln’s downloads leaves your own caches alone.
 
 [Supported sources, guest setup and limits](docs/local-ci.md#package-library)
 

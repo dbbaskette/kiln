@@ -1095,12 +1095,19 @@ class Pipeline:
                 state["cache"] = "Reused" if directory.exists() else "Cold"
                 self.log(f"Dependency cache • {state['cache']} • {key}\n")
             directory.mkdir(parents=True, exist_ok=True)
+            if not step.get("scan"):
+                directory.touch()
             mounts.append(mount(directory, "/cache", False))
             env.update({k: "/cache/" + v for k, v in CACHE.items()})
             env["CARGO_HOME"] = "/cache/cargo"
             if self.package_dir:
-                if "Go" in self.package_kinds:
-                    env.pop("GOMODCACHE", None)
+                # Do not persist a second copy via the project mount. The
+                # gateway sets up these clients in disposable guest storage.
+                for kind, variable in {"Go": "GOMODCACHE", "npm": "npm_config_cache",
+                                       "pip": "PIP_CACHE_DIR", "Cargo": "CARGO_HOME",
+                                       "Gradle": "GRADLE_USER_HOME"}.items():
+                    if kind in self.package_kinds:
+                        env.pop(variable, None)
                 state["cache"] = "Shared • " + ", ".join(self.package_kinds)
             if not shared and not (self.package_dir and "Maven" in self.package_kinds):
                 env["MAVEN_OPTS"] = "-Dmaven.repo.local=/cache/maven"
@@ -1449,6 +1456,12 @@ class Pipeline:
             self.log("\nCleanup verified.\n" if clean else "\nInspect remaining resources.\n")
             self.save()
             lock.close()
+            if clean and self.record.get("admitted"):
+                package_library()
+                import cache_policy
+                problem = cache_policy.maintain(ROOT)
+                if problem:
+                    self.log("Cache cleanup deferred • " + problem + "\n")
         return self.record
 
 
@@ -1863,6 +1876,17 @@ def dispatch(command, value, mode, expected=None):
         return security_tool().review(value)
     if command == "risk":
         return security_tool().change(value, json.loads(sys.stdin.read(8192)))
+    if command in ("package-storage", "package-policy", "package-clean"):
+        package_library()
+        import cache_policy
+        if command == "package-policy":
+            return cache_policy.settings(ROOT, json.load(sys.stdin))
+        if command == "package-storage":
+            return cache_policy.report(ROOT)
+        try:
+            return cache_policy.clean(ROOT, manual=True)
+        except BlockingIOError:
+            raise Issue("Wait for CI jobs and package sessions to finish before cleaning.")
     if command == "package-sharing":
         return pool().settings(ROOT, value)
     if command == "packages":
@@ -2041,7 +2065,7 @@ def main():
     sys.dont_write_bytecode=True
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="edit-pipeline generate-pipeline diff-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="edit-pipeline generate-pipeline diff-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing package-storage package-policy package-clean clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     parser.add_argument("--expect")
