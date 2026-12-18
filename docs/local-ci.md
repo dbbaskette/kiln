@@ -105,11 +105,21 @@ Adapt the scripts to your repository. Set `platform: amd64` for Linux x86-64 app
 
 ## Package Library
 
-Open **Manage → Package Library**. **Use Mac caches for Local CI** is off by default. Turn it on once per Mac to share public downloads with eligible Linux containers, disposable macOS clones and Hybrid’s npm lockfile helper. Leave dependency caching enabled in **Pipeline**. The setting applies to future steps. It leaves existing guests, GitHub runners and your Mac’s package-manager settings alone.
+Open **Manage → Package Library**. **Prefer Mac caches for Local CI** is off by default. Turn it on once per Mac to share public downloads with eligible Linux containers, disposable macOS clones and Hybrid’s npm lockfile helper. Leave dependency caching enabled in **Pipeline**. The setting applies to future steps. It leaves existing guests, GitHub runners and your Mac’s package-manager settings alone.
+
+### Storage and cleanup
+
+Open **Storage & limits** or run `kiln --json package storage` for a read-only preview of shared downloads, project working caches, potential duplicate npm stores and the Trivy database. Managed space uses allocated file sizes. Filesystem sharing and compression can affect the space actually reclaimed.
+
+Kiln reads matching Mac artifacts first, then its own downloads, then public upstream sources. When a matching file appears on the Mac later, Kiln compares the bytes on the next request and removes the identical Kiln payload. The Mac copy stays read-only. SwiftPM still uses an independent public mirror.
+
+By default Kiln retires managed caches unused for 30 days and targets 2 GiB. Adjust either limit independently or select **No expiry** and **No limit** to disable automatic cleanup. After a job or guest session ends, cleanup waits for an idle queue, completed recovery and no active package sessions. It removes expired downloads and whole working cache directories, then the least recently used items until under budget. The legacy Maven and npm stores are each managed as a unit. Native Mac caches, scanner data, image layers, usage statistics and run results stay separate.
+
+**Clean now** applies the saved limits and also checks for redundant npm-only working caches within each project. Kiln compares content keys for the preview and verifies SHA-512 hashes in both copies at cleanup. It keeps the newer cache and removes the older matching directory including its logs and index. Cache warming and dependency trials respect the project's cache choice.
 
 ### Connect your own guest
 
-Enable **Share public packages from this Mac** before launch. Tart clones inherit this network preference. Each launch gets its own connection. For a VM, use Shared networking with suspension off and start it from Kiln. For a container, enable networking and leave Kiln Secrets detached. Select **Connect a guest** for copyable commands.
+Enable **Share public packages from this Mac** before launch. New interactive Tart clones start with package sharing off, even when the source VM has it enabled. Each launch gets its own connection. For a VM, use Shared networking with suspension off and start it from Kiln. For a container, enable networking and leave Kiln Secrets detached. Select **Connect a guest** for copyable commands.
 
 | Guest | Run in a fresh shell inside the guest |
 | --- | --- |

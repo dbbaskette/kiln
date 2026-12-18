@@ -237,9 +237,11 @@ def legacy(root, kind, path, algo, code):
         yield packages.store(root, "Maven")/Path(path).parent/hashlib.sha256(path.encode()).hexdigest()
 
 
-def match_host(root, kind, path, algo, code, url):
+def match_host(root, kind, path, algo, code, url, *, include_legacy=True):
     for source, paths in [("host", candidates(kind, path, algo, code, url)),
                           ("legacy", legacy(root, kind, path, algo, code))]:
+        if source == "legacy" and not include_legacy:
+            continue
         for candidate in paths:
             try:
                 handle = safe_open(candidate)
@@ -247,6 +249,8 @@ def match_host(root, kind, path, algo, code, url):
                 continue
             try:
                 if digest(handle, algo) == code:
+                    if source == "legacy":
+                        packages.store(root, "npm" if kind == "npm" else "Maven").touch()
                     return handle, source
             except (OSError, Invalid, zipfile.BadZipFile, RuntimeError, zlib.error):
                 pass
@@ -259,31 +263,48 @@ def obtain(root, kind, path, name, version, url, proof, head=False):
     key = hashlib.sha256(url.encode()).hexdigest()
     target = folder(root)/key
     with locked(root, "blob-"+key[:2]+".lock"):
-        try:
-            stream = safe_open(target.resolve().parent/target.name) if not target.is_symlink() else None
-        except FileNotFoundError:
-            stream = None
-        origin, verified = "hits", None
-        if not stream:
-            # Save the public digest, never a local path. Recheck local bytes on every read.
-            with locked(root, "index.lock", False):
-                saved = state(root)["items"].get(key, {}).get("proof")
+        with locked(root, "index.lock", False):
+            saved = state(root)["items"].get(key, {}).get("proof")
+        present = target.is_file() and not target.is_symlink()
+        # Older downloads didn't save the upstream digest. Compare by content
+        # without needing the registry online, even for Central checksum files.
+        if present and not saved:
+            with safe_open(target) as existing:
+                algo = "sha512" if kind == "npm" else "sha256"
+                code = digest(existing, algo)
+        else:
             algo, code = saved or proof()
-            if algo:
-                require(algo in ("go-zip", "go-mod") or algo in ("sha256", "sha512", "sha1") and re.fullmatch("[0-9a-f]+", code)
-                        and len(code) == hashlib.new(algo).digest_size*2)
-                stream, origin = match_host(root, kind, path, algo, code, url)
-                if stream:
-                    verified = algo, code
-            if not stream:
-                with tempfile.TemporaryDirectory(dir=target.parent) as stage:
-                    temp = Path(stage)/"payload"
-                    with temp.open("w+b") as out:
-                        https(url, out)
-                        require(not algo or digest(out, algo) == code)
-                    temp.replace(target)
-                origin = "downloads"
-                stream = safe_open(target)
+        stream, origin, verified = None, None, None
+        if algo:
+            require(algo in ("go-zip", "go-mod") or algo in ("sha256", "sha512", "sha1") and re.fullmatch("[0-9a-f]+", code)
+                    and len(code) == hashlib.new(algo).digest_size*2)
+            if saved or not present:
+                verified = algo, code
+            stream, origin = match_host(root, kind, path, algo, code, url, include_legacy=not present)
+        if stream and present:
+            # The Mac now has this payload. Drop only Kiln's identical copy.
+            try:
+                with safe_open(target) as existing:
+                    identical = digest(existing, "sha256") == digest(stream, "sha256")
+                if identical:
+                    target.unlink()
+                else:
+                    stream.close()
+                    stream = None
+            except BaseException:
+                stream.close()
+                raise
+        if not stream and present:
+            stream, origin = safe_open(target), "hits"
+        if not stream:
+            with tempfile.TemporaryDirectory(dir=target.parent) as stage:
+                temp = Path(stage)/"payload"
+                with temp.open("w+b") as out:
+                    https(url, out)
+                    require(not algo or digest(out, algo) == code)
+                temp.replace(target)
+            origin = "downloads"
+            stream = safe_open(target)
         size = os.fstat(stream.fileno()).st_size
         try:
             record(root, key, kind, name, version, size, origin, not head, verified)
@@ -676,6 +697,8 @@ def run():
         sys.stdin.read(1)  # Parent exit closes the pipe, even after a crash.
     finally:
         gateway.close()
+        import cache_policy
+        cache_policy.maintain(root)
 
 
 if __name__ == "__main__":

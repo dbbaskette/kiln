@@ -621,6 +621,8 @@ def dispatch(action, args):
         return launch(Environment, project, config, "quick", port=port, idle=idle, tls=args.get("tls") is True,
                       share_addresses=shared_addresses(args.get("shareAddresses", [])))
     if action in ("warm", "trial"):
+        caching = project["config"].get("cache", True)
+        ci.check(caching or action != "warm", "Enable Cache dependencies in Edit Pipeline before warming this project.")
         steps = []
         for filename, image, warm, trial in [
             (
@@ -647,7 +649,7 @@ def dispatch(action, args):
                     )
                 )
         ci.check(steps, "Add a root npm lockfile or Maven POM first.")
-        config = ci.validate(dict(steps=steps, cache=True, artifacts=["package-lock.json", "pom.xml"]))
+        config = ci.validate(dict(steps=steps, cache=caching, artifacts=["package-lock.json", "pom.xml"]))
         return launch(DependencyTrial if action == "trial" else ci.Pipeline, project, config, "quick")
     if action == "checkpoint":
         with tempfile.TemporaryDirectory(dir=ci.ROOT) as tmp:

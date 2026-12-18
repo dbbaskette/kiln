@@ -163,6 +163,8 @@ def run_maven(job, spec, output, state, root, bridge, mount):
         finally:
             if server:
                 server.close()
+                if server.cache.is_dir():
+                    server.cache.touch()
                 hits, downloads = server.stats["hits"], server.stats["downloads"]
                 state["cache"] = f"{hits} shared hits · {downloads} downloads"
                 job.log(f"Maven Central • {state['cache']}\n")

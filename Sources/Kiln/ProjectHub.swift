@@ -503,6 +503,8 @@ struct ProjectHub: View {
                 Text(project.name).lineLimit(1).fontWeight(.medium)
                 Spacer()
                 Button("Warm cache…") { trial = "warm" }
+                    .disabled(project.settings["cache"] as? Bool == false || project.pipelineError != nil)
+                    .help("Requires Cache dependencies in Edit Pipeline. Manage storage in Package Library.")
                 Button("Dependency Doctor…") { trial = "trial" }
             }
             Text(

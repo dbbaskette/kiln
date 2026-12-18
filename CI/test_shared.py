@@ -1,3 +1,6 @@
+import fcntl
+import os
+import time
 import base64
 import gzip
 import hashlib
@@ -6,11 +9,13 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
+import cache_policy
 import packages
 import security
 import shared
@@ -211,6 +216,7 @@ class LibraryTests(unittest.TestCase):
                 mounts = [m for m in spec["mounts"] if m["guest"] == "/kiln-packages"]
                 self.assertEqual(bool(mounts), should_share)
                 if should_share:
+                    self.assertNotIn("npm_config_cache=/cache/npm", spec["environment"])
                     self.assertTrue(mounts[0]["readOnly"])
                     self.assertFalse(Path(mounts[0]["host"]).exists())
                     self.assertIn(". /kiln-packages/setup.sh", spec["command"][-1])
@@ -236,3 +242,131 @@ class LibraryTests(unittest.TestCase):
         bom = security.inventory_bom(items)
         self.assertEqual({p["purl"].split("/")[0] for p in bom["components"]},
                          {"pkg:npm", "pkg:maven", "pkg:pypi", "pkg:swift", "pkg:cargo", "pkg:golang"})
+
+    def test_gateway_switches_to_mac_then_recovers_when_mac_evicts(self):
+        path = "org/tools/lib/1/lib-1.jar"
+        data = b"verified"
+        url = "https://repo.maven.apache.org/maven2/" + path
+        target = self.root/"package-pool"/hashlib.sha256(url.encode()).hexdigest()
+        server = shared.Gateway(self.root, "127.0.0.1", "127.0.0.1")
+        self.addCleanup(server.close)
+
+        def read():
+            client = http.client.HTTPConnection(*server.server_address, timeout=5)
+            try:
+                client.request("GET", "/" + server.token + "/maven/" + path)
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), data)
+            finally:
+                client.close()
+
+        with patch.object(shared, "metadata", return_value=hashlib.sha256(data).hexdigest().encode()) as metadata, \
+                patch.object(shared, "https", side_effect=lambda url, out: out.write(data)) as fetch:
+            read()
+            self.assertEqual(target.read_bytes(), data)
+            local = self.write(self.home/".m2/repository"/path, b"wrong")
+            read()
+            self.assertEqual(local.read_bytes(), b"wrong")
+            self.assertEqual(target.read_bytes(), data)
+            local.write_bytes(data)
+            read()
+            self.assertFalse(target.exists())
+            self.assertEqual(local.read_bytes(), data)
+            self.assertEqual(shared.summary(self.root)["stats"]["Maven"]["host"], 1)
+            self.assertEqual(fetch.call_count, 1)
+            local.unlink()
+            read()
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(metadata.call_count, 1)
+
+    def test_old_download_uses_mac_without_registry(self):
+        path = "org/tools/lib/1/lib-1.jar"
+        url = "https://repo.maven.apache.org/maven2/" + path
+        target = self.write(self.root/"package-pool"/hashlib.sha256(url.encode()).hexdigest(), b"ok")
+        self.write(self.home/".m2/repository"/path, b"ok")
+        with patch.object(shared, "metadata", side_effect=AssertionError), \
+                shared.central(self.root, "Gradle", path, False) as file:
+            self.assertEqual(file.read(), b"ok")
+        self.assertFalse(target.exists())
+
+    def test_policy_preview_and_idle_cleanup_keep_user_data_and_scanner(self):
+        project = self.root/"cache"/("1"*32)
+        expired = self.write(project/("2"*24)/"npm/data", b"old")
+        fresh = self.write(project/("3"*24)/"npm/data", b"new")
+        scanner = self.write(self.root/"cache/scanner/trivy/db", b"scanner")
+        secret = self.write(self.home/"private", b"user")
+        (project/("4"*24)).symlink_to(self.home)
+        (expired.parent/"link").symlink_to(self.home)
+        os.utime(expired.parents[1], (1, 1))
+        key = "9"*64
+        blob = self.write(self.root/"package-pool"/key, b"stale")
+        with patch.object(shared.time, "time", return_value=1):
+            shared.record(self.root, key, "npm", "a", "1", 5, "downloads")
+        preview = ci.dispatch("package-storage", "", "")
+        expected = (expired.stat().st_blocks + blob.stat().st_blocks) * 512
+        self.assertEqual(sum(x["eligible"] for x in preview["groups"]), expected)
+        with shared.locked(self.root, "sessions.lock", False):
+            self.assertRaises(ci.Issue, ci.dispatch, "package-clean", "", "")
+        with (self.root/"queue.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            cache_policy.maintain(self.root)
+            self.assertTrue(expired.exists())
+        run = self.root/"runs/test/run.json"
+        ci.write(run, dict(cleaned=False))
+        cache_policy.maintain(self.root)
+        self.assertTrue(blob.exists())
+        ci.write(run, dict(cleaned=True))
+        cache_policy.maintain(self.root)
+        self.assertFalse(blob.exists() or expired.exists())
+        self.assertFalse(shared.summary(self.root)["rows"])
+        self.assertEqual(shared.summary(self.root)["stats"]["npm"]["downloads"], 1)
+        for f in [fresh, scanner, secret]:
+            self.assertTrue(f.exists())
+
+    def test_budget_and_disabled_policy(self):
+        old = ("a", "shared", 100, 2**20)
+        fresh = ("b", "legacy", 200, 2**20)
+        policy = cache_policy.settings(self.root, dict(days=0, limitMiB=1))
+        self.assertEqual(cache_policy.settings(self.root), policy)
+        self.assertEqual(list(cache_policy.plan([fresh, old], policy, time.time())), [old])
+        self.assertFalse(list(cache_policy.plan([old], dict(days=0, limitMiB=0), time.time())))
+        for value in [-1, False, 2.5, "1"]:
+            self.assertRaises(ValueError, cache_policy.settings, self.root, dict(days=value, limitMiB=1))
+
+    def test_manual_cleanup_rechecks_duplicate_npm_content_in_one_project(self):
+        code = hashlib.sha512(b"abc").hexdigest()
+        def put(project, step, data):
+            return self.write(self.root/"cache"/(project*32)/(step*24)/"npm/_cacache/content-v2/sha512"
+                              /code[:2]/code[2:4]/code[4:], data)
+        first = put("a", "b", b"abc")
+        second = put("a", "c", b"bad")
+        separate = put("d", "e", b"abc")
+        os.utime(self.root/"cache"/("a"*32)/("b"*24), (time.time()-60, time.time()-60))
+        size = first.stat().st_blocks * 512
+        self.assertEqual(cache_policy.report(self.root)["duplicateNpm"], size)
+        self.assertEqual(ci.dispatch("package-clean", "", "")["freed"], 0)
+        second.write_bytes(b"abc")
+        cache_policy.maintain(self.root)
+        self.assertTrue(first.exists())
+        self.assertEqual(ci.dispatch("package-clean", "", "")["freed"], size)
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists() and separate.exists())
+        self.assertEqual(cache_policy.report(self.root)["duplicateNpm"], 0)
+
+    def test_storage_cli_and_gui_helper_end_to_end(self):
+        env = dict(os.environ, KILN_CI_HOME=str(self.root))
+        def invoke(name, *args, data=None):
+            return json.loads(subprocess.check_output(
+                [sys.executable, "-I", str(Path(__file__).with_name(name)), *args],
+                input=data, env=env, text=True))
+        content = self.write(self.root/"cache"/("a"*32)/("b"*24)/"data", b"fixture")
+        os.utime(content.parent, (1, 1))
+        policy = invoke("kiln_ci.py", "package-policy", data='{"days":7,"limitMiB":256}')
+        preview = invoke("kiln", "--json", "package", "storage")
+        self.assertTrue(content.is_file())
+        self.assertEqual(preview["policy"], policy)
+        self.assertGreater(preview["groups"][0]["eligible"], 0)
+        result = invoke("kiln_ci.py", "package-clean")
+        self.assertEqual(result["freed"], preview["groups"][0]["eligible"])
+        self.assertFalse(content.exists())

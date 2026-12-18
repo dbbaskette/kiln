@@ -22,6 +22,16 @@ class StudioTests(unittest.TestCase):
     def action(self, action, **kwargs):
         return studio.dispatch(action, dict(project=self.id, **kwargs))
 
+    def test_dependency_tools_respect_project_cache_opt_out(self):
+        self.project["config"]["cache"] = False
+        ci.write(ci.project_file(self.id), self.project)
+        (self.repo/"pom.xml").write_text("<project/>")
+        with patch.object(studio, "launch") as launch:
+            self.assertRaises(ci.Issue, self.action, "warm")
+            launch.assert_not_called()
+            self.action("trial")
+            self.assertFalse(launch.call_args.args[2]["cache"])
+
     def test_checkpoint(self):
         self.action("checkpoint")
         uid = self.action("overview")["checkpoints"][0]["id"]

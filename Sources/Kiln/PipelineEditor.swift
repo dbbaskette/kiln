@@ -27,7 +27,7 @@ struct PipelineEditor: View {
     private var cacheSummary: String {
         guard cache else { return "Off for this project" }
         guard let macSharing else { return "Mac sharing unknown" }
-        return macSharing ? "Mac sharing on for eligible checks" : "Project only · Mac sharing off"
+        return macSharing ? "Mac first · Kiln fallback" : "Kiln caches · Mac sharing off"
     }
     @State private var base: String
     @State private var linuxBase: String
@@ -251,12 +251,12 @@ struct PipelineEditor: View {
                 Spacer()
                 Button("Package Library") { showPackageInfo.toggle() }
                     .popover(isPresented: $showPackageInfo) {
-                        Text("Manage → Package Library controls Mac sharing. The project must also allow caching. Steps with secret grants skip shared packages. Guest sharing is configured separately.")
+                        Text("Manage → Package Library controls Mac sharing and storage limits. Kiln reads verified Mac files first and stores missing downloads. With Mac sharing off, project caches and the Maven and Hybrid npm stores can still be used. Secret grants bypass caching.")
                             .frame(width: 280).padding()
                     }
                     .buttonStyle(.link).disabled(desk.saving || reviewing)
             }
-                .help("View shared downloads in Manage → Package Library. Other dependency caches are scoped to this project.")
+                .help("View shared downloads in Manage → Package Library. Storage & limits shows usage by project.")
             if steps.contains(where: { $0["platform"] as? String == "macos" }) {
                 baseRow("macOS", os: "darwin", selection: $base)
             }
