@@ -426,17 +426,26 @@ Use this optional controller when a GitHub Actions workflow should send a matchi
 
 ## Agents
 
+### AI settings
+
+Choose **Kiln → Settings…** (⌘,) or the gear beside the Kiln logo. The **AI** page works even before you add a project.
+
+- **Subscriptions** checks Codex and Claude Code independently. **Signed in** means the CLI reports a subscription login. **Chat connected** means Kiln’s tools and skills are set up. Ask Kiln only needs the login. **Recheck** refreshes status without sending a question. **Connect** and **Update** ask for confirmation before changing chat setup.
+- **Ask Kiln and chat commands** sets the provider for new questions and the initial command examples in Agent workspaces. Kiln keeps your previous Ask Kiln choice when available, then uses your previous chat choice, then Codex. A switch inside a question or the chat examples leaves this default unchanged.
+- **Kiln Verify reviewer** sets the global review policy independently. Use **Quality → Kiln Verify → Settings** for project overrides and review triggers. Author identifies who wrote the changes.
+- **Ask Kiln privacy** lets you turn off sending while keeping local previews. CI and Kubernetes log tails start off and can be enabled separately. Log choices apply to new questions. Every send requires preview and confirmation. These controls apply only to Ask Kiln. They do not stop active requests, agent workspaces or configured verification reviews.
+
 ### Ask Kiln
 
 Use the sparkle button beside the information you want to understand. Each question starts with a fresh snapshot.
 
-- **CI → Failures** or a failed run → **Explain failure** compares the failed steps with a previous pass for that project and mode, when available. Clear **Include log tail** to leave out the console excerpt.
+- **CI → Failures** or a failed run → **Explain failure** compares the failed steps with a previous pass for that project and mode, when available. Select **Include log tail** to add a console excerpt.
 - **CI → Pipelines → Optimize pipeline** includes ordered step names, environments, images, service usage, cache and Trivy policy. Kiln leaves out script bodies, secret lists and environment values.
 - **Security → Explain finding** shares the Trivy rule, severity, package and versions. It leaves out target paths and risk notes.
 - **Kubernetes → Containers → Diagnose container** includes status, restart history and recent pod events. For a failing container with restarts, Kiln offers the previous instance’s logs. Use the Logs tab to choose the current instance or turn off the excerpt before review.
 - **What’s Running → Ask Kiln** uses the current list, including search filters. Memory budgets can overlap and differ from actual memory use.
 
-Choose Codex or Claude Code and optionally add a question. **Review request** prepares a local preview. Check it carefully for sensitive names, messages and credentials that automatic filtering missed. Use **Back** to revise or **Cancel** to share nothing.
+Use the default provider or choose Codex or Claude Code for this question. **Review request** prepares a local preview. Check it carefully for sensitive names, messages and credentials that automatic filtering missed. Use **Back** to revise or **Cancel** to share nothing.
 
 **Send** uses your chosen CLI’s signed-in subscription and its usage limits. If needed, sign in from Terminal with `codex login` or `claude auth login`. Kiln sends the reviewed text in a restricted session outside your project. It does not switch clients, fall back to an API key, or apply suggestions. Verify the answer before acting. Copy it before closing the sheet if you want to keep it.
 

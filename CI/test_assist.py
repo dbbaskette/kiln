@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import assist
 import kiln_ci as ci
+import workspace
 
 
 class AssistTests(unittest.TestCase):
@@ -87,6 +88,19 @@ class AssistTests(unittest.TestCase):
         with self.assertRaisesRegex(ci.Issue, "timed out"):
             job.watch()
 
+    def test_selected_subscription_has_independent_missing_timeout_and_login_states(self):
+        with patch.object(workspace, "verify_login", side_effect=subprocess.TimeoutExpired("probe", 15)) as probe:
+            self.assertEqual(workspace.dispatch("clients", "claude"), {"claude": "timeout"})
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.args[0], "claude")
+        with patch.object(workspace, "verify_login", side_effect=ci.Issue("sensitive account info")):
+            with patch.object(workspace.shutil, "which", return_value=None):
+                self.assertEqual(workspace.subscription_status("codex"), "missing")
+            with patch.object(workspace.shutil, "which", return_value="/test"):
+                self.assertEqual(workspace.subscription_status("claude"), "login")
+        with self.assertRaises(ci.Issue):
+            workspace.dispatch("clients", "other")
+
     def test_end_to_end_both_cli_protocols(self):
         # Run the production argument parser, login probe and request subprocess. Pin executable
         # discovery to a local fixture so a developer's actual subscriptions cannot be used.
@@ -101,6 +115,9 @@ if args == ['login', 'status']:
     print('Logged in using ChatGPT')
 elif args == ['auth', 'status', '--json']:
     print(json.dumps(dict(loggedIn=True, authMethod='claude.ai')))
+elif args[:2] == ['mcp', 'get']:
+    print('No MCP server')
+    sys.exit(1)
 elif args[0] == 'exec':
     assert '--ephemeral' in args and 'read-only' in args and '--ignore-user-config' in args
     assert args[args.index('shell_tool') - 1] == '--disable'
@@ -120,9 +137,9 @@ fixture = sys.argv.pop(1)
 workspace.executable = lambda name: fixture
 sys.exit(kiln_ci.main())
 """
-        def run(action, payload):
+        def run(action, payload, command="assist"):
             p = subprocess.run(
-                [sys.executable, "-I", "-c", bootstrap, str(Path(ci.__file__).parent), str(fixture), "assist", action],
+                [sys.executable, "-I", "-c", bootstrap, str(Path(ci.__file__).parent), str(fixture), command, action],
                 input=json.dumps(payload), text=True, capture_output=True, timeout=15, cwd=self.root,
                 env=dict(os.environ, HOME=str(self.root), KILN_CI_HOME=str(self.root),
                          OPENAI_API_KEY="fixture", ANTHROPIC_API_KEY="fixture", SSH_AUTH_SOCK="fixture"),
@@ -137,5 +154,8 @@ sys.exit(kiln_ci.main())
         self.assertIn("database unavailable", preview["prompt"])
         path.write_text("updated after review")
         for client, prefix in [("codex", "Codex:"), ("claude", "Claude:")]:
+            self.assertEqual(run(client, {}, "clients"), {client: "ready"})
+            self.assertEqual(run(client, {}, "connection"), {"server": "missing", "skills": False})
+            self.assertFalse((self.root / ("." + client)).exists())
             result = run("send", dict(preview, client=client, approved=True))
             self.assertEqual(result["answer"], prefix + preview["prompt"])

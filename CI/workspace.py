@@ -799,17 +799,25 @@ def review(action, uid, digest):
         return dict(status=action)
 
 
+def subscription_status(client):
+    """Only expose the subscription state. Never return account details or CLI output."""
+    ci.check(client in CLIENTS, "Select Codex or Claude Code.")
+    try:
+        with tempfile.TemporaryDirectory() as cwd:
+            verify_login(client, cwd)
+        return "ready"
+    except sp.TimeoutExpired:
+        return "timeout"
+    except ci.Issue:
+        return "login" if shutil.which(client, path=client_env()["PATH"]) else "missing"
+    except (ValueError, OSError, sp.SubprocessError, AttributeError):
+        return "unavailable"
+
+
 def dispatch(command, value, *, options=None):
     if command == "clients":
-        clients = {}
-        with tempfile.TemporaryDirectory() as cwd:
-            for client in CLIENTS:
-                try:
-                    verify_login(client, cwd)
-                    clients[client] = "ready"
-                except (ci.Issue, ValueError, OSError, sp.SubprocessError):
-                    clients[client] = "login" if shutil.which(client, path=client_env()["PATH"]) else "missing"
-        return clients
+        # Individual UI rows check independently so a stalled CLI cannot block the other.
+        return {client: subscription_status(client) for client in ([value] if value else CLIENTS)}
     if command != "workspace":
         return review(command, value, sys.stdin.read().strip() if command != "patch" else "")
     ci.check(not os.environ.get("TART_WORKER"), "Nested workspace launches are disabled.")

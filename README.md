@@ -671,6 +671,8 @@ Open **Quality → Security** and pick a project or **Scan folder** for a Git ch
 | `/kiln-verify --reviewer codex` | Start in Claude Code, run the checks and ask Codex for the review. |
 | `$kiln-verify --no-agent` | Run CI and Trivy without launching a reviewer. |
 
+Open [Kiln → Settings → AI](docs/getting-started.md#ai-settings) with **⌘,** to check both subscriptions, set the preferred provider and global Verify reviewer, and control Ask Kiln log sharing or limit it to local previews.
+
 [Ask Kiln](docs/getting-started.md#ask-kiln) can explain failed runs and Trivy findings, suggest pipeline improvements, diagnose Kubernetes containers and answer questions about active workloads. Review the local snapshot before sending it to a signed-in Codex or Claude Code CLI. Answers are advisory.
 
 Use `/` in Claude Code or `$` in Codex. [Connect your client](#connect-once) once. In **Quality → Kiln Verify → Settings**, choose a reviewer, review depth and focus areas. Start manually or opt into review after a managed task or before a merge through Kiln skills. [Configure visual checks, benchmarks and proposed fixes →](docs/studio-verify.md)

@@ -109,25 +109,31 @@ struct AskKilnButton: View {
 struct AskKilnSheet: View {
     let context: KilnQuestion
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("askKiln.client") private var client = "codex"
+    private let defaults: UserDefaults
+    @AppStorage private var allowSending: Bool
+    @State private var options: AIRequestOptions
     @State private var question = ""
-    @State private var includeLogs = true
     @State private var prompt = ""
     @State private var answer = ""
     @State private var error = ""
     @State private var busy = false
 
-    private var provider: String { client == "claude" ? "Claude Code" : "Codex" }
+    init(context: KilnQuestion, defaults: UserDefaults = .standard) {
+        self.context = context
+        self.defaults = defaults
+        _allowSending = AppStorage(wrappedValue: true, AISettingsKeys.send, store: defaults)
+        _options = State(initialValue: AIRequestOptions(kind: context.kind, defaults: defaults))
+    }
+
+    private var provider: String { options.provider.title }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label(context.kind.title, systemImage: "sparkles").font(.title2.bold())
                 Spacer()
-                Picker("Client", selection: $client) {
-                    Text("Codex").tag("codex")
-                    Text("Claude Code").tag("claude")
-                }.pickerStyle(.segmented).frame(width: 230).disabled(busy || !answer.isEmpty)
+                AIProviderPicker(selection: $options.provider)
+                    .frame(width: 260).disabled(busy || !answer.isEmpty)
             }
             Text(context.subject).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
             Divider()
@@ -137,7 +143,7 @@ struct AskKilnSheet: View {
                     .lineLimit(2...4).textFieldStyle(.roundedBorder).disabled(busy)
                 if context.runID != nil || context.logArgs != nil {
                     let previous = context.logArgs?.contains("--previous") == true
-                    Toggle(previous ? "Include previous instance log tail" : "Include log tail", isOn: $includeLogs)
+                    Toggle(previous ? "Include previous instance log tail" : "Include log tail", isOn: $options.includeLogs)
                         .disabled(busy)
                 }
                 Text("Review the snapshot locally first. Kiln filters common credentials, but logs and names may still contain private data.")
@@ -151,7 +157,9 @@ struct AskKilnSheet: View {
                         .font(answer.isEmpty ? .callout.monospaced() : .body)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(12).modifier(LibraryGlassSurface())
-                Text(answer.isEmpty
+                Text(answer.isEmpty && !allowSending
+                     ? "Local preview only. Enable sending in Kiln → Settings → AI."
+                     : answer.isEmpty
                      ? "Check for sensitive details. Sending uses your signed-in \(provider) subscription and counts toward its limits."
                      : "Review suggestions before acting. Kiln hasn’t applied changes.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -180,7 +188,8 @@ struct AskKilnSheet: View {
                     Button("Review request…") { perform(send: false) }
                         .buttonStyle(CIActionStyle()).disabled(question.count > 1000)
                 } else {
-                    Button("Send to \(provider)") { perform(send: true) }.buttonStyle(CIActionStyle())
+                    Button("Send to \(provider)") { perform(send: true) }
+                        .buttonStyle(CIActionStyle()).disabled(!allowSending)
                 }
             }.disabled(busy)
         }
@@ -196,11 +205,11 @@ struct AskKilnSheet: View {
             defer { busy = false }
             do {
                 if send {
-                    answer = try await KilnQuestion.request("send", [
-                        "client": client, "prompt": prompt, "approved": true
-                    ], field: "answer")
+                    guard allowSending else { return }
+                    let payload = try options.approvedPayload(prompt: prompt, defaults: defaults)
+                    answer = try await KilnQuestion.request("send", payload, field: "answer")
                 } else {
-                    prompt = try await context.preview(question: question, logs: includeLogs)
+                    prompt = try await context.preview(question: question, logs: options.includeLogs)
                 }
             } catch {
                 self.error = error.localizedDescription
