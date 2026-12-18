@@ -35,6 +35,10 @@ struct KilnApp: App {
     @StateObject private var monitor = ActivityMonitor()
     @FocusedValue(\.libraryActions) private var libraryActions
 
+    init() {
+        AISettingsKeys.migrate(in: .standard)
+    }
+
     var body: some Scene {
         WindowGroup("Kiln", id:"library") {
             LibraryView(activity: monitor.desk)
@@ -86,6 +90,9 @@ struct KilnApp: App {
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(libraryActions == nil)
             }
+        }
+        Settings {
+            AISettingsView().tint(LibraryTheme.berry)
         }
         MenuBarExtra("Kiln", systemImage: "flame.fill") {
             StudioMenu(desk:monitor.desk,store:store)
@@ -760,6 +767,8 @@ struct LibraryView: View {
                 if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
                     ProgressView().controlSize(.mini)
                 }
+                AISettingsLink().labelStyle(.iconOnly).buttonStyle(.plain)
+                    .foregroundStyle(.secondary).help("AI Settings (⌘,)")
             }.padding(.horizontal, 15).frame(height: 74)
             sidebarSearch.frame(height: 44, alignment: .top)
             if area == .machines {

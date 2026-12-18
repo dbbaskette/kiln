@@ -44,22 +44,15 @@ enum AgentExample: String, CaseIterable {
 }
 
 struct AgentWorkspace: View {
-    private struct Connection: Decodable {
-        let server: String
-        let skills: Bool
-        var ready: Bool { server == "connected" && skills }
-    }
     @ObservedObject var desk: CIDesk
     let query: String
-    @AppStorage("workspaceChatClient") private var client = "claude"
-    @State private var connection: Connection?
-    @State private var login = ""
+    @AppStorage(AISettingsKeys.provider) private var preferred = AIProvider.codex
+    @State private var selection: AIProvider?
     @State private var copied = ""
-    @State private var confirm = false
-    @State private var busy = false
-    @State private var message = ""
+    private var provider: AIProvider { selection ?? preferred }
+    private var client: String { provider.rawValue }
     @State private var example = AgentExample.checks
-    private var name: String { client == "codex" ? "Codex" : "Claude Code" }
+    private var name: String { provider.title }
     private var project: CIProject? {
         desk.studioProject
     }
@@ -82,13 +75,8 @@ struct AgentWorkspace: View {
                 if let error = desk.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             }.padding(3)
         }
-        .task(id: client) { await refresh(client) }
-        .alert("Connect \(name) to Kiln?", isPresented: $confirm) {
-            Button("Connect") { Task { await refresh(client, install: true) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Install seven personal skills and register the tart-workspaces MCP server for this user. Your first task adds the current Git project automatically. Client permissions still apply. No task starts during setup.")
-        }
+        .onChange(of: preferred) { _ in selection = nil }
+        .onChange(of: client) { _ in copied = "" }
     }
 
     private var banner: some View {
@@ -111,30 +99,11 @@ struct AgentWorkspace: View {
             HStack {
                 Text("Chat commands").font(.title3.bold())
                 Spacer()
-                Picker("Assistant", selection: $client) {
-                    Text("Claude Code").tag("claude")
-                    Text("Codex").tag("codex")
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 220).disabled(busy)
+                AIProviderPicker(selection: Binding(get: { provider }, set: { selection = $0 }))
+                    .labelsHidden().frame(width: 220)
+                AISettingsLink().labelStyle(.iconOnly).help("AI Settings")
             }
-            HStack(spacing: 10) {
-                if connection?.ready == true {
-                    Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(LibraryTheme.mint)
-                } else if login == "missing" {
-                    Text("Install the \(name) CLI first.")
-                } else if connection != nil {
-                    Button("Connect \(name)…") { confirm = true }.buttonStyle(CIActionStyle()).disabled(busy)
-                }
-                if login == "login" {
-                    Text(client == "codex" ? "Run codex login in Terminal" : "Run claude auth login in Terminal")
-                        .textSelection(.enabled)
-                } else if login == "ready" {
-                    Label("Signed in", systemImage: "lock.fill").foregroundStyle(.secondary)
-                }
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                Button("Recheck") { Task { await refresh(client) } }.disabled(busy)
-            }.font(.callout)
-            if !message.isEmpty { Text(message).font(.callout).textSelection(.enabled) }
+            AIClientStatus(provider: provider, preview: desk.preview).id(provider)
             Text("Copy a command into your chat. For a workspace, add the task you want done.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("Try a complete prompt") {
@@ -235,31 +204,6 @@ struct AgentWorkspace: View {
                 }.buttonStyle(.plain)
             }
         }.padding(18).modifier(LibraryGlassSurface())
-    }
-
-    private func refresh(_ selected: String, install: Bool = false) async {
-        guard !busy || !install else { return }
-        message = ""
-        busy = true
-        copied = ""
-        login = ""
-        connection = nil
-        defer { if client == selected { busy = false } }
-        if desk.preview {
-            login = "ready"
-            connection = Connection(server: "connected", skills: true)
-            return
-        }
-        do {
-            let clients = try await CITool.invoke(["clients"])
-            guard selected == client else { return }
-            login = try JSONDecoder().decode([String: String].self, from: clients)[selected] ?? "missing"
-            guard login != "missing" else { return }
-            let result = try await CITool.invoke([install ? "connect" : "connection", selected])
-            guard selected == client else { return }
-            connection = try JSONDecoder().decode(Connection.self, from: result)
-            if install { message = "Open a new chat to load the commands." }
-        } catch { message = error.localizedDescription }
     }
 }
 

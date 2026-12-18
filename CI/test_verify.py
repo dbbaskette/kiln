@@ -36,6 +36,20 @@ class VerifyTests(unittest.TestCase):
         self.assertTrue((ci.ROOT / "runs" / result["verifyID"] / "verification.json").exists())
         self.ask.assert_not_called()
 
+    def test_settings_reviewer_keeps_other_defaults_and_project_overrides(self):
+        verify.settings(self.id, dict(scope="global", settings=dict(depth="quick", trigger="before-merge")))
+        verify.settings(self.id, dict(scope="project", settings=dict(reviewer="none")))
+        before = verify.dispatch("verify-policy", "global")["defaults"]
+        with patch("sys.stdin", io.StringIO(json.dumps(dict(reviewer="claude")))):
+            verify.dispatch("verify-settings", "global")
+        after = verify.policies(self.id)
+        self.assertEqual(after["defaults"], dict(before, reviewer="claude"))
+        self.assertEqual(after["settings"]["reviewer"], "none")
+        self.assertEqual(verify.policies("b"*32)["settings"]["reviewer"], "claude")
+        with patch("sys.stdin", io.StringIO(json.dumps(dict(reviewer="other")))), self.assertRaises(ci.Issue):
+            verify.dispatch("verify-settings", "global")
+        self.assertEqual(verify.policies(self.id), after)
+
     def test_choice(self):
         self.assertEqual(verify.choose("auto", "codex", ["codex"]), "codex")
         self.assertEqual(verify.choose("auto", "claude", ["claude", "codex"]), "codex")

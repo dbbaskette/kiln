@@ -164,8 +164,20 @@ struct StudioVerify: View {
                         if !Task.isCancelled { login = try JSONDecoder().decode([String: String].self, from: clients) }
                     } catch { desk.error = error.localizedDescription }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .kilnReviewPolicyChanged)) { _ in
+                    guard !desk.preview else { return }
+                    Task {
+                        do {
+                            let data = try await CITool.invoke(["verify-policy", project.id])
+                            guard desk.studioID == project.id else { return }
+                            policy = try JSONDecoder().decode(ReviewPreferences.self, from: data)
+                        } catch { desk.error = error.localizedDescription }
+                    }
+                }
                 .sheet(isPresented: $edit) {
-                    ReviewSettings(project: project, preferences: policy, clients: login) { updated in policy = updated
+                    ReviewSettings(project: project, preferences: policy, clients: login) { updated in
+                        policy = updated
+                        NotificationCenter.default.post(name: .kilnReviewPolicyChanged, object: nil)
                     }
                 }
             } else {

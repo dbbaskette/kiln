@@ -714,8 +714,16 @@ def run(project, request, parent=None):
 
 
 def dispatch(command, value, *, request=None):
-    if command == "verify-settings" and value == "global":
-        return settings("0" * 32, json.load(os.sys.stdin))
+    if value == "global" and command in ("verify-policy", "verify-settings"):
+        pid = "0" * 32
+        if command == "verify-policy":
+            return policies(pid)
+        update = json.load(os.sys.stdin)
+        if set(update) == {"reviewer"}:
+            # Change only this field, preserving depth, triggers and all project overrides.
+            options = dict(policies(pid)["defaults"], reviewer=update["reviewer"])
+            update = dict(scope="global", settings=options)
+        return settings(pid, update)
     path = Path(value).resolve()
     if path.is_dir() and value:
         path = ci.project_root(path)
