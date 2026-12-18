@@ -131,6 +131,9 @@ struct CIFailures: View {
       Text(group.title).font(.headline)
       Text(latest.context).foregroundStyle(.secondary).textSelection(.enabled)
       HStack {
+        if latest.status == "Failed" {
+          AskKilnButton(kind: .failure) { .failure(latest.id, latest.project + " · " + latest.job) }
+        }
         Button("Latest log") { selected = latest }
         if let run = desk.snapshot.runs.first(where: { $0.id == latest.id }), run.diagnosable {
           Button("Investigate") { desk.investigate(run) }

@@ -1872,6 +1872,9 @@ def dispatch(command, value, mode, expected=None):
             return studio.dispatch(value, json.load(sys.stdin))
         import verify
         return verify.dispatch(command, value)
+    if command == "assist":
+        import assist
+        return assist.dispatch(value, json.loads(sys.stdin.buffer.read(262145)))
     if command == "security":
         return security_tool().review(value)
     if command == "risk":
@@ -2065,7 +2068,7 @@ def main():
     sys.dont_write_bytecode=True
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="edit-pipeline generate-pipeline diff-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing package-storage package-policy package-clean clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="assist edit-pipeline generate-pipeline diff-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing package-storage package-policy package-clean clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     parser.add_argument("--expect")

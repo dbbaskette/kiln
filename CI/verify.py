@@ -246,7 +246,7 @@ def command(client, images):
     ]
 
 
-def ask(job, client, prompt, images):
+def request_text(job, client, prompt, images):
     import base64
 
     for secret in job.mask:
@@ -300,9 +300,15 @@ def ask(job, client, prompt, images):
         stdout.seek(0)
         result = stdout.read(8 * 1024 * 1024).decode().strip()
     if client == "claude":
+        ci.check(result, "Claude Code returned no answer.")
         event = json.loads(result.splitlines()[-1])
         ci.check(event.get("type") == "result" and not event.get("is_error"), "Claude review was incomplete.")
         result = event["result"]
+    return result
+
+
+def ask(job, client, prompt, images):
+    result = request_text(job, client, prompt, images)
     try:
         return json.loads(result.removeprefix("\x60\x60\x60json").removesuffix("\x60\x60\x60").strip())
     except ValueError as exc:
