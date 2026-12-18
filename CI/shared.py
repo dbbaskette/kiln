@@ -592,6 +592,11 @@ class Handler(packages.BaseHTTPRequestHandler):
 
 
 class Gateway(packages.Central):
+    # Backpressure belongs on the accept loop, before spawning worker threads.
+    # Keep the peer check and 12-worker limit while allowing short fetch bursts.
+    request_queue_size = 32
+    slot_timeout = 5
+
     def __init__(self, root, host, peer):
         import secrets
         self.token = secrets.token_hex(24)
@@ -638,7 +643,7 @@ def activation(base, kinds):
     parts = ['# Kiln session. Source in the guest only.', 'export KILN_PACKAGES="'+base+'"',
              'kiln_tmp=$(mktemp -d) || return 1']
     if "npm" in kinds:
-        parts += ['export npm_config_registry="$KILN_PACKAGES/npm/" npm_config_audit=false npm_config_omit_lockfile_registry_resolved=true npm_config_update_notifier=false',
+        parts += ['export npm_config_registry="$KILN_PACKAGES/npm/" npm_config_audit=false npm_config_omit_lockfile_registry_resolved=true npm_config_update_notifier=false npm_config_maxsockets=6',
                   'export npm_config_cache="$kiln_tmp/npm"']
     if "pip" in kinds:
         parts += ['export PIP_INDEX_URL="$KILN_PACKAGES/pip/simple/" PIP_TRUSTED_HOST="'+host+'"',
