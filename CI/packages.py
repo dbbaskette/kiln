@@ -99,6 +99,7 @@ class CentralRequest(BaseHTTPRequestHandler):
 class Central(ThreadingHTTPServer):
     """Only the current guest can read. No shared writable mount, no daemon between runs."""
     daemon_threads = False
+    slot_timeout = 0
 
     def __init__(self, host, peer, cache, scratch, handler=CentralRequest):
         self.peer, self.cache, self.scratch = peer, cache, scratch
@@ -112,7 +113,7 @@ class Central(ThreadingHTTPServer):
 
     def verify_request(self, request, address):
         request.settimeout(25)
-        return address[0] == self.peer and self.slots.acquire(blocking=False)
+        return address[0] == self.peer and self.slots.acquire(timeout=self.slot_timeout)
 
     def process_request_thread(self, *args):
         try:

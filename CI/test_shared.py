@@ -370,3 +370,31 @@ class LibraryTests(unittest.TestCase):
         result = invoke("kiln_ci.py", "package-clean")
         self.assertEqual(result["freed"], preview["groups"][0]["eligible"])
         self.assertFalse(content.exists())
+
+    def test_gateway_queues_authorized_burst_with_bounded_workers(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        server = shared.Gateway(self.root, "127.0.0.1", "127.0.0.1")
+        self.addCleanup(server.close)
+        self.assertIn("npm_config_maxsockets=6", shared.activation(server.base, ["npm"]))
+        client = http.client.HTTPConnection(*server.server_address, timeout=8)
+        self.addCleanup(client.close)
+        for _ in range(12):
+            self.assertTrue(server.slots.acquire(blocking=False))
+        self.assertFalse(server.slots.acquire(blocking=False))
+        waiting = Event()
+        acquire = server.slots.acquire
+
+        def busy(*args, **kwargs):
+            waiting.set()
+            return acquire(*args, **kwargs)
+
+        with patch.object(server.slots, "acquire", side_effect=busy), ThreadPoolExecutor(1) as executor:
+            client.request("GET", "/" + server.token + "/cargo/config.json")
+            response = executor.submit(client.getresponse)
+            self.assertTrue(waiting.wait(3))
+            server.slots.release()
+            self.assertEqual(response.result(timeout=5).status, 200)
+            for _ in range(11):
+                server.slots.release()
