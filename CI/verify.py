@@ -499,6 +499,7 @@ class Verify(ci.Pipeline):
             config["security"] = "report"
         super().__init__(Path(project["path"]), config, "full", directory, project["id"])
         self.record.update(mode="verify", steps=[], detail="Verification", execution=None,
+                           trigger="Merge check" if self.merge else "Verify",
                            scan=not self.just_review, agentReview=self.author!="human" or bool(self.patch_source))
         self.save()
 

@@ -43,6 +43,8 @@ extension CIRun {
   var scopeID: String { sourceID ?? project }
   var sourceLabel: String {
     var fields = [String]()
+    if let initiator { fields.append(initiator) }
+    if let sessionTag, !sessionTag.isEmpty { fields.append(sessionTag) }
     if oneOff == true { fields.append("One-off") }
     if sourceName != nil && name != sourceName { fields.append("Checkout " + name) }
     if let branch { fields.append(branch) }
@@ -109,7 +111,7 @@ extension CIRun {
   }
   var retryable: Bool {
     status == "Failed" && cleaned == true && oneOff != true && execution == nil && bisect == nil
-      && reproducing == nil && ["quick", "full", "release"].contains(mode)
+      && reproducing == nil && ["quick", "affected", "full", "release"].contains(mode)
   }
 }
 
@@ -192,6 +194,8 @@ struct CIOverview: View {
   @ViewBuilder private func modes(_ project: CIProject) -> some View {
     Button("Quick Test") { desk.command(["run", project.id, "quick"]) }.disabled(
       !project.supports("quick"))
+    Button("Affected checks…") { desk.command(["run", project.id, "affected"]) }.disabled(
+      !project.supports("full"))
     Button("Full CI") { desk.command(["run", project.id, "full"]) }.disabled(
       !project.supports("full"))
     Button("Release Test") { desk.command(["run", project.id, "release"]) }.disabled(
@@ -211,6 +215,7 @@ struct CIOverview: View {
       Divider().frame(height: 14)
       Label("\(waiting.count) queued", systemImage: "clock")
       Spacer()
+      Button("Insights") { desk.select("insights") }.buttonStyle(.link)
       Button("Failures") { desk.select("failures") }.buttonStyle(.link)
       Button("All runs") { desk.select("runs") }.buttonStyle(.link)
     }.font(.headline)

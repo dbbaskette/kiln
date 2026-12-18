@@ -7,7 +7,7 @@ struct RunPreview: Decodable, Identifiable {
         var serviceImages: [String: String]?
         var servicePorts: [String: Int]?
         var trivy: Bool?
-        var command: String?
+        var command, reason: String?
     }
     let digest: String
     let memory: Int
@@ -15,8 +15,9 @@ struct RunPreview: Decodable, Identifiable {
     var args = [String]()
     var mode = ""
     var branch, security: String?
+    var impact: CIImpact?
     var modeName: String {
-        ["quick": "Quick Test", "full": "Full CI", "release": "Release Test"][mode] ?? "CI"
+        ["affected": "Affected checks", "quick": "Quick Test", "full": "Full CI", "release": "Release Test"][mode] ?? "CI"
     }
     var scanSummary: String {
         guard checks.contains(where: { $0.trivy == true }) else { return "No Kiln scan in this run" }
@@ -24,7 +25,7 @@ struct RunPreview: Decodable, Identifiable {
                 "report": "Trivy · report only"][security ?? ""] ?? "Trivy scan included"
     }
     var id: String { args.joined(separator: "/") }
-    enum CodingKeys: CodingKey { case memory, checks, digest, branch, security }
+    enum CodingKeys: CodingKey { case memory, checks, digest, branch, security, impact }
 }
 
 struct RunPreviewSheet: View {
@@ -43,11 +44,15 @@ struct RunPreviewSheet: View {
                   systemImage:"shield.lefthalf.filled").font(.headline)
             Text("\(plan.memory) MiB guest budget · Mac steps use their base settings.").foregroundStyle(.secondary)
             ScrollView {
+                if let impact = plan.impact { ImpactSummary(impact: impact) }
                 ForEach(plan.checks.indices, id: \.self) { i in
                     let check = plan.checks[i]
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(i + 1). \(check.name)").font(.headline)
                         Text(CIStep(name: check.name, platform: check.platform, status: "Waiting").destination + " · " + check.image).foregroundStyle(.secondary)
+                        if let reason = check.reason, plan.impact?.reason.isEmpty == true {
+                            Label(reason, systemImage: "point.3.connected.trianglepath.dotted").font(.callout)
+                        }
                         if let command = check.command {
                             DisclosureGroup("Command") {
                                 Text(command).font(.callout.monospaced()).textSelection(.enabled)
@@ -68,6 +73,12 @@ struct RunPreviewSheet: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
+                if plan.impact != nil, plan.args.count >= 2 {
+                    Button("Review Full CI") {
+                        dismiss()
+                        desk.command(["run", plan.args[1], "full"])
+                    }
+                }
                 Button("Start " + plan.modeName) { dismiss(); desk.command(plan.args, confirmed: true) }.buttonStyle(CIActionStyle())
             }
         }.padding(22).frame(width: 590, height: 580).background(LibraryBackdrop())

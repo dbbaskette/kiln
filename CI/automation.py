@@ -82,8 +82,10 @@ def commands():
     ):
         p = command(jobs, action, desc)
         path(p)
-        p.add_argument("--mode", choices=MODES, default="full", help="Default full")
+        p.add_argument("--mode", choices=(*MODES, "affected"), default="full", help="Default full")
         if action == "run":
+            p.add_argument("--reason", choices=("edit", "retry", "pre-push", "pre-merge", "manual"),
+                           help="Optional reason shown in run details")
             p.add_argument("--detach", action="store_true", help="Return an ID after startup")
             p.add_argument("--request-id", help="32 lowercase hex digits for safe retries")
             p.add_argument("--expect", help="Require this plan digest")
@@ -108,7 +110,12 @@ def commands():
     path(command(jobs, "latest", "Most recent local run for this project"))
     path(command(jobs, "artifacts", "Browse artifacts across this project's runs"))
     command(jobs, "runner", "Inspect the on-demand GitHub runner service")
+    envs = group("environment", "Disposable branch environments for registered projects")
+    path(command(envs, "list", "Show live branch environments and their local URLs"))
+    path(command(envs, "up", "Run the checked-out branch with .kiln.yml until idle or merged"))
     runs = group("run", "Track runs, view evidence and manage cleanup")
+    p = command(runs, "insights", "Summarize local CI history and shared download savings")
+    p.add_argument("--days", type=int, choices=(7, 30, 90), default=30)
     command(runs, "failures", "Group failures and long waits across retained runs")
     p = command(runs, "list", "List recent local jobs, newest first")
     p.add_argument("--limit", type=int, default=20)
@@ -503,7 +510,7 @@ def summary(record, *, include_steps=False):
         "patch",
         "verifyID",
         "verifyStatus",
-        "oneOff", "sourceName", "branch", "queueStage", "admitted",
+        "initiator", "sessionTag", "trigger", "impact", "oneOff", "sourceName", "branch", "queueStage", "admitted",
         "scanRequested", "scanningImages", "imageFindings",
         "replay",
     )
@@ -552,6 +559,9 @@ def history(args):
     import studio
 
     action = args.operation.split()[-1]
+    if action == "insights":
+        import insights
+        return insights.report(args.days), 0
     if action == "failures":
         import failures
         return failures.report(), 0
@@ -616,6 +626,10 @@ def plan_digest(p, mode):
     import hashlib
 
     inputs = [p["id"], p["config"], mode, ci.BASE]
+    if mode == "affected":
+        import insights
+        p["impact"] = insights.impact(p)
+        inputs.append(p["impact"])
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
@@ -640,7 +654,7 @@ def start(p, args, digest):
         result = existing(uid, digest)
     else:
         if p.get("registration") == "automatic":
-            chat.register_new(p)
+            chat.register_new({k: v for k, v in p.items() if k != "impact"})
         if args.detach:
             # The child atomically claims the run directory. It owns the lease,
             # queue and cancellation lifecycle even if the harness disconnects.
@@ -660,6 +674,8 @@ def start(p, args, digest):
                 "--expect",
                 digest,
             ]
+            if args.reason:
+                command.extend(["--reason", args.reason])
             child = sp.Popen(
                 command, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True
             )
@@ -673,7 +689,7 @@ def start(p, args, digest):
             result = existing(uid, digest)
         else:
             try:
-                result = ci.run_project(p, p["id"], mode, run_id=uid, plan_digest=digest)
+                result = ci.run_project(p, p["id"], mode, run_id=uid, plan_digest=digest, reason=args.reason)
             except FileExistsError:
                 if not folder.exists():
                     raise
@@ -900,6 +916,15 @@ def execute(args, catalog):
             linuxBase=ci.vm_base({}, "linux-vm"),
             limits=studio.resources(),
         ), 0
+    if group == "environment":
+        import studio
+        pid = ci.project_id(ci.project_root(args.path))
+        if action == "list":
+            return [dict(summary(r), endpoint=r.get("endpoint"), route=r.get("route"),
+                         mergeTarget=r.get("mergeTarget")) for r in studio.active_environments()
+                    if r.get("branch") and r["project"] == pid], 0
+        result = studio.dispatch("environment", dict(project=pid, branch=True))
+        return summary(result), outcome(result)
     if group == "run" or cmd == "ci latest":
         return history(args)
     if group in ("ci", "project"):

@@ -64,7 +64,7 @@ class Route(BaseHTTPRequestHandler):
         head = b"\r\n".join(lines)
         started = time.monotonic()
         first = True
-        with socket.create_connection(self.server.destination, timeout=5) as remote:
+        with ci.Relay.connection(self.server.destination, self.server.guest_transport) as remote:
             remote.settimeout(60)
             remote.sendall(head + b"\r\n\r\n" + body)
             self.server.hit(method.decode())
@@ -111,6 +111,9 @@ class Gateway(lab.BoundedServer):
     def __init__(self, job, ip, port, tls):
         self.job = job
         self.destination = (ip, port)
+        self.guest_transport = getattr(job, "guest_transport", False)
+        if self.guest_transport:
+            ci.Relay.bridge(ip)
         name = (
             re.sub("[^a-z0-9]+", "-", job.repo.name.lower()).strip("-")[:48].strip("-")
             or "app"

@@ -463,6 +463,8 @@ class Workspace(ci.Pipeline):
         self.slot = slot
         super().__init__(Path(project["path"]), config, slot, directory, project["id"])
         self.record.update(mode="workspace", execution=self.mode, client=self.client,
+                           initiator=self.client.capitalize(), sessionTag=directory.name[:10],
+                           trigger="Workspace · " + self.mode,
                            detail=ci.redact(self.task)[:240])
         if self.mode == "local":
             self.record["steps"] = []

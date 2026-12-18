@@ -420,6 +420,8 @@ For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Gold
 
 ## Local CI
 
+**Kiln 4.0** adds [Affected checks and CI Insights](docs/getting-started.md#affected-checks), local agent labels, and saved fixes for recurring failures. Run two [branch environments](docs/getting-started.md#branch-environments) side by side with separate apps, service containers and local URLs.
+
 Track the local runner from another device with [Remote Dashboard](docs/getting-started.md#remote-dashboard). Open **Kiln → Settings → Remote Dashboard** and pair on your private network. The read-only view includes pipeline progress, service containers, scan results, the first-in, first-out queue and Mac health. Sharing is off by default.
 
 **CI → Overview** maps the test guest to its disposable service containers. Select a connection to inspect its image, TCP port, startup state and logs. Use **Trace route** in **Kubernetes → Workloads** to open **Topology**, which shows how Ingress rules and Service ports connect to pods, with readiness, EndpointSlice membership and per-container logs.

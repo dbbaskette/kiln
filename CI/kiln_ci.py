@@ -233,7 +233,12 @@ def validate(config):
                 check(isinstance(items, list) and len(items) <= 24 and all(string(v) for v in items),
                       "Use a list of profiles or exact base names.")
             continue
-        keys(step, "name run guest image platform when memory cpus services secrets")
+        keys(step, "name run guest image platform when memory cpus services secrets paths")
+        if "paths" in step:
+            paths = step["paths"]
+            check(isinstance(paths, list) and 1 <= len(paths) <= 64, "List 1–64 files or directories per check.")
+            for root in paths:
+                relative(root)
         secret_bindings(step)
         string(step.get("name"))
         check(step.get("when", "quick") in SLOTS, "Choose quick, full or release.")
@@ -364,6 +369,8 @@ def plan(config, mode):
         validate(config)
     if mode == "scan":
         return [scan_step()]
+    if mode == "affected":
+        mode = "full"
     chosen = [step for level in SLOTS[:SLOTS.index(mode)+1] for step in config["steps"]
               if step.get("when", "quick") == level]
     check(chosen, "No checks for this mode. Choose Full CI or edit your pipeline.")
@@ -629,15 +636,19 @@ class Relay:
                 self.clients.add(client)
             threading.Thread(target=self.tunnel, args=(client,), daemon=True).start()
 
-    @contextlib.contextmanager
     def upstream(self):
-        if not self.service:
-            with socket.create_connection(self.destination, timeout=5) as remote:
+        return self.connection(self.destination, self.service)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def connection(destination, service):
+        if not service:
+            with socket.create_connection(destination, timeout=5) as remote:
                 yield remote
             return
         # Tart and the engine use different vmnet bridges. Use the system TCP
         # client for the service leg, with no listener or shell on the Mac.
-        host, port = self.destination
+        host, port = destination
         remote, transport = socket.socketpair()
         with remote, transport:
             child = sp.Popen(["/usr/bin/nc", "-4", "-n", "-G", "5", host, str(port)],
@@ -878,6 +889,7 @@ def queue_positions(runs, now=None):
 
 class Pipeline:
     step_offset = 0
+    guest_transport = False
 
     def __init__(self, repo, config, mode, run, project, *, plan_digest=None):
         self.repo, self.config, self.dir = repo, config, run
@@ -898,6 +910,8 @@ class Pipeline:
                            mode=mode, status="Queued", started=time.time(), owned=[], cleaned=False,
                            steps=[step_record(s, config)
                                   for s in ([] if mode == "stack" else plan(config, mode))])
+        import insights
+        self.record.update(insights.attribution(mode))
         if plan_digest:
             self.record['planDigest'] = plan_digest
         self.save()
@@ -1058,7 +1072,7 @@ class Pipeline:
                     time.sleep(.25)
                     continue
                 # Match the VM relay's network path on macOS. No shell or port publishing.
-                if self.service_network:
+                if self.service_network or self.guest_transport:
                     import ipaddress
                     address = str(ipaddress.IPv4Address(ip))
                     if sp.run(["/usr/bin/nc", "-4", "-n", "-z", "-G", "1", address,
@@ -1093,7 +1107,7 @@ class Pipeline:
             prefix = name.upper()
             host, port = values[prefix + "_HOST"], values[prefix + "_PORT"]
             if peer:
-                relay = Relay(peer, (host, int(port)), service=self.service_network is not None)
+                relay = Relay(peer, (host, int(port)), service=self.service_network is not None or self.guest_transport)
                 self.relays.append(relay)
                 host, port = relay.host, str(relay.port)
                 values.update({prefix + "_HOST": host, prefix + "_PORT": port})
@@ -1434,6 +1448,10 @@ class Pipeline:
     def capture(self):
         commit, fingerprint = snapshot(self.repo, self.source)
         self.record.update(commit=commit, fingerprint=fingerprint)
+        if self.record["mode"] == "affected":
+            import insights
+            check(insights.impact(self.original_project) == self.record["impact"],
+                  "Changed paths moved during capture. Preview affected checks again.")
         if getattr(self, "build_gate", False):
             import builder
             self.record["buildSource"] = builder.stage(self.repo, None, [], source=self.source)
@@ -1755,7 +1773,7 @@ def windowed_runs(limit, compact=False):
         if compact:
             title = run["steps"][0]["name"] if run.get("oneOff") and run.get("steps") else None
             run = {k:run[k] for k in ("id","project","name","mode","status","directory","started","finished",
-                                       "oneOff","sourceName","branch","execution","client","readiness") if k in run}
+                                       "oneOff","sourceName","branch","execution","client","readiness","initiator","sessionTag","trigger") if k in run}
             if title:
                 run["jobName"] = title
             run["steps"] = []
@@ -1849,6 +1867,15 @@ def review_command(script):
 
 
 def preview(project, mode):
+    if mode == "affected":
+        import insights
+        report = project["impact"]
+        filtered = dict(project, config=insights.selected(project["config"], report))
+        result = preview(filtered, "full")
+        reasons = iter(report["reasons"])
+        for item in result["checks"]:
+            item["reason"] = "Scan policy" if item["trivy"] else next(reasons)
+        return dict(result, impact=report)
     steps = plan(project["config"], mode)
     services = project["config"].get("services", {})
     extra = [s.get("memory",6144) for s in steps if s.get("platform")=="kubernetes" and s.get("driver")!="namespace"]
@@ -1868,9 +1895,13 @@ def preview(project, mode):
         for s in steps])
 
 
-def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False, build_gate=False):
+def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False, build_gate=False, reason=None):
     """Run the validated plan in memory. Exclusive creation owns the run ID."""
-    check(mode in (*SLOTS, "scan"), "Choose quick, full, release or scan.")
+    check(mode in (*SLOTS, "scan", "affected"), "Choose quick, affected, full, release or scan.")
+    config = project["config"]
+    if mode == "affected":
+        import insights
+        config = insights.selected(config, project["impact"])
     plan(project["config"], mode)
     repo = Path(project["path"])
     check(cache_scan or (repo.resolve() == repo and project_id(repo) == value), "Project moved. Register it again.")
@@ -1883,7 +1914,12 @@ def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_dig
             pipeline.record.update(name="Package Library", cacheScan=True)
             pipeline.save()
         else:
-            pipeline = Pipeline(repo, project["config"], mode, directory, value, plan_digest=plan_digest)
+            pipeline = Pipeline(repo, config, mode, directory, value, plan_digest=plan_digest)
+            if mode == "affected":
+                pipeline.original_project = project
+                pipeline.record.update(impact=project["impact"])
+            pipeline.record.update(trigger=reason or ("One-off check" if one_off else "Pipeline · " + mode))
+            pipeline.save()
         pipeline.build_gate = build_gate
         if one_off:
             pipeline.record.update(oneOff=True, detail="One-off guest check")
@@ -2125,21 +2161,31 @@ def dispatch(command, value, mode, expected=None):
         check(items, "No local runs for this project yet.")
         return max(items, key=lambda r: r["started"])
     if command == "plan":
+        if mode == "affected":
+            import insights
+            return plan(insights.selected(project["config"], insights.impact(project)), mode)
         return plan(project["config"], mode)
     if command in ("preview", "run"):
-        digest = hashlib.sha256(json.dumps([value, mode, project["config"], BASE], sort_keys=True).encode()).hexdigest()
+        inputs = [value, mode, project["config"], BASE]
+        config = project["config"]
+        if mode == "affected":
+            import insights
+            project["impact"] = insights.impact(project)
+            inputs.append(project["impact"])
+            config = insights.selected(config, project["impact"])
+        digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         if command == "preview":
             # Local confirmation only. Keep scripts and environment values out of
             # the automation preview, history and agent APIs.
             result = preview(project, mode)
-            for check_row, step in zip(result["checks"], plan(project["config"], mode)):
+            for check_row, step in zip(result["checks"], plan(config, mode)):
                 script = step.get("run", "")
                 if script and not step.get("scan"):
                     check_row["command"] = review_command(script)
             return dict(result, digest=digest, security=project["config"].get("security", "off"),
                         **checkout_labels(Path(project["path"]), False))
         check(not expected or expected == digest, "Pipeline changed. Preview the run again.")
-        return run_project(project, value, mode, cache_scan)
+        return run_project(project, value, mode, cache_scan, plan_digest=digest)
     raise Issue("Unknown action.")
 
 
@@ -2149,7 +2195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices="assist edit-pipeline generate-pipeline diff-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing package-storage package-policy package-clean clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
-    parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
+    parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "affected", "stdin"), default="quick")
     parser.add_argument("--expect")
     args = parser.parse_args()
     os.umask(0o077)

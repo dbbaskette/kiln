@@ -9,7 +9,6 @@ import re
 import shutil
 import signal
 import threading
-import socket
 import subprocess as sp
 import tempfile
 import time
@@ -224,14 +223,54 @@ class DependencyTrial(ci.Pipeline):
         self.save()
 
 
+def branch_identity(repo):
+    from insights import branch_base
+    branch = ci.checkout_labels(repo, False).get("branch")
+    ci.check(branch and branch != "Detached HEAD", "Check out a named branch before launching a branch environment.")
+    commit = ci.git(repo, "rev-parse", "HEAD").decode().strip()
+    name, tip = branch_base(repo)
+    target = ""
+    if name and name != branch:
+        # Only retire clean snapshots which were ahead of the target at launch.
+        try:
+            if (ci.git(repo, "merge-base", tip, commit).decode().strip() != commit
+                    and not ci.git(repo, "status", "--porcelain", "--untracked-files=all")):
+                target = name
+        except sp.CalledProcessError:
+            pass
+    return dict(branch=branch, branchCommit=commit, mergeTarget=target)
+
+
+def merged(repo, identity):
+    if not identity["mergeTarget"]:
+        return False
+    commit = identity["branchCommit"]
+    try:
+        target = "refs/heads/" + identity["mergeTarget"]
+        return ci.git(repo, "merge-base", commit, target).decode().strip() == commit
+    except (OSError, sp.SubprocessError):
+        return False
+
+
+def branch_gateway(repo, branch, settings):
+    key = hashlib.sha256(os.fsencode(repo) + b"/" + branch.encode()).hexdigest()[:8]
+    slug = re.sub("[^a-z0-9]+", "-", branch.lower()).strip("-")[:38].rstrip("-") or "branch"
+    return dict(settings, alias=slug + "-" + key, port=0)
+
+
 class Environment(ci.Pipeline):
     """A long-running guest group with a separate lease so unrelated CI is never held behind it."""
+    identity = None
+    guest_transport = True
 
     def planned_steps(self):
         return self.config["steps"]
 
     def run(self):
-        self.record.update(mode="environment", detail="Preparing environment", endpoint=None)
+        self.record.update(mode="environment", detail="Preparing environment", endpoint=None,
+                           trigger="Branch environment" if self.identity else "Environment")
+        if self.identity:
+            self.record.update(self.identity)
         self.save()
         try:
             with (ci.ROOT / "environment.lock").open("a") as lock:
@@ -239,6 +278,7 @@ class Environment(ci.Pipeline):
                 ci.check(
                     not any(
                         r["project"] == self.record["project"] and r["id"] != self.dir.name and r.get("estimate")
+                        and r.get("branch") == self.record.get("branch")
                         for r in active_environments()
                     ),
                     "Environment already running.",
@@ -246,10 +286,16 @@ class Environment(ci.Pipeline):
                 admit(self)
                 self.save()
             ci.Pipeline.capture(self)
+            if self.identity:
+                ci.check(self.identity == branch_identity(self.repo)
+                         and self.record["commit"] == self.identity["branchCommit"],
+                         "Checkout changed during launch. Try again.")
             self.record.update(status="Running")
             self.save()
             self.deadline = time.monotonic() + 600
             self.lab = lab.config(self.record["project"])
+            if self.identity:
+                self.lab = branch_gateway(self.repo, self.identity["branch"], self.lab)
             self.timeline = lab.Timeline(self)
             self.pending = {}
             self.relays = []
@@ -277,11 +323,10 @@ class Environment(ci.Pipeline):
                 ip = ci.load(folder / "status.json", {}).get("ip")
                 if ip:
                     self.connect(ip)
-                    try:
-                        with socket.create_connection((ip, self.port), timeout=0.5):
-                            break
-                    except OSError:
-                        pass
+                    ci.Relay.bridge(ip)
+                    if sp.run(["/usr/bin/nc", "-4", "-n", "-z", "-G", "1", ip, str(self.port)],
+                              stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode == 0:
+                        break
                 time.sleep(0.3)
             self.gateway = Gateway(self, ip, self.port, self.tls)
             self.record.update(
@@ -297,7 +342,14 @@ class Environment(ci.Pipeline):
             self.log("Open " + self.record["endpoint"] + "\n")
             touch = self.dir / "activity"
             touch.touch()
+            next_merge_check = time.monotonic() + 15
             while self.children[uid].poll() is None:
+                if self.identity and time.monotonic() >= next_merge_check:
+                    next_merge_check = time.monotonic() + 15
+                    if merged(self.repo, self.identity):
+                        self.log("Branch snapshot merged. Retiring environment.\n")
+                        self.record["retiredAfterMerge"] = True
+                        break
                 self.watch()
                 self.stream(folder / "output.log")
                 if time.time() - touch.stat().st_mtime >= self.idle * 60:
@@ -314,6 +366,12 @@ class Environment(ci.Pipeline):
             )
             self.log(str(exc) + "\n")
         finally:
+            outcome = self.record["status"]
+            self.record["status"] = "Cleaning"
+            self.record.pop("sharedEndpoints", None)
+            self.record.pop("endpoint", None)
+            self.record.pop("route", None)
+            self.save()
             if hasattr(self, "gateway"):
                 self.gateway.close()
             if hasattr(self, "fixtures"):
@@ -332,11 +390,7 @@ class Environment(ci.Pipeline):
                     self.log("Cleanup failed • " + str(exc) + "\n")
             shutil.rmtree(self.source, ignore_errors=True)
             self.record.update(cleaned=not self.record["owned"] and not self.source.exists(), finished=time.time())
-            self.record.pop("sharedEndpoints", None)
-            self.record.pop("endpoint", None)
-            self.record.pop("route", None)
-            if not self.record["cleaned"]:
-                self.record.update(status="Cleanup failed")
+            self.record["status"] = outcome if self.record["cleaned"] else "Cleanup failed"
             for s in self.record["steps"]:
                 s["status"] = self.record["status"]
             self.save()
@@ -617,8 +671,10 @@ def dispatch(action, args):
     project = work.project_for(pid)
     repo = Path(project["path"])
     if action == "environment":
+        identity = branch_identity(repo) if args.get("branch") is True else None
         config, port, idle = env_config(project)
-        return launch(Environment, project, config, "quick", port=port, idle=idle, tls=args.get("tls") is True,
+        return launch(Environment, project, config, "quick", identity=identity,
+                      port=port, idle=idle, tls=args.get("tls") is True,
                       share_addresses=shared_addresses(args.get("shareAddresses", [])))
     if action in ("warm", "trial"):
         caching = project["config"].get("cache", True)

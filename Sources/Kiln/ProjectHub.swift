@@ -62,10 +62,30 @@ struct ProjectHub: View {
     @State private var requests = [Request]()
     @State private var confirmSQL = false
     @State private var confirmLaunch = false
+    @State private var branchLaunch = false
+    @State private var environmentID = ""
     private var project: CIProject? { desk.studioProject }
     private var pid: String { project?.id ?? "" }
     private var runs: [CIRun] { desk.snapshot.runs.filter { $0.project == pid } }
-    private var live: CIRun? { runs.first { $0.mode == "environment" && $0.active } }
+    private var environments: [CIRun] { runs.filter { $0.mode == "environment" && $0.active } }
+    private var live: CIRun? {
+        environments.first { $0.id == environmentID } ?? environments.first
+    }
+
+    @ViewBuilder private var environmentPicker: some View {
+        if let live {
+            Picker("Environment", selection: Binding(get: { live.id }, set: { environmentID = $0 })) {
+                ForEach(environments) { run in
+                    Text((run.branch ?? "Project") + " · " + String(run.id.prefix(8))).tag(run.id)
+                }
+            }.frame(maxWidth: 420)
+            if live.branch != nil {
+                Text(live.mergeTarget.flatMap { $0.isEmpty ? nil : "Stops after merge into " + $0 + " or when idle." }
+                     ?? "Stops when idle. Merge cleanup requires a clean branch ahead of main or master.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
     private var page: String { desk.selection ?? "Dashboard" }
     private var history: [CIRun] { runs.filter { $0.finished != nil && $0.mode != "environment" } }
     private func bytes(_ count: Int64) -> String { ByteCountFormatter.string(fromByteCount: count, countStyle: .file) }
@@ -173,7 +193,7 @@ struct ProjectHub: View {
                 "Run the selected project's root npm or Maven commands in disposable networked guests. Tests and build plugins can run project code. Results go to Artifacts. Your checkout stays unchanged."
             )
         }
-        .alert("Launch this trusted environment?", isPresented: $confirmLaunch) {
+        .alert(branchLaunch ? "Launch the current branch?" : "Launch this trusted environment?", isPresented: $confirmLaunch) {
             Button("Launch") { launch() }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -286,7 +306,7 @@ struct ProjectHub: View {
             defer { launching = false }
             do {
                 let addresses = try access.addresses(on: MacInterface.current()).dropFirst()
-                let payload: [String: Any] = ["project": pid, "tls": tls, "shareAddresses": Array(addresses)]
+                let payload: [String: Any] = ["project": pid, "tls": tls, "branch": branchLaunch, "shareAddresses": Array(addresses)]
                 let input = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
                 access = .mac
                 _ = try await CITool.invoke(["studio", "environment"], input: input)
@@ -303,8 +323,13 @@ struct ProjectHub: View {
                 Button(page) { desk.visit(page, project: pid) }
             }
         }.padding(12).modifier(LibraryGlassSurface())
+        environmentPicker
         if let run = live {
             Text(run.detail ?? "Starting…").font(.title2.bold())
+            if let branch = run.branch {
+                Label(branch + " · " + String((run.commit ?? run.id).prefix(8)), systemImage: "arrow.triangle.branch")
+                    .font(.headline).textSelection(.enabled)
+            }
             if let endpoint = run.endpoint, let url = URL(string: endpoint) {
                 HStack {
                     Text(endpoint).textSelection(.enabled)
@@ -355,7 +380,9 @@ struct ProjectHub: View {
                 }
             }
             Button("Stop and clean up", role: .destructive) { desk.command(["cancel", run.id]) }
-        } else {
+            Divider()
+        }
+        Group {
             Text("Launch a disposable development stack").font(.title3.bold())
             Text(
                 "Kiln starts services and runs your application in disposable guests. Only the app gateway can be shared. Databases and mocks stay private."
@@ -366,7 +393,14 @@ struct ProjectHub: View {
                 Text("Your browser may warn about this certificate. Kiln leaves your trust settings alone.")
                     .foregroundStyle(.secondary)
             }
-            Button("Launch environment…") { confirmLaunch = true }.buttonStyle(CIActionStyle()).disabled(launching)
+            HStack {
+                Button("Launch current branch…") { branchLaunch = true; confirmLaunch = true }
+                    .buttonStyle(CIActionStyle())
+                Button("Launch environment…") { branchLaunch = false; confirmLaunch = true }
+                    .disabled(environments.contains { $0.branch == nil })
+            }.disabled(launching && environments.isEmpty)
+            Text("Each branch gets its own app, services and port. Check out another branch to run both snapshots side by side.")
+                .font(.callout).foregroundStyle(.secondary)
         }
         Text(
             "Save this template as .kiln.yml at the project root. Bind the server to 0.0.0.0 inside the guest. App traffic and database actions reset the timer."
@@ -443,6 +477,7 @@ struct ProjectHub: View {
     }
 
     @ViewBuilder private var database: some View {
+        environmentPicker
         ForEach(["valkey","redis"],id:\.self) { cache in
             if let id = live?.services?[cache],let uid = UUID(uuidString:id) {
                 HStack {

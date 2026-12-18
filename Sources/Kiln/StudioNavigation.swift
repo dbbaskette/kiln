@@ -122,6 +122,8 @@ struct StudioTool: Identifiable {
               "CI test history results build quick pipeline continuous integration queue"),
         .init(.projects, "failures", "Failures", "exclamationmark.triangle", "Recurring issues and delays",
               "CI failures issues history triage wait timeouts blockers queue investigation"),
+        .init(.projects, "insights", "Insights", "chart.bar.xaxis", "CI across all projects",
+              "duration reliability queue wait cache agents successes failures"),
         .init(.projects, "pipelines", "Pipelines", "list.number", "Configure checks and scans",
               "test CI pipeline settings add project repository trivy"),
         .init(.projects, "Artifacts", "Artifacts", "archivebox", "Browse files from runs", "outputs report downloads build results"),

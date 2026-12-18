@@ -66,6 +66,12 @@ struct CIRun: Decodable, Identifiable {
     var commit, fingerprint, detail: String?
     var execution, client, patch: String?
     var path, branch: String?
+    var initiator, sessionTag, trigger, mergeTarget: String?
+    var impact: CIImpact?
+    var attribution: String {
+        [initiator ?? client?.capitalized, sessionTag, trigger].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     var oneOff, scanRequested, scanningImages, readiness: Bool?
     var sourceName, sourceID, jobName, queueStage: String?
     var admitted, estimatedStart: Double?
@@ -83,13 +89,13 @@ struct CIRun: Decodable, Identifiable {
         oneOff != true && status == "Failed" && bisect == nil && reproducing == nil && ["quick","full","release"].contains(mode)
     }
     var steps: [CIStep]
-    var local: Bool { ["quick", "full", "release", "scan", "workspace", "verify", "environment", "stack", "build"].contains(mode) }
+    var local: Bool { ["quick", "affected", "full", "release", "scan", "workspace", "verify", "environment", "stack", "build"].contains(mode) }
     var active: Bool { local && ["Queued", "Running", "Cleaning"].contains(status) }
     var title: String {
         if readiness == true { return "CI readiness" }
         if oneOff == true { return jobName ?? steps.first?.name ?? "One-off check" }
         if let execution { return (client == "claude" ? "Claude" : "Codex") + " · " + execution.capitalized }
-        return ["build": "Image Build", "quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment", "stack": "Stack"][mode] ?? mode
+        return ["affected": "Affected checks", "build": "Image Build", "quick": "Quick Test", "full": "Full CI", "release": "Release Test", "scan": "Trivy scan", "verify": "Kiln Verify", "environment": "Environment", "stack": "Stack"][mode] ?? mode
     }
     var duration: String {
         guard let finished = finished ?? (active ? Date().timeIntervalSince1970 : nil) else { return "—" }
@@ -105,7 +111,7 @@ struct CIRun: Decodable, Identifiable {
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return true }
         var fields = [id, name, mode, title, status, commit ?? "", detail ?? "", fingerprint ?? ""]
-        fields += [displayName, path ?? "", branch ?? "", scanLabel, progressLabel]
+        fields += [attribution, displayName, path ?? "", branch ?? "", scanLabel, progressLabel]
         if needsCleanup { fields.append("cleanup") }
         for step in steps {
             fields += [step.platform, step.name, step.status, step.location, step.container ?? ""]
@@ -159,6 +165,7 @@ enum CITool {
             else { throw ContainerIssue("Build the application bundle to include Local CI.") }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.environment = ProcessInfo.processInfo.environment.merging(["KILN_INITIATOR": "app"]) { _, new in new }
             process.arguments = ["-I", script.path] + (cli ? ["--json"] : []) + args
             let pipe = Pipe(), stdin = Pipe()
             process.standardInput = input == nil ? FileHandle.nullDevice as Any : stdin as Any

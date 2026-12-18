@@ -76,6 +76,8 @@ struct CIWorkspace: View {
                 StudioSecrets(desk:desk,query:query)
             } else if desk.selection == "verify" {
                 StudioVerify(desk:desk,query:query)
+            } else if desk.selection == "insights" {
+                CIInsights(desk: desk, query: query)
             } else if desk.selection == "failures" {
                 CIFailures(desk:desk,query:query)
             } else if desk.selection == "Dashboard" || desk.selection == "pipelines" {
@@ -256,6 +258,8 @@ struct CIWorkspace: View {
             Spacer()
             Button("Verify…") { desk.visit("verify",project:project.id) }
             Menu {
+                Button("Affected checks…") { desk.command(["run", project.id, "affected"]) }
+                    .disabled(!project.supports("full"))
                 Button("Agent workspaces") { desk.select("skills") }
                 Button("Regenerate from project…") { desk.editPipeline(project.path, generate: true) }
                 Button("CI Overview") { desk.visit("Dashboard",project:project.id) }
@@ -364,6 +368,10 @@ struct CIWorkspace: View {
                     Label("Results", systemImage: "folder")
                 }.fixedSize().help("Open logs and artifacts in Finder")
             }
+            if !run.attribution.isEmpty {
+                Label(run.attribution, systemImage: "person.crop.circle").foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if let impact = run.impact { ImpactSummary(impact: impact) }
             if run.local && !run.active && desk.snapshot.projects.contains(where: { $0.id == run.project }) {
                 Button { desk.visit("Artifacts", project: run.project, run: run.id) } label: {
                     Label("Browse artifacts", systemImage: "archivebox")

@@ -2,6 +2,42 @@ import XCTest
 @testable import Kiln
 
 final class LocalCITests: XCTestCase {
+    func testAffectedRunAndSourceHints() throws {
+        let json = #"""
+        {"id":"run","project":"p","name":"Demo","mode":"affected","status":"Running",
+         "directory":"/tmp/run","started":100,"steps":[],"initiator":"Codex","sessionTag":"abcdef1234",
+         "branch":"topic","trigger":"Pipeline · affected",
+         "impact":{"changed":1,"base":"abcdef","reason":"","omitted":["Server"]}}
+        """#
+        let run = try JSONDecoder().decode(CIRun.self, from: Data(json.utf8))
+        XCTAssertTrue(run.matches("Codex abcdef1234 topic"))
+        XCTAssertTrue(run.active)
+        XCTAssertEqual(run.title, "Affected checks")
+        XCTAssertEqual(run.impact?.omitted, ["Server"])
+        XCTAssertFalse(run.diagnosable)
+        XCTAssertEqual(StudioTool.find("insights")?.area, .projects)
+        let preview = #"""
+        {"memory":512,"digest":"abc","checks":[{"name":"App","platform":"arm64","image":"alpine",
+         "services":[],"secrets":[],"reason":"app"}],
+         "impact":{"changed":1,"base":"abcdef","reason":"","omitted":["Server"]}}
+        """#
+        let plan = try JSONDecoder().decode(RunPreview.self, from: Data(preview.utf8))
+        XCTAssertEqual(plan.checks.first?.reason, "app")
+        XCTAssertEqual(plan.impact?.changed, 1)
+    }
+
+    func testInsightsUsesRecordedWaitCount() throws {
+        let json = #"""
+        {"totals":{"count":4,"passed":3,"failed":1,"seconds":3630,"wait":60,"timed":2,"omitted":3},
+         "projects":[{"id":"p","name":"App","count":4,"passed":3,"failed":1,"seconds":3630,
+                      "wait":60,"timed":2,"omitted":3}],
+         "agents":[],"daily":[],"hits":4,"downloads":5,"saved":12345}
+        """#
+        let report = try JSONDecoder().decode(CIInsightsReport.self, from: Data(json.utf8))
+        XCTAssertEqual(report.totals.averageWait, "30s")
+        XCTAssertEqual(report.projects.first?.metrics.elapsed, "1h 0m")
+    }
+
     func testDisposableServicesAppearInLiveJobsAndSearch() throws {
         let data = #"""
         {"id":"a","name":"Demo","mode":"quick","oneOff":true,"project":"p","started":1,

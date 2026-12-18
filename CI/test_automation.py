@@ -44,6 +44,67 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(out.getvalue().splitlines()), 1)
         return json.loads(out.getvalue())
 
+    def test_affected_end_to_end_selection_and_plan_guard(self):
+        self.config.update(steps=[dict(self.step, name="Web", paths=["ui"]),
+                                  dict(self.step, name="API", paths=["api"], when="full"),
+                                  dict(self.step, name="Common")])
+        self.file.write_text(json.dumps(self.config))
+        ci.git(self.repo, "branch", "-M", "main")
+        ci.git(self.repo, "add", ".")
+        ci.git(self.repo, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "pipeline")
+        ci.git(self.repo, "checkout", "-qb", "feature/test")
+        (self.repo / "ui").mkdir()
+        (self.repo / "ui/new").write_text("v2")
+        plan = self.cli("ci", "plan", "--mode", "affected")
+        self.assertEqual([s["name"] for s in plan["checks"]], ["Web", "Common"])
+        self.assertEqual(plan["impact"]["omitted"], ["API"])
+        self.assertEqual(plan["checks"][0]["reason"], "ui")
+        (self.repo / "unknown").write_text("")
+        self.assertEqual(len(self.cli("ci", "plan", "--mode", "affected")["checks"]), 3)
+        self.cli("ci", "run", "--mode", "affected", "--expect", plan["digest"], code=2)
+        (self.repo / "unknown").unlink()
+        with patch.object(ci.Pipeline, "linux") as launch, patch.dict(os.environ, {
+                "KILN_INITIATOR":"codex", "CODEX_THREAD_ID":"private-session"}):
+            result = self.invoke("ci", "run", "--path", str(self.repo), "--mode", "affected",
+                                 "--expect", plan["digest"], "--reason", "edit")
+        self.assertEqual(result["trigger"], "edit")
+        self.assertEqual(launch.call_count, 2)
+        self.assertEqual(result["initiator"], "Codex")
+        self.assertEqual(len(result["sessionTag"]), 10)
+        self.assertNotIn("private-session", json.dumps(result))
+        self.assertTrue(result["cleaned"])
+        self.assertEqual(result["mode"], "affected")
+        report = self.cli("run", "insights")
+        self.assertEqual(report["totals"]["omitted"], 1)
+        self.assertEqual(report["agents"][0]["name"], "Codex")
+        self.assertEqual(len(self.cli("ci", "plan", "--mode", "full")["checks"]), 3)
+        self.config["security"] = "block"
+        self.file.write_text(json.dumps(self.config))
+        self.assertTrue(self.cli("ci", "plan", "--mode", "affected")["checks"][0]["trivy"])
+        self.config["steps"][0]["paths"] = ["../outside"]
+        self.file.write_text(json.dumps(self.config))
+        self.cli("ci", "plan", "--mode", "affected", code=2)
+
+    def test_insights_and_mixed_results(self):
+        import insights
+        import failures
+        step = dict(name="Integration", platform="arm64", status="Failed", image="maven:3")
+        failed = dict(id="x", name="demo", project="p", mode="quick", started=100, admitted=103,
+                      finished=110, status="Failed", fingerprint="same", cleaned=True, steps=[step])
+        passed = dict(failed, id="y", status="Passed", steps=[dict(step, status="Passed")])
+        group = failures.report([failed, passed])[0]
+        self.assertEqual(group["mixedResults"], 1)
+        self.assertEqual(group["items"][0]["passingRun"], "y")
+        self.assertNotIn("mixedResults", failures.report([failed, dict(passed, fingerprint="other")])[0])
+        report = insights.summary([failed, passed, dict(passed, status="Cancelled"),
+                                   dict(passed, mode="environment")], 7, now=200)
+        self.assertEqual(report["totals"]["wait"], 6)
+        self.assertEqual(report["daily"][0]["failed"], 1)
+        self.assertEqual(report["projects"][0]["count"], 2)
+        self.assertEqual(insights.summary([failed], 7, now=800000)["projects"], [])
+        with patch.dict(os.environ, {"CLAUDECODE":"1"}, clear=True):
+            self.assertEqual(insights.attribution("quick")["initiator"], "Claude")
+
     def test_failure_history_includes_retained_runs_and_no_raw_logs(self):
         for index in range(103):
             uid = f"{index:032x}"

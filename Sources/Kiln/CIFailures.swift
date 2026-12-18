@@ -5,7 +5,7 @@ struct CIFailureGroup: Decodable, Identifiable {
   struct Occurrence: Decodable, Identifiable {
     let id, project, checkout, job, status, revision, platform, guest: String
     let started: Double
-    var scopeID: String?
+    var scopeID, passingRun: String?
     let wait: Int?
     var context: String {
       [checkout == project ? "" : checkout, job, platform, guest, revision]
@@ -14,6 +14,8 @@ struct CIFailureGroup: Decodable, Identifiable {
   }
   let id, category, title: String
   let items: [Occurrence]
+  var advice: String?
+  var mixedResults: Int?
   var delay: Bool { category == "Delay" }
   func reviewed(_ marks: [String: [String]]) -> Bool {
     guard let ids = marks[id] else { return false }
@@ -47,13 +49,16 @@ struct CIFailures: View {
   @State private var scope = Scope.open
   @State private var marks =
     UserDefaults.standard.dictionary(forKey: CIFailures.key) as? [String: [String]] ?? [:]
+  @State private var editingFix: CIFailureGroup?
+  @State private var draft = ""
+  @State private var fixes = UserDefaults.standard.dictionary(forKey: "kiln.ci.fixes") as? [String: String] ?? [:]
   @State private var groups: [CIFailureGroup] = []
   @State private var selected: CIFailureGroup.Occurrence?
   @State private var error: String?
   @State private var loaded = false
 
   var body: some View {
-    let results = groups.filter { (desk.studioID == nil || $0.items.first?.scopeID == desk.studioID) && $0.matches(query) }
+    let results = groups.filter { (desk.studioID == nil || $0.items.first?.scopeID == desk.studioID) && ($0.matches(query) || (fixes[$0.id] ?? "").containsSearchTerms(query)) }
     let open = results.filter { !$0.delay && !$0.reviewed(marks) }
     let reviewed = results.filter { !$0.delay && $0.reviewed(marks) }
     let delays = results.filter(\.delay)
@@ -99,6 +104,24 @@ struct CIFailures: View {
         }.padding(2)
       }
     }
+    .sheet(item: $editingFix) { group in
+      VStack(alignment: .leading, spacing: 12) {
+        Text("What fixed this failure?").font(.title2.bold())
+        Text(group.title).font(.headline)
+        Text("Kiln shows this local note when the same group fails again. Leave out credentials and logs.")
+        TextEditor(text: $draft).font(.body).frame(height: 110)
+        HStack {
+          Button("Cancel") { editingFix = nil }.keyboardShortcut(.cancelAction)
+          Spacer()
+          Button(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Remove note" : "Save fix") {
+            let note = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            fixes[group.id] = note.isEmpty ? nil : note
+            UserDefaults.standard.set(fixes, forKey: "kiln.ci.fixes")
+            editingFix = nil
+          }.disabled(draft.count > 1500 || (fixes[group.id] == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        }
+      }.padding(20).frame(width: 470)
+    }
     .sheet(item: $selected) { CIFailureLog(row: $0) }
     .task {
       guard !desk.preview else {
@@ -129,10 +152,27 @@ struct CIFailures: View {
           .secondary)
       }
       Text(group.title).font(.headline)
+      if let count = group.mixedResults, let match = group.items.first(where: { $0.passingRun != nil }) {
+        HStack {
+          Label("Mixed results · \(count) with a matching pass on the same source",
+                systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
+          Button("Compare logs") { selected = match }.buttonStyle(.link)
+        }
+      }
+      if let fix = fixes[group.id] {
+        Label("Saved fix for this group", systemImage: "bookmark.fill").foregroundStyle(LibraryTheme.mint)
+        Text(fix).textSelection(.enabled)
+      } else if let advice = group.advice {
+        Text(advice).foregroundStyle(.secondary)
+      }
       Text(latest.context).foregroundStyle(.secondary).textSelection(.enabled)
       HStack {
         if latest.status == "Failed" {
           AskKilnButton(kind: .failure) { .failure(latest.id, latest.project + " · " + latest.job) }
+        }
+        Button(fixes[group.id] == nil ? "Record fix…" : "Edit fix…") {
+          draft = fixes[group.id] ?? ""
+          editingFix = group
         }
         Button("Latest log") { selected = latest }
         if let run = desk.snapshot.runs.first(where: { $0.id == latest.id }), run.diagnosable {
@@ -179,6 +219,8 @@ private struct CIFailureLog: View {
   let row: CIFailureGroup.Occurrence
   @Environment(\.dismiss) private var dismiss
   @State private var output: String?
+  @State private var showPass = false
+  private var logID: String { showPass ? (row.passingRun ?? row.id) : row.id }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
@@ -186,18 +228,26 @@ private struct CIFailureLog: View {
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }
-      Text("Log tail · " + row.id).foregroundStyle(.secondary).textSelection(.enabled)
+      if row.passingRun != nil {
+        Picker("Result", selection: $showPass) {
+          Text("Failed").tag(false)
+          Text("Matching pass").tag(true)
+        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+      }
+      Text("Log tail · " + logID).foregroundStyle(.secondary).textSelection(.enabled)
       ScrollView {
         Text(output ?? "Loading…").font(.system(.callout, design: .monospaced))
           .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
       }
     }.padding(20).frame(width: 720, height: 480)
-      .task(id: row.id) {
+      .task(id: logID) {
+        output = nil
         do {
-          let data = try await CITool.invoke(["inspect", row.id])
+          let data = try await CITool.invoke(["inspect", logID])
+          try Task.checkCancellation()
           let log = try JSONDecoder().decode(CITool.Output.self, from: data).log
           output = log.isEmpty ? "No retained log for this run." : log
-        } catch { output = error.localizedDescription }
+        } catch { if !Task.isCancelled { output = error.localizedDescription } }
       }
   }
 }
