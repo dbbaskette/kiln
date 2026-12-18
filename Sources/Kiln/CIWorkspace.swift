@@ -56,7 +56,19 @@ struct CIWorkspace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if desk.selection == "skill-library" { SkillDesk(desk: desk, query: query) }
+            if desk.needsProject && desk.studioProject == nil {
+                VStack(spacing: 14) {
+                    Image(systemName: "folder.badge.questionmark").font(.largeTitle)
+                    Text("Choose a project for " + (StudioTool.find(desk.guideTopic)?.title ?? "this tool")).font(.title2.bold())
+                    if let error = desk.error { Text(error).foregroundStyle(.red) }
+                    ForEach(desk.recentProjects.prefix(4)) { project in
+                        Button { desk.studioID = project.id } label: {
+                            VStack { Text(project.name).bold(); Text(project.path).foregroundStyle(.secondary) }
+                        }.buttonStyle(.borderless)
+                    }
+                    StudioProjectPicker(desk: desk)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if desk.selection == "skill-library" { SkillDesk(desk: desk, query: query) }
             else if desk.selection == "kits" { KitDesk(desk:desk) }
             else if desk.area == .stacks { StackDesk(desk: desk) } else if desk.selection == "lab" { DeveloperLab(desk:desk) } else if desk.selection == "mcp" {
                 ToolProfiles(desk:desk,query:query)
@@ -90,7 +102,7 @@ struct CIWorkspace: View {
                 if desk.agentSelected { runner }
                 if let project = desk.project { actions(project) }
                 let runs = desk.runs(query)
-                let remaining = desk.snapshot.runs.filter { $0.needsCleanup && (desk.selection == nil || $0.project == desk.selection) }
+                let remaining = desk.snapshot.runs.filter { $0.needsCleanup && (desk.studioID == nil || $0.scopeID == desk.studioID) }
                 if !remaining.isEmpty && !desk.agentSelected {
                     HStack {
                         Label("\(remaining.count) awaiting cleanup", systemImage: "exclamationmark.triangle.fill")
@@ -119,8 +131,33 @@ struct CIWorkspace: View {
                 }
             }
         }
-        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .disabled(desk.focusedRun != nil || desk.investigation != nil)
+        .accessibilityHidden(desk.focusedRun != nil || desk.investigation != nil)
+        .overlay {
+            if let run = desk.investigation {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Button("Back") { desk.investigation = nil }
+                        Text(run.displayName + " · " + run.title).font(.headline)
+                        Spacer()
+                        Button("View log") { desk.focusedRun = run; desk.investigation = nil }
+                    }
+                    if let project = desk.snapshot.projects.first(where: { $0.id == run.project }) {
+                        LabPage(desk: desk, project: project, pinnedRun: run).id(run.id)
+                    } else { Text("Reopen the original repository to investigate.") }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(LibraryBackdrop())
+            } else if let focus = desk.focusedRun {
+                VStack(alignment: .leading, spacing: 12) {
+                    Button("Back to " + (desk.filter == "Issues" ? "failed runs" : (StudioTool.find(desk.guideTopic)?.title ?? "runs"))) {
+                        desk.focusedRun = nil
+                    }
+                    runPanel(desk.snapshot.runs.first { $0.id == focus.id } ?? focus)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(LibraryBackdrop())
+            }
+        }
+        .padding(20)
         .background(LibraryBackdrop())
         .onDisappear { desk.releaseHistory() }
         .task(id: scenePhase) {
@@ -169,32 +206,25 @@ struct CIWorkspace: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(desk.agentSelected ? "GitHub Runners" : desk.project?.name ?? "CI Runs")
                     .font(.system(size: 26, weight: .bold, design: .rounded)).lineLimit(1)
-                Text(subtitle).lineLimit(2).font(.callout).foregroundStyle(.white.opacity(0.88))
+                Text(subtitle).lineLimit(2).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             if let project = desk.project {
-                Button { desk.select("skills") } label: {
-                    Label("Agent workspaces", systemImage: "sparkles")
-                }
-                Button { desk.editPipeline(project.path) } label: {
-                    Label("Pipeline", systemImage: "slider.horizontal.3")
+                if project.pipelineError != nil {
+                    Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
+                } else {
+                    Button(project.pipelineAction) { desk.editPipeline(project.path, generate: !project.configured) }.fixedSize()
                 }
             } else if !desk.agentSelected, !desk.snapshot.projects.isEmpty {
-                Menu {
-                    ForEach(desk.snapshot.projects) { project in
-                        Button(project.name) { desk.select(project.id) }.help(project.path)
+                Picker("Project", selection: $desk.overviewScope) {
+                    Text("All projects").tag("")
+                    ForEach(desk.snapshot.projects) { Text(desk.projectTitle($0)).tag($0.id) }
+                    if desk.studioID != nil && desk.studioProject == nil {
+                        Text("History only").tag(desk.overviewScope)
                     }
-                } label: { Label("Open repository", systemImage: "folder") }.fixedSize()
+                }.labelsHidden().frame(maxWidth: 200)
             }
-        }.buttonStyle(.bordered).environment(\.colorScheme, .dark)
-            .foregroundStyle(.white).padding(.horizontal, 22).frame(height: desk.agentSelected ? 99 : 76)
-            .background {
-                ZStack(alignment: .trailing) {
-                    Color(red: 0.105, green: 0.087, blue: 0.228)
-                    GuestLandscape(artwork: desk.agentSelected ? .orbit : .harbor).frame(width: 380)
-                        .mask(LinearGradient(colors: [.clear, .white.opacity(0.5), .white], startPoint: .leading, endPoint: .trailing))
-                }.clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
+        }
     }
 
     private var subtitle: String {
@@ -202,10 +232,10 @@ struct CIWorkspace: View {
         if let project = desk.project {
             let n = project.steps.count
             if let error = project.pipelineError { return error }
-            return "\(project.source)  •  \(n) configured check\(n == 1 ? "" : "s")  •  Trivy \(project.scan)  •  Includes uncommitted files"
+            return "\(project.path) · \(n) checks · Trivy \(project.scan)"
         }
-        let active = desk.snapshot.runs.filter { $0.inProgress }.count
-        return active > 0 ? "\(active) in progress  •  GitHub runner \(agent.status.lowercased())" :
+        let active = desk.snapshot.runs.filter { $0.inProgress && (desk.studioID == nil || $0.scopeID == desk.studioID) }.count
+        return active > 0 ? "\(active) in progress" :
             "Test your working copy here. No commit or push required."
     }
 
@@ -222,13 +252,12 @@ struct CIWorkspace: View {
                 .disabled(!project.supports("release")).help("Add a release step in Pipeline to enable packaging tests.")
             Button { desk.startScan(project.id) } label: {
                 Label("Scan", systemImage: "shield.lefthalf.filled")
-            }.disabled(desk.scanning).help("Run Trivy and review changes in Security.")
+            }.disabled(desk.scanning || project.pipelineError != nil).help("Run Trivy and review changes in Security.")
             Spacer()
-            Button { desk.editPipeline(project.path, generate: true) } label: {
-                Label("Generate Pipeline…", systemImage: "wand.and.stars")
-            }.help("Review suggested checks and services before writing .kiln-ci.yml")
+            Button("Verify…") { desk.visit("verify",project:project.id) }
             Menu {
-                Button("Kiln Verify") { desk.visit("verify",project:project.id) }
+                Button("Agent workspaces") { desk.select("skills") }
+                Button("Regenerate from project…") { desk.editPipeline(project.path, generate: true) }
                 Button("CI Overview") { desk.visit("Dashboard",project:project.id) }
                 Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
                 Button("Show pipeline in Finder") {
@@ -267,35 +296,50 @@ struct CIWorkspace: View {
                 }.pickerStyle(.segmented).labelsHidden().frame(width: desk.filter == "Cleanup" ? 270 : 195)
             }
             if let selected = runs.first(where: { $0.id == desk.selectedRun }) ?? runs.first {
-                HSplitView {
-                    ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(runs) { run in
-                                Button { desk.selectedRun = run.id } label: {
-                                    HStack(alignment: .top, spacing: 9) {
-                                        RunMark(status: run.status).font(.title3)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            HStack {
-                                                Text(desk.project == nil ? run.displayName : run.title).fontWeight(.semibold)
-                                                Spacer()
-                                                TimelineView(.periodic(from:.now, by:run.inProgress ? 1 : 3600)) { _ in
-                                                    Text(run.duration).monospacedDigit().foregroundStyle(.secondary)
+                GeometryReader { size in
+                    let compact = size.size.width < 720
+                    HStack(spacing: 12) {
+                        if !compact || !runs.contains(where: { $0.id == desk.selectedRun }) {
+                            ScrollView {
+                                LazyVStack(spacing: 4) {
+                                    ForEach(runs) { run in
+                                        Button {
+                                            if compact { desk.focusedRun = run } else { desk.selectedRun = run.id }
+                                        } label: {
+                                            HStack(alignment: .top, spacing: 9) {
+                                                RunMark(status: run.status).font(.title3)
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    HStack {
+                                                        Text(desk.project == nil ? run.displayName : run.title).fontWeight(.semibold)
+                                                        Spacer()
+                                                        TimelineView(.periodic(from:.now, by:run.inProgress ? 1 : 3600)) { _ in
+                                                            Text(run.duration).monospacedDigit().foregroundStyle(.secondary)
+                                                        }
+                                                    }
+                                                    Text((desk.project == nil ? run.title + "  •  " : "") + Date(timeIntervalSince1970: run.started).formatted(date: .abbreviated, time: .shortened))
+                                                        .font(.caption).foregroundStyle(.secondary)
+                                                    if !run.sourceLabel.isEmpty { Text(run.sourceLabel).font(.caption).foregroundStyle(.secondary).truncationMode(.middle) }
+                                                    Text(run.patch == nil ? run.status : "Review changes").font(.caption.weight(.semibold)).foregroundStyle(statusColor(run.status))
                                                 }
-                                            }
-                                            Text((desk.project == nil ? run.title + "  •  " : "") + Date(timeIntervalSince1970: run.started).formatted(date: .abbreviated, time: .shortened))
-                                                .font(.caption).foregroundStyle(.secondary)
-                                            if !run.sourceLabel.isEmpty { Text(run.sourceLabel).font(.caption).foregroundStyle(.secondary).truncationMode(.middle) }
-                                            Text(run.patch == nil ? run.status : "Review changes").font(.caption.weight(.semibold)).foregroundStyle(statusColor(run.status))
-                                        }
-                                    }.lineLimit(1).padding(10).contentShape(Rectangle())
-                                        .background(selected.id == run.id ? LibraryTheme.berry.opacity(0.10) : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 11))
-                                }.buttonStyle(.plain)
-                                    .accessibilityAddTraits(selected.id == run.id ? .isSelected : [])
+                                            }.lineLimit(1).padding(10).contentShape(Rectangle())
+                                                .background(!compact && selected.id == run.id ? LibraryTheme.berry.opacity(0.10) : .clear,
+                                                            in: RoundedRectangle(cornerRadius: 11))
+                                        }.buttonStyle(.plain)
+                                            .accessibilityAddTraits(!compact && selected.id == run.id ? .isSelected : [])
+                                    }
+                                }.padding(.trailing, 9)
+                            }.frame(width: compact ? nil : min(320, size.size.width * 0.35))
+                        }
+                        if !compact {
+                            Divider()
+                            runPanel(selected)
+                        } else if selected.id == desk.selectedRun {
+                            VStack(alignment: .leading) {
+                                Button("Back to runs") { desk.selectedRun = nil }
+                                runPanel(selected)
                             }
-                        }.padding(.trailing, 9)
-                    }.frame(minWidth: 200, idealWidth: 262, maxWidth: 340)
-                    runPanel(selected).padding(.leading, 12).frame(minWidth: 304)
+                        }
+                    }
                 }
             } else {
                 Text("No runs match this filter.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -307,7 +351,8 @@ struct CIWorkspace: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 RunMark(status: run.status).font(.title2)
-                Text(run.title).font(.title3.bold()).help(run.title)
+                Text(run.displayName + " · " + run.title).font(.title3.bold()).lineLimit(2)
+                    .help(run.displayName + " · " + run.title)
                 Text(run.status).foregroundStyle(statusColor(run.status))
                 Spacer()
                 if run.active {
@@ -317,8 +362,8 @@ struct CIWorkspace: View {
                 }
                 Button { NSWorkspace.shared.open(URL(fileURLWithPath: run.directory)) } label: {
                     Label("Results", systemImage: "folder")
-                }.help("Open logs and artifacts in Finder")
-            }.lineLimit(1)
+                }.fixedSize().help("Open logs and artifacts in Finder")
+            }
             if run.local && !run.active && desk.snapshot.projects.contains(where: { $0.id == run.project }) {
                 Button { desk.visit("Artifacts", project: run.project, run: run.id) } label: {
                     Label("Browse artifacts", systemImage: "archivebox")
@@ -328,9 +373,15 @@ struct CIWorkspace: View {
                 Button("Verification report") { desk.visit("verify",project:run.project,run:run.verifyID ?? run.id) }
             }
             if run.diagnosable, desk.snapshot.projects.contains(where: { $0.id == run.project }) {
-                Button { desk.investigate(run) } label: {
-                    Label("Investigate failure", systemImage:"magnifyingglass")
-                }.help("Compare changes, reproduce or bisect in Detective")
+                HStack {
+                    Button { desk.investigate(run) } label: {
+                        Label("Investigate failure", systemImage:"magnifyingglass")
+                    }.help("Compare, replay or bisect this failure")
+                    if let project = desk.snapshot.projects.first(where: { $0.id == run.project }),
+                       run.retryable && project.supports(run.mode) {
+                        Button("Retry current checkout…") { desk.command(["run", run.project, run.mode]) }
+                    }
+                }
             } else if run.replay == true && run.cleaned == true {
                 Button("Reproduce failure") { desk.studio("replay",["project":run.project,"run":run.id]) }
             }
@@ -387,7 +438,9 @@ struct CIWorkspace: View {
                 .foregroundStyle(Color(red: 0.86, green: 0.90, blue: 0.99))
                 .background(Color(red: 0.093, green: 0.081, blue: 0.155), in: RoundedRectangle(cornerRadius: 13))
         }.onChange(of: run.id) { _ in logSearch = ""; follow = true }
-        .task(id: run.id + run.status) { await desk.loadLog(run.id, active: run.active) }
+        .task(id: run.id + run.status + (desk.focusedRun?.id ?? "")) {
+            if desk.focusedRun == nil || desk.focusedRun?.id == run.id { await desk.loadLog(run.id, active: run.active) }
+        }
     }
 
     private var visibleLog: String {

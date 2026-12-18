@@ -259,6 +259,7 @@ struct StudioSidebar: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(area.tools) { tool in
+                    if area == .projects && tool.id == "github" { projects }
                     row(tool)
                     if tool.id == "lab" {
                         ForEach(StudioTool.all.filter(\.subpage)) { sub in
@@ -280,7 +281,6 @@ struct StudioSidebar: View {
                         }
                     }
                 }
-                if area == .projects { projects }
                 if !area.related.isEmpty {
                     Divider().padding(.top, 6)
                     Text("Related").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
@@ -332,14 +332,14 @@ struct StudioSidebar: View {
             if desk.snapshot.projects.isEmpty {
                 Button("Add a Git folder…") { desk.add() }.buttonStyle(.link).padding(.bottom, 6)
             } else {
-                ForEach(desk.snapshot.projects) { project in
+                ForEach(desk.recentProjects) { project in
                     let current = desk.selection == project.id
                     Button {
                         open(project.id)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "folder").foregroundStyle(.secondary)
-                            Text(project.name).lineLimit(1).truncationMode(.middle)
+                            Text(desk.projectTitle(project)).lineLimit(1).truncationMode(.middle)
                             Spacer()
                             if let run = desk.snapshot.runs.first(where: { $0.project == project.id }) {
                                 RunMark(status: run.status)

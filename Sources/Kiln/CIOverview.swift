@@ -136,7 +136,7 @@ struct CIOverview: View {
         if !pipelines {
           Picker("Project", selection: $desk.overviewScope) {
             Text("All projects").tag("")
-            ForEach(projects) { Text($0.name).tag($0.id) }
+            ForEach(projects) { Text(desk.projectTitle($0)).tag($0.id) }
             ForEach(choices) { row in
               Text(row.displayName + " · " + String(row.scopeID.prefix(6))).tag(row.scopeID)
             }
@@ -172,7 +172,7 @@ struct CIOverview: View {
           modes(project)
         } else {
           ForEach(projects) { project in
-            Menu(project.name) { modes(project) }
+            Menu(desk.projectTitle(project)) { modes(project) }
           }
         }
       } label: {
@@ -193,7 +193,7 @@ struct CIOverview: View {
     Button("Release Test") { desk.command(["run", project.id, "release"]) }.disabled(
       !project.supports("release"))
     Divider()
-    Button("Scan with Trivy") { desk.startScan(project.id) }.disabled(desk.scanning)
+    Button("Scan with Trivy") { desk.startScan(project.id) }.disabled(desk.scanning || project.pipelineError != nil)
     Button("Open repository") { desk.select(project.id) }
   }
 
@@ -409,17 +409,29 @@ struct CIOverview: View {
         HStack {
           Button(project.name) { desk.select(project.id) }.buttonStyle(.link).font(.headline)
           Spacer()
-          Text(project.source).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-          Button("Generate Pipeline…") { desk.editPipeline(project.path, generate: true) }
-          Button("Edit…") { desk.editPipeline(project.path) }
+          if project.pipelineError == nil {
+            Text(project.source).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Button(project.pipelineAction) { desk.editPipeline(project.path, generate: !project.configured) }
+            if project.configured {
+              Menu {
+                Button("Regenerate from project…") { desk.editPipeline(project.path, generate: true) }
+              } label: { Image(systemName: "ellipsis.circle") }.fixedSize().accessibilityLabel("Pipeline actions")
+            }
+          } else {
+            Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
+          }
           Menu("Run CI") { modes(project) }.fixedSize()
         }
         Text(project.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-        Label(
-          project.scan == "off"
-            ? "Automatic scan off" : "Trivy before Full and Release · \(project.scan)",
-          systemImage: "shield.lefthalf.filled"
-        ).font(.callout.weight(.medium))
+        if let error = project.pipelineError {
+          Label("Pipeline unreadable · " + error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else {
+          Label(
+            project.scan == "off"
+              ? "Automatic scan off" : "Trivy before Full and Release · \(project.scan)",
+            systemImage: "shield.lefthalf.filled"
+          ).font(.callout.weight(.medium))
+        }
         ForEach(["quick", "full", "release"], id: \.self) { mode in
           ForEach(project.steps.indices, id: \.self) { i in
             let step = project.steps[i]

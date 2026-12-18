@@ -10,6 +10,25 @@ struct PipelineEditor: View {
     @State private var cache: Bool
     @State private var advanced = false
     @State private var confirmReplace = false
+    @State private var changes = ""
+    @State private var macSharing: Bool?
+    @State private var reviewing = false
+    @State private var showPackageInfo = false
+
+    static func stageSummary(_ mode: String, steps: [[String: Any]], security: String) -> String {
+        let stages = ["quick", "full", "release"]
+        guard let level = stages.firstIndex(of: mode) else { return "Unavailable" }
+        let slots = steps.map { $0["when"] as? String ?? "quick" }
+        let count = slots.filter { stages[...level].contains($0) }.count
+        guard count > 0, mode != "release" || slots.contains(mode) else { return "Unavailable" }
+        return String(count) + (security != "off" && mode != "quick" ? " + Trivy" : "")
+    }
+
+    private var cacheSummary: String {
+        guard cache else { return "Off for this project" }
+        guard let macSharing else { return "Mac sharing unknown" }
+        return macSharing ? "Mac sharing on for eligible checks" : "Project only · Mac sharing off"
+    }
     @State private var base: String
     @State private var linuxBase: String
     @State private var ready = Set<String>()
@@ -212,12 +231,11 @@ struct PipelineEditor: View {
             }
             HStack(spacing: 12) {
                 ForEach(["quick", "full", "release"], id: \.self) { mode in
-                    let count = steps.filter { ($0["when"] as? String ?? "quick") == mode }.count
-                    Label(mode.capitalized + " · " + String(count), systemImage: mode == "quick" ? "bolt" : mode == "full" ? "checkmark.circle" : "shippingbox")
+                    let count = Self.stageSummary(mode, steps: steps, security: security)
+                    Label(mode.capitalized + " · " + count, systemImage: mode == "quick" ? "bolt" : mode == "full" ? "checkmark.circle" : "shippingbox")
                         .font(.callout.weight(.medium))
                 }
                 Spacer()
-                Text("Each stage includes earlier checks").font(.caption).foregroundStyle(.secondary)
             }
             Picker("Trivy security scan", selection: $security) {
                 Text("Off").tag("off")
@@ -227,7 +245,17 @@ struct PipelineEditor: View {
             }.pickerStyle(.segmented)
             Text("When enabled, Trivy scans before Full and Release. Report keeps the build running.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Cache dependencies and allow Package Library access", isOn: $cache)
+            HStack {
+                Toggle("Cache dependencies", isOn: $cache)
+                Text(cacheSummary).foregroundStyle(.secondary).font(.callout)
+                Spacer()
+                Button("Package Library") { showPackageInfo.toggle() }
+                    .popover(isPresented: $showPackageInfo) {
+                        Text("Manage → Package Library controls Mac sharing. The project must also allow caching. Steps with secret grants skip shared packages. Guest sharing is configured separately.")
+                            .frame(width: 280).padding()
+                    }
+                    .buttonStyle(.link).disabled(desk.saving || reviewing)
+            }
                 .help("View shared downloads in Manage → Package Library. Other dependency caches are scoped to this project.")
             if steps.contains(where: { $0["platform"] as? String == "macos" }) {
                 baseRow("macOS", os: "darwin", selection: $base)
@@ -252,29 +280,15 @@ struct PipelineEditor: View {
                     Button("Release check") { step("macos", "release") }
                 }.fixedSize()
                 Menu("Add service") {
-                    Menu("PostgreSQL") {
-                        Button("PostgreSQL 17") { service("postgres", "postgres:17", 5432) }
-                        Button("PostgreSQL 16") { service("postgres", "postgres:16", 5432) }
-                        Button("PostgreSQL 17 with pgvector") { service("postgres", "pgvector/pgvector:pg17", 5432) }
-                        Button("PostgreSQL 16 with pgvector") { service("postgres", "pgvector/pgvector:pg16", 5432) }
-                    }.disabled((config?["services"] as? [String: Any])?["postgres"] != nil)
-                    Button("Valkey") { service("valkey", "valkey/valkey:9-alpine", 6379) }
-                    Button("Redis") { service("redis", "redis:8-alpine", 6379) }
-                    Button("MySQL") { service("mysql", "mysql:8.4", 3306, memory: 1024) }
-                    Button("MariaDB") { service("mariadb", "mariadb:11", 3306, memory: 1024) }
-                    Button("MongoDB") { service("mongodb", "mongo:8", 27017, memory: 1024, userKey: "MONGO_INITDB_ROOT_USERNAME") }
-                    Button("RabbitMQ") { service("rabbitmq", "rabbitmq:4-management", 5672, memory: 1024, userKey: "RABBITMQ_DEFAULT_USER") }
-                    if let environment = project.kafkaEnvironment {
-                        Button("Kafka · Linux containers") {
-                            service("kafka", "apache/kafka:3.9.1", 9092, memory: 2048, environment: environment)
-                        }
+                    ForEach(project.servicePresets ?? [], id: \.preset) { preset in
+                        Button(preset.preset + " · " + preset.image) {
+                            service(preset.name, preset.image, preset.port, memory: preset.memory ?? 512,
+                                    environment: preset.env)
+                        }.disabled((config?["services"] as? [String: Any])?[preset.name] != nil)
                     }
-                    Button("NATS") { service("nats", "nats:2-alpine", 4222) }
-                    Button("Memcached") { service("memcached", "memcached:1.6-alpine", 11211) }
-                    Button("Nginx") { service("web", "nginx:alpine", 80) }
                 }.fixedSize().disabled(advanced || ((config?["services"] as? [String: Any])?.count ?? 0) >= 4)
             }
-            Label("External services run in disposable containers. Add up to four or define custom images in Advanced.", systemImage: "shippingbox")
+            Label("Temporary for this CI run · up to four private service containers. Use Advanced for custom images.", systemImage: "shippingbox")
                 .font(.callout).foregroundStyle(.secondary)
             if advanced || config == nil {
                 TextEditor(text: $text).font(.system(size: 12, design: .monospaced)).disableAutocorrection(true)
@@ -289,7 +303,7 @@ struct PipelineEditor: View {
                 Button("Cancel") { dismiss() }.disabled(desk.saving).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(project.pipelineFile == ".kiln-ci.yml" ? "Save Changes…" : "Create .kiln-ci.yml") {
-                    if project.needsWriteConfirmation { confirmReplace = true } else { save() }
+                    if project.needsWriteConfirmation { reviewChanges() } else { save() }
                 }.buttonStyle(CIActionStyle()).disabled(desk.saving || steps.isEmpty ||
                     steps.contains { ($0["platform"] as? String != "stack" && $0["guest"] == nil && ($0["run"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
                         ($0["platform"] as? String == "macos" && base.isEmpty) ||
@@ -297,13 +311,26 @@ struct PipelineEditor: View {
             }
         }.padding(22).frame(width: 700, height: 670)
         .interactiveDismissDisabled(desk.saving)
-        .alert(project.pipelineFile == ".kiln-ci.yml" ? "Update .kiln-ci.yml?" : "Replace local checks?", isPresented: $confirmReplace) {
-            Button("Cancel", role: .cancel) {}
-            Button("Save Changes") { save() }
-        } message: {
-            Text(project.generated == true
-                 ? "This replaces the current plan with the generated checks. Custom steps and comments may be lost. Cancel and use Edit to keep existing checks."
-                 : "Changed settings rewrite the YAML and can remove comments. Review commands, services and secret references before sharing.")
+        .disabled(reviewing)
+        .sheet(isPresented: $confirmReplace) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Review pipeline changes").font(.title2.bold())
+                Text("Review removed checks, services, secret references and comments. VM choices stay on this Mac.")
+                ScrollView([.horizontal, .vertical]) {
+                    Text(changes).font(.callout.monospaced()).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                HStack {
+                    Button("Back to editor") { confirmReplace = false }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Save changes") { confirmReplace = false; save() }.buttonStyle(CIActionStyle())
+                }
+            }.frame(width: 610, height: 460).padding(20)
+        }
+        .task {
+            if desk.preview { macSharing = desk.previewPackages?.enabled }
+            else if let data = try? await CITool.invoke(["packages"]) {
+                macSharing = (try? JSONDecoder().decode(PackageInventory.self, from: data))?.enabled
+            }
         }
         .task {
             let vault = store.goldenVault, images = store.golden.images
@@ -315,13 +342,32 @@ struct PipelineEditor: View {
         }
     }
 
-    private func save() {
-        guard var settings = config else { return }
+    private func reviewChanges() {
+        guard let revision = project.revision, let settings else { return }
+        reviewing = true
+        Task {
+            defer { reviewing = false }
+            do {
+                let input = Self.format(["revision": revision, "config": settings])
+                let data = try await CITool.invoke(["diff-pipeline", project.path], input: input)
+                struct Review: Decodable { let diff: String }
+                changes = try JSONDecoder().decode(Review.self, from: data).diff
+                confirmReplace = true
+            } catch { desk.editingError = error.localizedDescription }
+        }
+    }
+
+    private var settings: [String: Any]? {
+        guard var settings = config else { return nil }
         if security != "off" || project.settings["security"] != nil { settings["security"] = security }
         if !cache || project.settings["cache"] != nil { settings["cache"] = cache }
         settings["base"] = base.isEmpty ? nil : base
         settings["linuxBase"] = linuxBase.isEmpty ? nil : linuxBase
-        desk.save(project, config: settings)
+        return settings
+    }
+
+    private func save() {
+        if let settings { desk.save(project, config: settings) }
     }
 
     private func step(_ platform: String, _ when: String) {
@@ -338,13 +384,12 @@ struct PipelineEditor: View {
         }
     }
 
-    private func service(_ name: String, _ image: String, _ port: Int, memory: Int = 512, userKey: String? = nil, environment: [String: String]? = nil) {
+    private func service(_ name: String, _ image: String, _ port: Int, memory: Int = 512, environment: [String: String]? = nil) {
         update { config in
             var services = config["services"] as? [String: Any] ?? [:]
             guard services[name] == nil else { desk.editingError = "Remove the existing \(name) service first."; return }
             var entry: [String: Any] = ["image": image, "port": port, "memory": memory]
             if let environment { entry["env"] = environment }
-            if let userKey { entry["env"] = [userKey: "kiln"] }
             services[name] = entry
             config["services"] = services
         }

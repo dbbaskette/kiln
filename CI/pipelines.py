@@ -94,7 +94,9 @@ def draft(repo, generate=False):
     ci.check(token == revision(ci.pipeline_file(repo), saved), "Pipeline changed. Reopen the editor.")
     return dict(id=ci.project_id(repo), path=str(repo), name=repo.name, text=json.dumps(config, indent=2),
                 revision=token, pipelineFile=path.name if path else None, generated=generated, notes=notes,
-                hasLocalPlan=bool(saved and "config" in saved), kafkaEnvironment=services.CATALOG["kafka"]["environment"])
+                hasLocalPlan=bool(saved and "config" in saved), kafkaEnvironment=services.CATALOG["kafka"]["environment"],
+                servicePresets=[dict(preset=preset, name=name, **services.ci_services([preset])[name])
+                                for preset, (name, _) in services.CI_PRESETS.items()])
 
 
 def yaml_bytes(config):
@@ -106,6 +108,26 @@ def yaml_bytes(config):
     ci.check(result.returncode == 0 and len(data) <= LIMIT and ci.parse(result.stdout) == config,
              "Cannot save as plain YAML within 64 KiB. Check the pipeline.")
     return data
+
+
+def changes(repo, token, request):
+    """Compare the exact local file with what save would write, without changing it."""
+    import difflib
+    repo = ci.project_root(repo)
+    path = ci.pipeline_file(repo)
+    saved = ci.load(ci.project_file(ci.project_id(repo)))
+    ci.check(token == revision(path, saved), "Pipeline changed. Reopen the editor before saving.")
+    config = {k: v for k, v in ci.validate(request).items() if k not in LOCAL}
+    if path:
+        before = contents(path).decode()
+        if path.name == FILE and ci.read_pipeline(path) == config:
+            return dict(diff="No repository changes. Machine settings stay on this Mac.")
+    else:
+        before = yaml_bytes({k: v for k, v in (saved or {}).get("config", {}).items() if k not in LOCAL}).decode()
+    after = yaml_bytes(config).decode()
+    lines = difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="",
+                                 fromfile=path.name if path else "Local checks", tofile=FILE)
+    return dict(diff="\n".join(lines) or "No changes to the checks.")
 
 
 def save(repo, token, request):

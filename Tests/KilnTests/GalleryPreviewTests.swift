@@ -4,6 +4,51 @@ import SwiftUI
 
 final class GalleryPreviewTests: XCTestCase {
     @MainActor
+    func testReopenProjectAcrossWorkspaceTools() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["KILN_QUICK_RENDER"] else {
+            throw XCTSkip("Provide a temporary preview directory")
+        }
+        _ = NSApplication.shared
+        let suite = "KilnNavigationTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = URL(fileURLWithPath: destination)
+        let vault = GoldenVault(root: directory.appendingPathComponent("vms"), pcStorage: PCStorage(root: directory))
+        let store = LibraryStore(artworkLibrary: ArtworkLibrary(directory: directory), vault: vault, writePreferences: { _ in })
+        store.apply(InventorySnapshot(machines: []))
+        let projects = ["first", "second"].map { CIProject(id:$0, name:"Demo", path:"/tmp/" + $0, text:"{}") }
+        for launch in 1...2 {
+            let desk = CIDesk()
+            desk.preview = true
+            desk.snapshot.projects = projects
+            let root = LibraryView(previewContainers: ContainerDesk(), previewCI: desk, activity: desk)
+                .environmentObject(store).defaultAppStorage(defaults).frame(width: 960, height: 640)
+            let view = NSHostingView(rootView: root)
+            let window = NSWindow(contentRect: NSRect(x:0,y:0,width:960,height:640),styleMask:.borderless,backing:.buffered,defer:false)
+            window.contentView = view
+            defer { window.contentView = nil }
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(nanoseconds: 400_000_000)
+            if launch == 1 {
+                XCTAssertEqual(desk.selection, "live")
+                NotificationCenter.default.post(name:.studioRoute, object:"Dashboard")
+                try await Task.sleep(nanoseconds: 250_000_000)
+                XCTAssertEqual(desk.projectTitle(projects[1]), "Demo · /tmp/second")
+                desk.overviewScope = "second"
+                for page in ["verify", "Environments", "skills"] {
+                    NotificationCenter.default.post(name:.studioRoute, object: page)
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    XCTAssertEqual(desk.selection, page)
+                    XCTAssertEqual(desk.studioProject?.path, "/tmp/second")
+                }
+            } else {
+                XCTAssertEqual(desk.selection, "skills")
+                XCTAssertEqual(desk.studioProject?.id, "second")
+            }
+        }
+    }
+
+    @MainActor
     func testQuickAndNavigation() async throws {
         guard let destination = ProcessInfo.processInfo.environment["KILN_QUICK_RENDER"] else {
             throw XCTSkip("Provide a temporary preview directory")
@@ -100,6 +145,23 @@ final class GalleryPreviewTests: XCTestCase {
             try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:temp.appendingPathComponent(route+".png"))
         }
         desk.select("Dashboard")
+        desk.overviewScope = "repo1"
+        let failure = try XCTUnwrap(desk.snapshot.runs.first { $0.diagnosable })
+        desk.openRun(failure.id)
+        desk.investigate(failure)
+        let detail = CIWorkspace(desk: desk, query: "Project 1").environmentObject(store)
+        try await render(detail, size: CGSize(width: 640, height: 600), dark: false, output: temp.appendingPathComponent("investigation.png"))
+        XCTAssertEqual(desk.selection, "Dashboard")
+        XCTAssertEqual(desk.focusedRun?.id, failure.id)
+        desk.investigation = nil
+        desk.focusedRun = nil
+        XCTAssertEqual(desk.overviewScope, "repo1")
+        var review = try JSONDecoder().decode(RunPreview.self, from: Data(#"{"digest":"checksum","memory":8192,"security":"report","branch":"main","checks":[{"name":"Scan","platform":"arm64","image":"trivy","services":[],"secrets":[],"trivy":true},{"name":"Integration","platform":"macos","image":"Golden Gate","services":["postgres"],"serviceImages":{"postgres":"pgvector/pgvector:pg17"},"servicePorts":{"postgres":5432},"secrets":[],"command":"swift test"}]}"#.utf8))
+        review.mode = "full"
+        review.args = ["run","repo1","full","--expect",review.digest]
+        try await render(RunPreviewSheet(plan: review, desk: desk), size: CGSize(width:590,height:580),
+                         dark:false,output:temp.appendingPathComponent("review.png"))
+        desk.overviewScope = ""
         let ciView = LibraryView(previewContainers: ContainerDesk(), previewCI: desk).environmentObject(store)
         try await render(ciView, size: CGSize(width:1280,height:820),dark:true,output:temp.appendingPathComponent("ci-dark.png"))
         desk.select("kubernetes")
@@ -388,7 +450,7 @@ final class GalleryPreviewTests: XCTestCase {
             .frame(width: 1160, height: 740)
         try await render(outputs, size: CGSize(width: 1160, height: 740), dark: false, output: file.appendingPathExtension("artifacts.png"))
         let ciEditor = PipelineEditor(desk: ci, project: projects[0]).environmentObject(store).tint(LibraryTheme.berry).background(LibraryBackdrop())
-        try await render(ciEditor, size: CGSize(width: 630, height: 628), dark: false, output: file.appendingPathExtension("pipeline.png"))
+        try await render(ciEditor, size: CGSize(width: 700, height: 670), dark: false, output: file.appendingPathExtension("pipeline.png"))
 
         let desk = ContainerDesk()
         var web = ContainerRecipe.web.spec
@@ -570,6 +632,54 @@ extension GalleryPreviewTests {
             try await render(sheet, size: CGSize(width: 620,height: 620), dark: dark, output: out.appendingPathComponent("snapshots" + suffix))
             try await render(tree, size: CGSize(width: 625,height: 360), dark: dark, output: out.appendingPathComponent("tree" + suffix))
             try await render(create, size: CGSize(width: 590,height: 420), dark: dark, output: out.appendingPathComponent("create" + suffix))
+        }
+    }
+}
+
+extension GalleryPreviewTests {
+    @MainActor
+    func testKubernetesLayout() async throws {
+        guard let destination = ProcessInfo.processInfo.environment["KILN_KUBE_RENDER"] else {
+            throw XCTSkip("Provide a temporary Kubernetes preview directory")
+        }
+        _ = NSApplication.shared
+        let machine = InfraMachine(name: "dev", state: "ready", token: "fixture", driver: "k3s", version: "1.37")
+        for system in [true, false] {
+            let name = system ? "kube-dns" : "catalog-api"
+            let container = system ? "coredns" : "catalog"
+            let port = system ? 53 : 8080
+            let pods: [ClusterReport.Object] = (0..<(system ? 1 : 4)).map { index in
+                let ready = index != 1
+                let member = ClusterReport.Member(name: container, image: "example/\(container):1.15.0",
+                    state: "Running", ready: ready, restarts: index)
+                return .init(id: "pod-\(index)", name: "\(container)-b665f9f77-rsll\(index)", kind: "Pod",
+                    state: "Running", detail: ready ? "1/1 ready" : "0/1 ready", parents: ["service"],
+                    containers: [container], members: [member], podReady: ready)
+            }
+            let service = ClusterReport.Object(id: "service", name: name, kind: "Service", state: "ClusterIP",
+                detail: "\(port)/TCP, 9153/TCP", parents: [],
+                ports: [.init(name: "app", target: String(port), transport: "TCP", port: port),
+                        .init(name: "metrics", target: "9153", transport: "TCP", port: 9153)],
+                endpoints: Dictionary(uniqueKeysWithValues: pods.map { ($0.id, $0.healthy) }), clusterIP: "10.43.0.10")
+            let ingress = ClusterReport.Object(id: "ingress", name: "gateway", kind: "Ingress", state: "Ready",
+                detail: "", parents: [], routes: [.init(host: "demo.local", path: "/", service: name, port: "app")])
+            let report = ClusterReport(nodes: [], releases: [],
+                namespaces: system ? ["kube-system", "default"] : ["default", "kube-system"],
+                objects: (system ? [service] : [ingress, service]) + pods)
+            XCTAssertEqual(report.resources(for: "kubernetes", matching: "").first?.healthy, system)
+            XCTAssertEqual(report.traces[pods[0].id]?.service.id, service.id)
+            for route in ["kubernetes","k8s-topology"] {
+                for width in [640, 1394] {
+                    let size = CGSize(width: width, height: 860)
+                    let view = CloudDesk(manage: false, search: "", route: route, refreshRequest: 0,
+                        createRequest: 0, pendingBuild: .constant(nil), selected: .constant(machine.name),
+                        preview: true, sample: (machine, report), open: { _ in })
+                        .frame(width: size.width, height: size.height)
+                        .background(Color(nsColor: .windowBackgroundColor)).tint(LibraryTheme.berry)
+                    try await render(view, size: size, dark: !system,
+                                     output: URL(fileURLWithPath: destination).appendingPathComponent("\(name)-\(route)-\(width).png"))
+                }
+            }
         }
     }
 }

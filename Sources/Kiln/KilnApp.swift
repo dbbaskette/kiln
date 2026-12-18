@@ -170,6 +170,15 @@ enum DetailTab: String, CaseIterable {
     }
 }
 
+enum WorkspaceRoute {
+    static func restore(_ route: String, project: String) -> String {
+        if route == "repository" { return project.isEmpty ? "Dashboard" : "repository" }
+        // Restore destinations only, never actions, guest IDs or a pending launch.
+        guard StudioTool.find(route) != nil, route != "discover" else { return "live" }
+        return route
+    }
+}
+
 struct LibraryView: View {
     @EnvironmentObject private var store: LibraryStore
     @StateObject private var ci: CIDesk
@@ -189,9 +198,73 @@ struct LibraryView: View {
         _filter = State(initialValue: showStorage ? .storage : showGolden ? .images : previewCI != nil ? .ci : previewContainers == nil ? .all : .containers)
         _showGallery = State(initialValue: showGallery)
     }
+    @AppStorage("kiln.workspace.route") private var lastRoute = "live"
+    @AppStorage("kiln.workspace.project") private var lastProject = ""
+    @State private var restored = false
+    private struct Location: Equatable {
+        let route, project, query, filter: String
+        let run: String?
+    }
+    @State private var trail: [Location] = []
+    @State private var previous: Location?
+    @State private var returning: Location?
+    private var location: Location {
+        Location(route: workspaceRoute, project: ci.overviewScope, query: search, filter: ci.filter, run: ci.selectedRun)
+    }
+    private func remember(_ point: Location) {
+        guard restored else { return }
+        if let destination = returning {
+            returning = nil
+            search = destination.query
+            previous = destination
+        } else {
+            if let old = previous, old.route != point.route ||
+                (point.route == "repository" && old.project != point.project) {
+                trail = Array(trail.suffix(29)) + [old]
+            }
+            previous = point
+        }
+    }
+    private func back() {
+        if ci.investigation != nil { ci.investigation = nil; return }
+        if ci.focusedRun != nil { ci.focusedRun = nil; return }
+        guard ci.unsaved == nil, let target = trail.popLast() else { return }
+        returning = target
+        ci.overviewScope = target.project
+        if target.route == "repository" {
+            openPage(ci.studioProject?.id ?? "Dashboard")
+        } else {
+            openPage(target.route)
+        }
+        ci.filter = target.filter
+        ci.selectedRun = target.run
+        search = target.query
+    }
     @State private var sidebarVisible = true
+    private var workspaceRoute: String {
+        switch filter {
+        case .ci: return ci.project != nil ? "repository" : ci.guideTopic
+        case .containers: return containers.page.route
+        case .all: return "vms"
+        case .images: return "images"
+        default: return filter.rawValue.lowercased()
+        }
+    }
+    private func restoreWorkspace() {
+        guard activity != nil, !restored else { return }
+        restored = true
+        ci.overviewScope = lastProject
+        let destination = WorkspaceRoute.restore(lastRoute, project: lastProject)
+        if destination == "repository" {
+            ci.select(lastProject)
+            filter = .ci
+        } else {
+            openPage(destination)
+        }
+    }
     @State private var cloudRefresh = 0
     @State private var cloudCreate = 0
+    @State private var createClusterOnOpen = false
     @State private var selectedCluster = ""
     @State private var pendingDeployment: ContainerImage?
     private var cloudPage: Bool { filter == .ci && (ci.area == .kubernetes || ci.selection == "infrastructure") }
@@ -436,6 +509,14 @@ struct LibraryView: View {
             libraryDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
+        .onAppear { restoreWorkspace() }
+        .onChange(of: location) { remember($0) }
+        .onChange(of: workspaceRoute) { route in
+            if restored { lastRoute = route }
+        }
+        .onChange(of: ci.studioID) { project in
+            if restored { lastProject = project ?? "" }
+        }
         .onOpenURL { url in
             guard let page = StudioPalette.destination(url) else { return }
             openPage(page)
@@ -444,7 +525,7 @@ struct LibraryView: View {
             guard let page = event.object as? String else { return }
             openPage(page)
         }
-        .onChange(of: ci.selection) { _ in if filter == .ci { search = "" } }
+        .onChange(of: ci.selection) { _ in if filter == .ci && returning == nil { search = "" } }
 
         .sheet(isPresented: $palette, onDismiss: { if filter != .ci { ci.releaseHistory() } }) { StudioPalette(desk: ci, workloads: paletteWorkloads, select: openPage)
             .task { if !previewContainers { await containers.refresh(); containers.library() } } }
@@ -480,6 +561,17 @@ struct LibraryView: View {
                 Button { sidebarVisible.toggle() } label: {
                     Label("Toggle sidebar", systemImage: "sidebar.left")
                 }.keyboardShortcut("s", modifiers: [.command, .control]).help("Toggle sidebar")
+            }
+            ToolbarItem(placement: .navigation) {
+                Button(action: back) {
+                    Label("Back", systemImage: "chevron.backward")
+                }.help("Back").keyboardShortcut("[", modifiers: .command)
+                    .disabled(ci.unsaved != nil || (trail.isEmpty && ci.investigation == nil && ci.focusedRun == nil))
+            }
+            ToolbarItem(placement: .navigation) {
+                Button { openPage("live") } label: {
+                    Label("What’s Running", systemImage: "waveform.path.ecg")
+                }.help("What’s Running on this Mac").keyboardShortcut("0", modifiers: [.command,.shift])
             }
             ToolbarItem(placement: .navigation) {
                 if filter == .storage || filter == .images || filter == .containers || filter == .ci || !showGallery {
@@ -650,7 +742,7 @@ struct LibraryView: View {
             Divider()
             VStack(spacing: 0) {
             HStack(spacing: 9) {
-                Button { showGuide = true } label: {
+                Button { openPage("live") } label: {
                     HStack(spacing: 6) {
                         KilnMark(size: 50, artwork: resources.brandMark)
                         VStack(alignment: .leading, spacing: 0) {
@@ -662,8 +754,8 @@ struct LibraryView: View {
                                 .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
                         }.fixedSize()
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Kiln guide")
-                    .help("Open the Kiln guide and keyboard shortcuts")
+                }.buttonStyle(.plain).accessibilityLabel("What’s Running")
+                    .help("What’s Running and recent projects")
                 Spacer()
                 if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
                     ProgressView().controlSize(.mini)
@@ -844,7 +936,8 @@ struct LibraryView: View {
             CloudDesk(manage: area == .manage, search: search, route: ci.selection ?? "kubernetes",
                       refreshRequest: cloudRefresh, createRequest: cloudCreate, pendingBuild: $pendingDeployment,
                       selected: $selectedCluster, preview: ci.preview, sample: ci.previewCluster,
-                      containerSample: ci.previewPods, open: openPage).id(area)
+                      containerSample: ci.previewPods, open: openPage, createOnOpen: createClusterOnOpen).id(area)
+                .onAppear { createClusterOnOpen = false }
         } else if filter == .ci, ci.selection == "migration" {
             MigrationDesk(open:openPage)
         } else if filter == .ci, ci.selection == "live" {
@@ -968,12 +1061,15 @@ struct LibraryView: View {
             return
         }
         if page.hasPrefix("job:") {
+            ci.select("runs")
             ci.openRun(String(page.dropFirst(4)))
             filter = .ci
             return
         }
         switch page {
         case "discover": showDiscover = true
+        case "new-vm": filter = .all; showCreate = true
+        case "new-cluster": createClusterOnOpen = true; ci.select("kubernetes"); filter = .ci
         case "vms": filter = .all
         case "clones": filter = .clones
         case "favorites": filter = .favorites

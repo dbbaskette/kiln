@@ -68,9 +68,11 @@ struct ClusterReport: Decodable {
     case "k8s-topology": kinds = ["Ingress", "Service", "Deployment", "ReplicaSet", "Pod"]
     default: return []
     }
-    return objects.filter {
+    let matches = objects.filter {
       kinds.contains($0.kind) && "\($0.name) \($0.kind) \($0.detail) \($0.state)".containsSearchTerms(search)
     }
+    guard route == "kubernetes" else { return matches }
+    return matches.sorted { !$0.healthy && $1.healthy }
   }
   func related(_ item: Object) -> [Object] {
     objects.filter { $0.parents.contains(item.id) || item.parents.contains($0.id) }
@@ -96,6 +98,8 @@ struct CloudDesk: View {
   var open: (String) -> Void
   @State private var machines = [InfraMachine]()
   @State private var namespace = "default"
+  @State private var tracedLink = ""
+  var createOnOpen = false
   @State private var appNamespace = "default"
   @State private var access: KubeAccess?
   @State private var focus: PodFocus?
@@ -125,6 +129,12 @@ struct CloudDesk: View {
     report?.resources(for: route, matching: search) ?? []
   }
   var body: some View {
+    GeometryReader { geometry in
+      content(compact: geometry.size.width < 1080)
+    }
+  }
+
+  private func content(compact: Bool) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
@@ -162,20 +172,25 @@ struct CloudDesk: View {
         if manage { infrastructure }
         else if clusters.isEmpty {
           if busy.isEmpty && error.isEmpty { introduction }
-        } else { dashboard }
-      }.padding(22).disabled(!busy.isEmpty)
+        } else { dashboard(compact: compact) }
+      }.frame(maxWidth: manage ? .infinity : 1320, alignment: .leading)
+        .padding(22).frame(maxWidth: .infinity).disabled(!busy.isEmpty)
     }
     .task {
+      if createOnOpen { creating = true }
       if !preview { refresh() }
       else if let sample {
         machines = [sample.0]
         selected = sample.0.name
         report = sample.1
+        namespace = sample.1.namespaces.first ?? "default"
         access = KubeAccess(path: "~/.kube/config",connected:true,context:"kiln-dev",current:"team-staging")
       }
     }
     .onChange(of: refreshRequest) { _ in refresh() }
+    .onChange(of: namespace) { _ in tracedLink = "" }
     .onChange(of: selected) { _ in
+      tracedLink = ""
       if !preview { access = nil }
       focus = nil
       appNamespace = "default"
@@ -268,23 +283,7 @@ struct CloudDesk: View {
               colors: [.blue, LibraryTheme.violet], startPoint: .topLeading,
               endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 15))
         VStack(alignment: .leading, spacing: 3) {
-          if manage { Text(m.name).font(.title3.bold()) }
-          else {
-            Picker(
-              "Cluster",
-              selection: Binding(
-                get: { selected },
-                set: {
-                  selected = $0
-                  namespace = "default"
-                  report = nil
-                  refresh()
-                })
-            ) {
-              ForEach(clusters) { Text($0.name).tag($0.name) }
-            }
-            .labelsHidden().fixedSize().accessibilityLabel("Cluster")
-          }
+          Text(m.name).font(.title3.bold())
           Text(
             "\(m.title) \(m.driver == "docker" ? "" : m.version ?? "") · ARM64\(m.intel == true ? " + Intel apps" : "")"
           ).foregroundStyle(.secondary)
@@ -292,49 +291,9 @@ struct CloudDesk: View {
         Spacer()
         Text(m.state.capitalized).font(.callout.bold()).foregroundColor(
           m.ready ? LibraryTheme.mint : .secondary)
-        if m.run != nil {
-          Label("Managed by CI", systemImage: "lock.fill").foregroundStyle(.secondary)
-        } else if m.token != nil {
-          Button(m.ready ? "Stop…" : "Start") {
-            if m.ready {
-              pending = Prompt(
-                title: "Stop \(m.name)?",
-                text: "Running workloads will be interrupted. The disk stays on this Mac.",
-                args: ["infra", "stop", m.name])
-            } else {
-              run(["infra", "start", m.name])
-            }
-          }
-          Menu {
-            if manage && m.isCluster {
-              Button("Open Kubernetes") { selected = m.name; open("kubernetes") }
-              Divider()
-            }
-            if m.driver != "docker" {
-              Button("Trust CI Project…") { authorize(m, revoke: false) }
-              Button("Revoke CI Project…") { authorize(m, revoke: true) }
-                .disabled(m.trustedProjects?.isEmpty != false)
-              Divider()
-            }
-            ForEach(["checkpoint", "restore", "delete"], id: \.self) { action in
-              Button(action == "checkpoint" ? "Save Checkpoint…" : action.capitalized + "…") {
-                let text =
-                  action == "delete"
-                  ? "This removes its disk, checkpoint, local data and Kiln’s kubectl entries. If this is the current context, the selection will be cleared. Restore your previous context first to keep it active."
-                  : action == "checkpoint"
-                    ? "This replaces the previous checkpoint."
-                    : "This replaces the current disk with the saved checkpoint."
-                pending = Prompt(
-                  title: "\(action.capitalized) \(m.name)?", text: text,
-                  args: ["infra", action, m.name, "--id", m.id, "--yes"])
-              }.disabled(m.state != "stopped" || (action == "restore" && m.checkpoint != true))
-            }
-          } label: {
-            Image(systemName: "ellipsis.circle")
-          }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Actions for \(m.name)")
-        }
+        machineActions(m)
       }
-      if m.token != nil && manage {
+      if m.token != nil {
         HStack {
           Text(m.resources)
           if let count = m.trustedProjects?.count, count > 0 {
@@ -357,45 +316,138 @@ struct CloudDesk: View {
           }
         }
       }
-    }.padding(manage ? 16 : 9).modifier(LibraryGlassSurface())
+    }.padding(16).modifier(LibraryGlassSurface())
   }
-  @ViewBuilder private var dashboard: some View {
-    if let active {
-      machineCard(active)
-      if let report, route != "k8s-containers" {
-        HStack {
-        Picker(
-          "Namespace",
-          selection: Binding(
-            get: { namespace },
-            set: {
-              namespace = $0
-              if $0 != "kube-system" { appNamespace = $0 }
-              refreshNamespace()
-            })
-        ) {
-          ForEach(report.namespaces, id: \.self) { Text($0).tag($0) }
-        }.frame(maxWidth: 320)
-        Spacer()
-        if report.namespaces.contains("kube-system") {
-          Picker("Namespace group",selection: Binding(get: { namespace == "kube-system" },set:{ system in
-            namespace = system ? "kube-system" : (report.namespaces.contains(appNamespace) ? appNamespace : "default")
-            refreshNamespace()
-          })) {
-            Text("Applications").tag(false)
-            Text("System").tag(true)
-          }.labelsHidden().pickerStyle(.segmented).fixedSize().help("Switch between the application namespace and kube-system")
-        }
+
+  @ViewBuilder private func machineActions(_ m: InfraMachine) -> some View {
+    if m.run != nil {
+      Label("Managed by CI", systemImage: "lock.fill").foregroundStyle(.secondary)
+    } else if m.token != nil {
+      Button(m.ready ? "Stop…" : "Start") {
+        if m.ready {
+          pending = Prompt(
+            title: "Stop \(m.name)?",
+            text: "Running workloads will be interrupted. The disk stays on this Mac.",
+            args: ["infra", "stop", m.name])
+        } else {
+          run(["infra", "start", m.name])
         }
       }
-      KubeAccessBar(machine: active, refresh: containerRefresh, preview: preview, access: Binding(
-        get: { access },
-        set: { if self.active?.id == active.id { access = $0 } }
-      )).id(active.id)
+      Menu {
+        if manage && m.isCluster {
+          Button("Open Kubernetes") { selected = m.name; open("kubernetes") }
+          Divider()
+        }
+        if m.driver != "docker" {
+          Button("Trust CI Project…") { authorize(m, revoke: false) }
+          Button("Revoke CI Project…") { authorize(m, revoke: true) }
+            .disabled(m.trustedProjects?.isEmpty != false)
+          Divider()
+        }
+        ForEach(["checkpoint", "restore", "delete"], id: \.self) { action in
+          Button(action == "checkpoint" ? "Save Checkpoint…" : action.capitalized + "…") {
+            let text =
+              action == "delete"
+              ? "This removes its disk, checkpoint, local data and Kiln’s kubectl entries. If this is the current context, the selection will be cleared. Restore your previous context first to keep it active."
+              : action == "checkpoint"
+                ? "This replaces the previous checkpoint."
+                : "This replaces the current disk with the saved checkpoint."
+            pending = Prompt(
+              title: "\(action.capitalized) \(m.name)?", text: text,
+              args: ["infra", action, m.name, "--id", m.id, "--yes"])
+          }.disabled(m.state != "stopped" || (action == "restore" && m.checkpoint != true))
+        }
+      } label: {
+        Image(systemName: "ellipsis.circle")
+      }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Actions for \(m.name)")
+    }
+  }
+
+  private func clusterHeader(_ machine: InfraMachine) -> some View {
+    HStack(spacing: 12) {
+      Text("Cluster").foregroundStyle(.secondary)
+      if clusters.count == 1 {
+        Text(machine.name).font(.headline).lineLimit(1).truncationMode(.middle).help(machine.name)
+      } else {
+        Picker("Cluster", selection: Binding(
+          get: { selected },
+          set: {
+            selected = $0
+            namespace = "default"
+            report = nil
+            refresh()
+          })
+        ) {
+          ForEach(clusters) { Text($0.name).tag($0.name) }
+        }.labelsHidden().frame(maxWidth: 180, alignment: .leading).accessibilityLabel("Cluster")
+      }
+      Label {
+        Text(machine.state.capitalized)
+      } icon: {
+        Circle().frame(width: 7, height: 7)
+      }.font(.callout.bold()).foregroundStyle(machine.ready ? LibraryTheme.mint : .secondary)
+        .fixedSize()
+      Text("\(machine.title) \(machine.version ?? "") · ARM64\(machine.intel == true ? " + Intel apps" : "")")
+        .font(.callout).foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+      machineActions(machine)
+    }
+  }
+
+  private func namespaceControls(_ report: ClusterReport) -> some View {
+    HStack(spacing: 12) {
+      Picker("Namespace", selection: Binding(
+        get: { namespace },
+        set: {
+          namespace = $0
+          if $0 != "kube-system" { appNamespace = $0 }
+          refreshNamespace()
+        })
+      ) {
+        ForEach(report.namespaces, id: \.self) { Text($0).tag($0) }
+      }.frame(maxWidth: 280, alignment: .leading)
+      if report.namespaces.contains("kube-system") {
+        Picker("Namespace group", selection: Binding(
+          get: { namespace == "kube-system" },
+          set: { system in
+            namespace = system ? "kube-system" : (report.namespaces.contains(appNamespace) ? appNamespace : "default")
+            refreshNamespace()
+          })
+        ) {
+          Text(report.namespaces.contains(appNamespace) ? appNamespace : "default").tag(false)
+          Text("kube-system").tag(true)
+        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+          .help("Switch between the application namespace and kube-system")
+      }
+    }
+  }
+
+  @ViewBuilder private func dashboard(compact: Bool) -> some View {
+    if let active {
+      VStack(alignment: .leading, spacing: 12) {
+        clusterHeader(active)
+        Divider()
+        // Preserve the access bar and its polling task as the pane resizes.
+        let controls = compact
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+          : AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+        controls {
+          if let report, route != "k8s-containers" {
+            namespaceControls(report)
+          }
+          KubeAccessBar(
+            machine: active, refresh: containerRefresh, preview: preview,
+            access: Binding(
+              get: { access },
+              set: { if self.active?.id == active.id { access = $0 } }
+            )
+          ).id(active.id)
+        }
+      }.padding(14).modifier(LibraryGlassSurface())
     }
     if let active, active.ready {
-      if let report, search.isEmpty, ["kubernetes","k8s-topology","k8s-network"].contains(route) {
-        KubeServiceMap(report:report,namespace:namespace,inspect:{ object,container in
+      if let report, route == "k8s-topology" {
+        KubeServiceMap(report: report, namespace: namespace, compact: compact, initialLink: tracedLink, inspect: { object,container in
           if let container {
             run(["k8s","logs","--id",active.id,"--pod-uid",object.id,"-c",container,"-n",namespace,selected,object.name],
                 title:"Logs · "+object.name+" / "+container)
@@ -407,7 +459,6 @@ struct CloudDesk: View {
           open("k8s-containers")
         }).id(active.id+"/"+namespace)
       }
-      Divider()
       HStack {
         // The menu remains available when the sidebar is hidden.
         Menu {
@@ -415,14 +466,17 @@ struct CloudDesk: View {
             Button { open(tool.id) } label: { Label(tool.title, systemImage: tool.icon) }
           }
         } label: {
-          Text(tab).font(.title2.bold())
+          Text(tab).font(.title2.bold()).foregroundStyle(.primary)
         }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Kubernetes view, \(tab)")
         Spacer()
         if route == "k8s-helm" {
           Button("Install Chart…") { installing = true }
         } else if route == "kubernetes" {
-          Button("Containers") { open("k8s-containers") }.buttonStyle(.link)
-          Button("View Services") { open("k8s-network") }.buttonStyle(.link)
+          if let report {
+            let issues = report.resources(for: route, matching: "").filter { !$0.healthy }.count
+            Text(issues == 0 ? "No issues" : issues == 1 ? "1 needs attention" : "\(issues) need attention")
+              .foregroundStyle(issues == 0 ? Color.secondary : Color.orange)
+          }
         }
         if route != "k8s-containers" {
           Button("Deploy Image…") { loadBuilds() }.buttonStyle(CIActionStyle())
@@ -452,21 +506,39 @@ struct CloudDesk: View {
               Button("Build an Image…") { open("builds") }
             }
           }
+          let traces = route == "kubernetes" || route == "k8s-network" ? report.traces : [:]
           LazyVStack(spacing: 9) {
-            ForEach(visible) { item in objectRow(item, report) }
+            ForEach(visible) { item in objectRow(item, report, trace: traces[item.id]) }
           }
         }
       }
     }
   }
 
-  private func objectRow(_ item: ClusterReport.Object, _ report: ClusterReport) -> some View {
+  private func podLogs(_ pod: ClusterReport.Object, _ machine: InfraMachine, container: String?) {
+    var args = ["k8s", "logs", "--id", machine.id, "--pod-uid", pod.id]
+    if let container { args += ["-c", container] }
+    run(args + [selected, pod.name, "-n", namespace], title: "Logs · " + pod.name)
+  }
+
+  private func objectRow(_ item: ClusterReport.Object, _ report: ClusterReport, trace: ClusterReport.Link?) -> some View {
     VStack(alignment: .leading, spacing: 7) {
       HStack {
         Circle().fill(item.healthy ? LibraryTheme.mint : Color.orange).frame(width: 8, height: 8)
         Text(item.name).font(.headline).lineLimit(1).truncationMode(.middle).help(item.name)
         Spacer()
-        Text(item.state).foregroundStyle(.secondary)
+        Text(item.healthy || item.podReady != false ? item.state : "Not ready").foregroundStyle(.secondary)
+        if route == "kubernetes", item.kind == "Pod", let active {
+          if let names = item.containers, names.count > 1 {
+            Menu("Logs") {
+              ForEach(names, id: \.self) { name in
+                Button(name) { podLogs(item, active, container: name) }
+              }
+            }.fixedSize()
+          } else {
+            Button("Logs") { podLogs(item, active, container: item.containers?.first) }.fixedSize()
+          }
+        }
         if item.kind != "Event" {
           Menu {
             Button("View YAML") {
@@ -475,10 +547,8 @@ struct CloudDesk: View {
                 title: item.name)
             }
             if item.kind == "Pod" {
-              Button("Logs") {
-                run(
-                  ["k8s", "logs", selected, item.name, "-n", namespace],
-                  title: "Logs · " + item.name)
+              if route != "kubernetes", let active {
+                Button("Logs") { podLogs(item, active, container: item.containers?.first) }
               }
               Button("Shell…") { terminal(["k8s", "shell", "-n", namespace, selected, item.name]) }
             }
@@ -513,6 +583,14 @@ struct CloudDesk: View {
       }
       Text(item.kind + "  ·  " + item.detail).font(.callout).foregroundStyle(.secondary)
         .textSelection(.enabled)
+      if let link = trace {
+        let targets = report.pods(link.service)
+        HStack {
+          Text("\(link.service.name) · \(targets.filter(\.healthy).count) of \(targets.count) pods ready")
+            .foregroundStyle(.secondary).lineLimit(1)
+          Button("Trace route") { tracedLink = link.id; open("k8s-topology") }.buttonStyle(.link)
+        }.font(.callout)
+      }
       if route == "kubernetes", let active {
         let pods = report.pods(item)
         if !pods.isEmpty {

@@ -5,6 +5,7 @@ struct CIFailureGroup: Decodable, Identifiable {
   struct Occurrence: Decodable, Identifiable {
     let id, project, checkout, job, status, revision, platform, guest: String
     let started: Double
+    var scopeID: String?
     let wait: Int?
     var context: String {
       [checkout == project ? "" : checkout, job, platform, guest, revision]
@@ -52,7 +53,7 @@ struct CIFailures: View {
   @State private var loaded = false
 
   var body: some View {
-    let results = groups.filter { $0.matches(query) }
+    let results = groups.filter { (desk.studioID == nil || $0.items.first?.scopeID == desk.studioID) && $0.matches(query) }
     let open = results.filter { !$0.delay && !$0.reviewed(marks) }
     let reviewed = results.filter { !$0.delay && $0.reviewed(marks) }
     let delays = results.filter(\.delay)
@@ -66,6 +67,12 @@ struct CIFailures: View {
           Text("Reviewed · \(reviewed.count)").tag(Scope.reviewed)
           Text("Delays · \(delays.count)").tag(Scope.delays)
         }.pickerStyle(.segmented).labelsHidden().fixedSize()
+      }
+      if desk.studioID != nil {
+        HStack {
+          Text(desk.studioProject?.name ?? "Selected checkout").bold()
+          Button("Show all projects") { desk.studioID = nil }.buttonStyle(.link)
+        }
       }
       Text(
         scope == .delays
@@ -125,6 +132,9 @@ struct CIFailures: View {
       Text(latest.context).foregroundStyle(.secondary).textSelection(.enabled)
       HStack {
         Button("Latest log") { selected = latest }
+        if let run = desk.snapshot.runs.first(where: { $0.id == latest.id }), run.diagnosable {
+          Button("Investigate") { desk.investigate(run) }
+        }
         Button("Copy summary") {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(group.summary, forType: .string)

@@ -8,6 +8,15 @@ struct CIProject: Decodable, Identifiable {
     var generated: Bool?
     var hasLocalPlan: Bool?
     var kafkaEnvironment: [String: String]?
+    struct ServicePreset: Decodable {
+        let preset, name, image: String
+        let port: Int
+        var memory: Int?
+        var env: [String: String]?
+    }
+    var servicePresets: [ServicePreset]?
+    var configured: Bool { pipelineFile != nil || !steps.isEmpty }
+    var pipelineAction: String { configured ? "Edit Pipeline…" : "Generate Pipeline…" }
     var needsWriteConfirmation: Bool {
         pipelineFile == ".kiln-ci.yml" || (hasLocalPlan == true && generated == true)
     }
@@ -184,10 +193,40 @@ final class CIDesk: ObservableObject {
     @Published var snapshot = CISnapshot()
     var pendingKit: String?
     var pendingImage: String?
-    @Published var studioID: String?
+    @Published var studioID: String? {
+        didSet {
+            guard oldValue != studioID else { return }
+            reportID = nil
+            artifactRunID = nil
+            labFailure = ""
+            securityRun = nil
+            securityProject = nil
+        }
+    }
+    func projectTitle(_ project: CIProject) -> String {
+        guard snapshot.projects.contains(where: { $0.name == project.name && $0.id != project.id })
+        else { return project.name }
+        return project.name + " · " + project.path
+    }
+
+    var recentProjects: [CIProject] {
+        let dates = Dictionary(snapshot.runs.map { ($0.scopeID, $0.started) }, uniquingKeysWith: max)
+        return snapshot.projects.sorted {
+            if ($0.id == studioID) != ($1.id == studioID) { return $0.id == studioID }
+            return dates[$0.id, default: 0] > dates[$1.id, default: 0]
+        }
+    }
+    var needsProject: Bool {
+        ["verify","Environments","Checkpoints","Data services","Performance","Dependencies","Artifacts","lab"].contains(selection ?? "")
+    }
     @Published var reportID: String?
     @Published var artifactRunID: String?
-    @Published var overviewScope = ""
+    var overviewScope: String {
+        get { studioID ?? "" }
+        set { studioID = newValue.isEmpty ? nil : newValue }
+    }
+    @Published var investigation: CIRun?
+    @Published var focusedRun: CIRun?
     @Published var selection: String?
     @Published var selectedRun: String?
     @Published var log = ""
@@ -205,8 +244,11 @@ final class CIDesk: ObservableObject {
     var area: StudioArea { StudioTool.find(selection)?.area ?? .projects }
     func investigate(_ run: CIRun) {
         guard run.diagnosable else { return }
-        visit("Detective", project: run.project)
-        labFailure = run.id
+        guard snapshot.projects.contains(where: { $0.id == run.project }) else {
+            error = "Reopen the original repository to investigate this run."
+            return
+        }
+        investigation = run
     }
     @Published var filter = "All"
     @Published var securityProject: String?
@@ -250,7 +292,7 @@ final class CIDesk: ObservableObject {
 
     func runs(_ search: String = "") -> [CIRun] {
         snapshot.runs.sorted(by: CIRun.activityOrder).filter { run in
-            let scope = agentSelected ? run.mode == "GitHub" : selection == nil || run.project == selection
+            let scope = agentSelected ? run.mode == "GitHub" : (selection == nil ? studioID == nil || run.scopeID == studioID : run.project == selection)
             let state = filter == "All" || (filter == "Active" && run.inProgress) ||
                 (filter == "Issues" && run.hasIssue) || (filter == "Cleanup" && run.needsCleanup)
             return scope && state && run.matches(search)
@@ -258,13 +300,20 @@ final class CIDesk: ObservableObject {
     }
 
     func openRun(_ id: String) {
+        if let run = snapshot.runs.first(where: { $0.id == id }),
+           ["Dashboard", "failures", "Artifacts", "Resources"].contains(selection ?? "") {
+            focusedRun = run
+            return
+        }
         select("runs")
+        if let run = snapshot.runs.first(where: { $0.id == id }), run.scopeID != studioID { studioID = nil }
         selectedRun = id
     }
 
     func select(_ id: String?) {
         artifactRunID = nil
-        if id == "Dashboard" { overviewScope = "" }
+        investigation = nil
+        focusedRun = nil
         if let id, snapshot.projects.contains(where: { $0.id == id }) { studioID = id }
         if let item = StudioTool.find(id), item.subpage {
             labTab = item.id
@@ -292,6 +341,11 @@ final class CIDesk: ObservableObject {
             let digest = data.hashValue
             guard digest != lastSnapshot else { return }
             snapshot = try JSONDecoder().decode(CISnapshot.self, from: data)
+            if let selection, StudioTool.find(selection) == nil, project == nil {
+                studioID = nil
+                select("Dashboard")
+                error = "That repository is unavailable. Choose another project."
+            }
             lastSnapshot = digest
         } catch { self.error = error.localizedDescription }
     }
@@ -342,7 +396,7 @@ final class CIDesk: ObservableObject {
             do {
                 guard let revision = project.revision else { throw ContainerIssue("Reopen the pipeline editor.") }
                 let request: [String: Any] = ["revision": revision, "config": config]
-                let input = try JSONSerialization.data(withJSONObject: request)
+                let input = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
                 let data = try await CITool.invoke(["save-pipeline", project.path], input: String(decoding: input, as: UTF8.self))
                 let saved = try JSONDecoder().decode(CIProject.self, from: data)
                 editing = nil
@@ -358,6 +412,7 @@ final class CIDesk: ObservableObject {
                 do {
                     let data = try await CITool.invoke(["preview",args[1],args[2]])
                     var plan = try JSONDecoder().decode(RunPreview.self, from: data)
+                    plan.mode = args[2]
                     plan.args = args + ["--expect", plan.digest]
                     launchPlan = plan
                 } catch { self.error = error.localizedDescription }
@@ -373,7 +428,7 @@ final class CIDesk: ObservableObject {
             defer { if args.first == "agent" { managing = false } }
             do {
                 _ = try await CITool.invoke(args)
-                if args.first == "forget" { select(nil) }
+                if args.first == "forget" { studioID = nil; select(nil) }
                 await refresh()
             } catch { self.error = error.localizedDescription }
         }

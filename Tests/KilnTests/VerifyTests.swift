@@ -92,12 +92,17 @@ final class VerifyTests: XCTestCase {
         }
         let run = CIRun(id: "r", project: "a", name: "app", mode: "quick", status: "Failed",
                         directory: "", started: 1, steps: [])
+        desk.select("failures")
+        desk.filter = "Issues"
         desk.investigate(run)
-        XCTAssertEqual(desk.labFailure, "r")
-        XCTAssertEqual(desk.studioProject?.id, "a")
-        XCTAssertEqual(desk.labTab, "Detective")
+        XCTAssertEqual(desk.investigation?.id, "r")
+        XCTAssertEqual(desk.investigation?.project, "a")
+        XCTAssertEqual(desk.studioProject?.id, "b")
+        XCTAssertEqual(desk.selection, "failures")
+        XCTAssertEqual(desk.filter, "Issues")
         desk.select("runs")
         XCTAssertNil(desk.selection)
+        XCTAssertNil(desk.investigation)
         XCTAssertTrue(desk.labFailure.isEmpty)
     }
 

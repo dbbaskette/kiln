@@ -4,7 +4,7 @@
 
 ## Find your tools
 
-Press **⌘K** to jump to a VM, container, VM image, repository, recent run or tool. Search for a port number, part of a run ID, an image digest or a phrase like “running Linux”. With an empty search, active jobs, cleanup work and running machines appear first. Use the arrow keys and Return to open a result. **⌘F** filters the current view where supported. Click the Kiln logo to open the Kiln Guide.
+Press **⌘K** to jump to a VM, container, VM image, repository, recent run or tool. Search for a port number, part of a run ID, an image digest or a phrase like “running Linux”. With an empty search, active jobs, cleanup work and running machines appear first. Use the arrow keys and Return to open a result. **⌘F** filters the current view where supported. Click the Kiln logo or press **⇧⌘0** for **What’s Running**. Press **⌘[** to return. Use **Help → Kiln Guide** for the current screen. Kiln resumes the last workspace on launch.
 
 | Shortcut | Area | What lives here |
 | --- | --- | --- |

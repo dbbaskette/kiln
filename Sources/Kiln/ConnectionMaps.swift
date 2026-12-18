@@ -51,7 +51,7 @@ struct MapWires: View {
   var ci = false
   var body: some View {
     Canvas { ctx, size in
-      let middle = size.height / 2 - (ci ? 0 : 21)
+      let middle = size.height / 2
       let join = size.width * 0.22
       let line = ci ? Color.mint : .blue
       let normal = ci ? Color.white.opacity(0.55) : line

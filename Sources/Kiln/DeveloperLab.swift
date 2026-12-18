@@ -47,10 +47,11 @@ struct DeveloperLab: View {
         }
     }
 }
-private struct LabPage: View {
+struct LabPage: View {
     @ObservedObject var desk: CIDesk
     let project: CIProject
-    private var page: String { desk.labTab }
+    var pinnedRun: CIRun? = nil
+    private var page: String { pinnedRun != nil ? "Detective" : desk.labTab }
     @State private var report = LabReport()
     @State private var draft = LabSettings()
     @State private var ready = false
@@ -58,7 +59,7 @@ private struct LabPage: View {
     @State private var notice = ""
     @State private var issue = ""
     @State private var trace = ""
-    private var run: String { desk.labFailure }
+    private var run: String { pinnedRun?.id ?? desk.labFailure }
     @State private var replay = false
     @State private var bisect = false
     @State private var running = false
@@ -75,27 +76,31 @@ private struct LabPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(page).font(.system(.largeTitle, design: .rounded).bold())
+                Text(pinnedRun == nil ? page : "Investigate failure").font(.system(.largeTitle, design: .rounded).bold())
                 Spacer()
-                Picker(
-                    "Project",
-                    selection: Binding(
-                        get: { project.id },
-                        set: {
-                            desk.labFailure = ""
-                            desk.studioID = $0
-                        })
-                ) {
-                    ForEach(desk.snapshot.projects) { p in Text(p.name).tag(p.id) }
-                }.frame(maxWidth: 226).disabled(changed)
+                if pinnedRun == nil {
+                    Picker(
+                        "Project",
+                        selection: Binding(
+                            get: { project.id },
+                            set: {
+                                desk.labFailure = ""
+                                desk.studioID = $0
+                            })
+                    ) {
+                        ForEach(desk.snapshot.projects) { p in Text(desk.projectTitle(p)).tag(p.id) }
+                    }.frame(maxWidth: 226).disabled(changed)
+                }
                 Button {
                     revision += 1
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }.help("Refresh")
-                Button(metric.live ? "Manage environment" : "Environments…") {
-                    desk.visit("Environments", project: project.id)
-                }.disabled(changed)
+                if pinnedRun == nil {
+                    Button(metric.live ? "Manage environment" : "Environments…") {
+                        desk.visit("Environments", project: project.id)
+                    }.disabled(changed)
+                }
             }
             Label(StudioTool.find(page)?.hint ?? page, systemImage: StudioTool.find(page)?.icon ?? "wrench")
                 .foregroundStyle(.secondary)
@@ -287,12 +292,16 @@ private struct LabPage: View {
         }.padding(10).modifier(LibraryGlassSurface())
     }
     @ViewBuilder private var detective: some View {
-        Picker("Failure", selection: $desk.labFailure) {
-            Text("Latest failed pipeline").tag("")
-            ForEach(candidates) { r in
-                Text(r.title + " · " + Date(timeIntervalSince1970: r.started).formatted()).tag(r.id)
-            }
-        }.frame(maxWidth: 470)
+        if pinnedRun == nil {
+            Picker("Failure", selection: $desk.labFailure) {
+                Text("Latest failed pipeline").tag("")
+                ForEach(candidates) { r in
+                    Text(r.title + " · " + Date(timeIntervalSince1970: r.started).formatted()).tag(r.id)
+                }
+            }.frame(maxWidth: 470)
+        } else {
+            Text(project.path).foregroundStyle(.secondary).textSelection(.enabled)
+        }
         Text(diagnosis.step ?? "Failure analysis").font(.title2.bold())
         Text(diagnosis.summary)
         if let id = diagnosis.run {
@@ -303,11 +312,15 @@ private struct LabPage: View {
                         .body.monospaced())
                 }
                 Spacer()
-                Button("View run") {
-                    desk.select(project.id)
-                    desk.selectedRun = id
+                if pinnedRun == nil {
+                    Button("View run") {
+                        desk.select(project.id)
+                        desk.selectedRun = id
+                    }
+                } else if let pinnedRun, pinnedRun.retryable && project.supports(pinnedRun.mode) {
+                    Button("Retry current checkout…") { desk.command(["run", project.id, pinnedRun.mode]) }
                 }
-                Button("Reproduce…") { replay = true }.disabled(running || diagnosis.replay != true)
+                Button("Replay failed snapshot…") { replay = true }.disabled(running || diagnosis.replay != true)
                 Button("Bisect…") { bisect = true }.disabled(
                     running || diagnosis.replay != true || diagnosis.base == diagnosis.commit
                         || diagnosis.base?.isEmpty != false)
@@ -458,6 +471,9 @@ private struct LabPage: View {
         do {
             let loaded = try await HubCommand.request("lab", params, as: LabReport.self)
             try Task.checkCancellation()
+            if let pinnedRun, loaded.detective.run != pinnedRun.id {
+                throw ContainerIssue("This failure is no longer available for comparison.")
+            }
             if !ready || !changed { draft = loaded.config }
             issue = ""
             report = loaded

@@ -42,12 +42,11 @@ struct ReviewPreferences: Codable {
 
 extension CIDesk {
     var studioProject: CIProject? {
-        snapshot.projects.first { $0.id == studioID } ?? snapshot.projects.first
+        snapshot.projects.first { $0.id == studioID }
     }
     func visit(_ page: String, project: String?, run: String? = nil) {
         studioID = project
         select(page)
-        if page == "Dashboard" { overviewScope = project ?? "" }
         if page == "Artifacts" { artifactRunID = run }
         else { reportID = run }
     }
@@ -82,7 +81,8 @@ struct StudioProjectPicker: View {
                         desk.error = nil
                     })
             ) {
-                ForEach(desk.snapshot.projects) { p in Text(p.name).tag(p.id) }
+                if desk.studioProject == nil { Text("Choose project…").tag("") }
+                ForEach(desk.snapshot.projects) { p in Text(desk.projectTitle(p)).tag(p.id).help(p.path) }
             }.labelsHidden().frame(maxWidth: 205)
         }
     }

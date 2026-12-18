@@ -89,17 +89,46 @@ final class LocalCITests: XCTestCase {
     }
 
     @MainActor
-    func testOverviewScopeIsIndependentOfLastEditedPipeline() {
+    func testProjectScopeFollowsWorkspaceWithoutImplicitFirstProject() {
         let desk = CIDesk()
         desk.snapshot.projects = [CIProject(id:"x",name:"Kiln",path:"/tmp/x",text:"{}")]
         desk.select("x")
         desk.select("Dashboard")
-        XCTAssertEqual(desk.overviewScope, "")
+        XCTAssertEqual(desk.overviewScope, "x")
+        desk.snapshot.projects.append(CIProject(id:"y",name:"Other",path:"/tmp/y",text:"{}"))
+        desk.overviewScope = "y"
+        for target in ["verify", "Environments", "skills", "Dashboard"] {
+            desk.select(target)
+            XCTAssertEqual(desk.studioProject?.id, "y")
+        }
+        desk.snapshot.projects.removeLast()
+        XCTAssertNil(desk.studioProject)
+        desk.overviewScope = ""
+        XCTAssertNil(desk.studioProject)
         desk.visit("Dashboard",project:"x")
         XCTAssertEqual(desk.overviewScope, "x")
         desk.openRun("job")
         XCTAssertEqual(desk.selectedRun,"job")
         XCTAssertNil(desk.project)
+    }
+
+    @MainActor
+    func testRunReviewAndCumulativeStages() throws {
+        let data = Data(#"{"digest":"abc","memory":1024,"checks":[]}"#.utf8)
+        var review = try JSONDecoder().decode(RunPreview.self, from: data)
+        for (mode, title) in ["quick":"Quick Test", "full":"Full CI", "release":"Release Test"] {
+            review.mode = mode
+            review.args = ["run","demo",mode,"--expect",review.digest]
+            XCTAssertEqual(review.modeName, title)
+        }
+        let steps: [[String: Any]] = [["name":"Test"], ["name":"Ship","when":"release"]]
+        XCTAssertEqual(PipelineEditor.stageSummary("quick", steps: steps, security: "report"), "1")
+        XCTAssertEqual(PipelineEditor.stageSummary("full", steps: steps, security: "report"), "1 + Trivy")
+        XCTAssertEqual(PipelineEditor.stageSummary("release", steps: steps, security: "off"), "2")
+        XCTAssertEqual(PipelineEditor.stageSummary("release", steps: [[:]], security: "off"), "Unavailable")
+        XCTAssertEqual(WorkspaceRoute.restore("k8s-network", project: ""), "k8s-network")
+        XCTAssertEqual(WorkspaceRoute.restore("repository", project: ""), "Dashboard")
+        XCTAssertEqual(WorkspaceRoute.restore("job:old", project: "demo"), "live")
     }
 
     func testPodContainerTargetAndContext() throws {
@@ -178,6 +207,7 @@ final class LocalCITests: XCTestCase {
         XCTAssertNil(data.serviceLinks.last?.ingress)
         let pods = data.pods(first.service)
         XCTAssertEqual(pods.map(first.state), ["Excluded","In service","No endpoint"])
+        XCTAssertEqual(pods.map(first.endpoint), [false, true, false])
         XCTAssertFalse(pods[0].healthy)
     }
 

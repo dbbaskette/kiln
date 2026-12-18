@@ -16,7 +16,7 @@ struct ServiceCatalog: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Label("Service templates", systemImage: "cylinder.split.1x2.fill").font(.title3.bold())
+        Label("Stack service templates", systemImage: "cylinder.split.1x2.fill").font(.title3.bold())
           .foregroundStyle(LibraryTheme.violet)
         Spacer()
         if !items.isEmpty {
@@ -52,7 +52,7 @@ struct ServiceCatalog: View {
           ).font(.callout).foregroundStyle(.secondary)
         }
         Text(
-          "Use this address from another service in the same stack. Paste the recipe into the Stacks editor and review before starting. No port is published on your Mac."
+          "Part of a stack · private address, no Mac port. Paste the recipe into Stacks. For temporary test services use CI → Pipelines → Add service."
         ).foregroundStyle(.secondary)
         HStack {
           Button("Copy Stack Recipe") {

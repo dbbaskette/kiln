@@ -241,7 +241,7 @@ struct ContainerWorkspace: View {
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Start a local service").font(.system(size: 24, weight: .bold, design: .rounded))
-                        Text("Pick a starter, review its settings and run it on your Mac.")
+                        Text("Standalone container · review storage and Mac ports before starting.")
                     }.foregroundStyle(.white).padding(22)
                 }.clipShape(RoundedRectangle(cornerRadius: 20))
             LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
