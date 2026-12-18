@@ -320,6 +320,34 @@ See jobs from the app, Terminal and coding agents together. Open CI with ⌃⌘3
 
 **Check** Compare the path and commit with the work you expected. The recent trend includes up to 30 passed or failed results, with elapsed time from submission through cleanup.
 
+### Affected checks
+
+Open **CI → Pipelines → Edit Pipeline**. Set **Affected paths** on independent checks to comma-separated files or directories relative to the repository root. Include every shared dependency. Leave the field empty to always include the check. For example, these checks share a directory of contracts.
+
+```yaml
+steps:
+  - name: Web
+    paths: [web, contracts]
+    image: node:22-bookworm
+    run: cd web && npm ci && npm test
+  - name: API
+    paths: [api, contracts]
+    image: python:3.13-bookworm
+    run: python -m unittest discover -s api
+```
+
+Choose **CI → Overview → Run CI → Affected checks**. Review included and omitted checks before starting. Kiln compares your checkout to the merge base with local main or master, using the previous commit on that branch itself. It considers committed edits, local changes, deletions and non-ignored new files. Paths match exact files and entire directory trees, without wildcards. Changes to the pipeline, unmapped files, missing baselines or no changes keep all Full CI checks. Configured scans, Kubernetes jobs and stack checks stay in the plan.
+
+For automation, preview with `kiln --json ci plan --mode affected` and pass its digest to `kiln --json ci run --mode affected --expect DIGEST`. This is a separate mode for fast feedback. Run Full CI for final verification. Existing Quick, Full, Verify and Release coverage stays unchanged.
+
+### Insights
+
+Open **CI → Insights** for the last 7, 30 or 90 days across all retained local projects. Compare completed run counts, pass rates, elapsed time and average pre-start wait. The chart shows days with activity. Wait uses only jobs with recorded admission times. Cancelled jobs, live environments and readiness probes are excluded. Package Library reports cumulative download bytes avoided, including repeated hits.
+
+Runs show their source, trigger and branch when available. Kiln recognizes the native app, Codex and Claude environment hints, and managed workspaces. Session tags are short hashes of available session identifiers or a managed run ID prefix. A CLI without a recognizable hint appears as CLI. Labels are informational and grant no privileges. Use `kiln --json run insights --days 7` for a local report.
+
+In **CI → Failures**, compare mixed results when a failed check also passed with matching source, project, mode, step, runtime and recorded plan digest. This is a lead for investigation. Use **Record fix** to remember what worked on this Mac. A new occurrence reopens the group with the saved note. Keep secrets out of notes. To delete one, clear it in **Edit fix** and choose **Remove note**.
+
 ### Remote Dashboard
 
 Follow local CI on a phone or another computer. Sharing starts off and ends when Kiln quits. Use a trusted private Wi-Fi or Ethernet network.
@@ -515,6 +543,16 @@ Run your application with temporary development services while you exercise a fe
 **Check** Confirm a request reaches your application. If it fails, compare the configured port with the server’s listening port and inspect the startup log.
 
 [Example environment file](studio-verify.md#development-environments)
+
+### Branch environments
+
+Save the environment recipe above as `.kiln.yml` in a registered project. Check out a named Git branch and choose **Develop → Environments → Launch current branch**. Each launch snapshots the checkout, including non-ignored local edits. The app and its service containers belong to that run. The gateway uses a branch-specific localhost name and a dynamic port. Only enable LAN sharing for a trusted network.
+
+Switch branches and launch again to keep both snapshots running. Use the environment picker to target an app, terminal, logs or database. One environment per branch can run in each checkout, alongside the regular project environment. Multiple environments count against the same guest memory budget.
+
+A clean branch ahead of local main or master retires when its launch commit becomes an ancestor of that local branch. Squash merges and remote-only merges may require **Stop and clean up** or idle expiry. Dirty snapshots use idle expiry or manual stop. Kiln leaves Git branches and checkout files untouched.
+
+From a registered checkout, run `kiln --json environment up` in the foreground. In another terminal, `kiln --json environment list` shows the URLs and IDs. Stop your own environment with `kiln --json run cancel ID --yes`.
 
 ### Data services
 

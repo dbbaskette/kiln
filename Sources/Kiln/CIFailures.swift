@@ -14,6 +14,8 @@ struct CIFailureGroup: Decodable, Identifiable {
   }
   let id, category, title: String
   let items: [Occurrence]
+  var advice, passingRun: String?
+  var mixedResults: Int?
   var delay: Bool { category == "Delay" }
   func reviewed(_ marks: [String: [String]]) -> Bool {
     guard let ids = marks[id] else { return false }
@@ -47,13 +49,16 @@ struct CIFailures: View {
   @State private var scope = Scope.open
   @State private var marks =
     UserDefaults.standard.dictionary(forKey: CIFailures.key) as? [String: [String]] ?? [:]
+  @State private var editingFix: CIFailureGroup?
+  @State private var draft = ""
+  @State private var fixes = UserDefaults.standard.dictionary(forKey: "kiln.ci.fixes") as? [String: String] ?? [:]
   @State private var groups: [CIFailureGroup] = []
   @State private var selected: CIFailureGroup.Occurrence?
   @State private var error: String?
   @State private var loaded = false
 
   var body: some View {
-    let results = groups.filter { (desk.studioID == nil || $0.items.first?.scopeID == desk.studioID) && $0.matches(query) }
+    let results = groups.filter { (desk.studioID == nil || $0.items.first?.scopeID == desk.studioID) && ($0.matches(query) || (fixes[$0.id] ?? "").containsSearchTerms(query)) }
     let open = results.filter { !$0.delay && !$0.reviewed(marks) }
     let reviewed = results.filter { !$0.delay && $0.reviewed(marks) }
     let delays = results.filter(\.delay)
@@ -99,6 +104,24 @@ struct CIFailures: View {
         }.padding(2)
       }
     }
+    .sheet(item: $editingFix) { group in
+      VStack(alignment: .leading, spacing: 12) {
+        Text("What fixed this failure?").font(.title2.bold())
+        Text(group.title).font(.headline)
+        Text("Kiln shows this local note when the same group fails again. Leave out credentials and logs.")
+        TextEditor(text: $draft).font(.body).frame(height: 110)
+        HStack {
+          Button("Cancel") { editingFix = nil }.keyboardShortcut(.cancelAction)
+          Spacer()
+          Button(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Remove note" : "Save fix") {
+            let note = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            fixes[group.id] = note.isEmpty ? nil : note
+            UserDefaults.standard.set(fixes, forKey: "kiln.ci.fixes")
+            editingFix = nil
+          }.disabled(draft.count > 1500 || (fixes[group.id] == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        }
+      }.padding(20).frame(width: 470)
+    }
     .sheet(item: $selected) { CIFailureLog(row: $0) }
     .task {
       guard !desk.preview else {
@@ -129,10 +152,24 @@ struct CIFailures: View {
           .secondary)
       }
       Text(group.title).font(.headline)
+      if let count = group.mixedResults, let pass = group.passingRun {
+        Label("Mixed results · \(count) failed run(s) have a matching pass on the same source. Compare run \(pass.prefix(8)).",
+              systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange).textSelection(.enabled)
+      }
+      if let fix = fixes[group.id] {
+        Label("Saved fix for this group", systemImage: "bookmark.fill").foregroundStyle(LibraryTheme.mint)
+        Text(fix).textSelection(.enabled)
+      } else if let advice = group.advice {
+        Text(advice).foregroundStyle(.secondary)
+      }
       Text(latest.context).foregroundStyle(.secondary).textSelection(.enabled)
       HStack {
         if latest.status == "Failed" {
           AskKilnButton(kind: .failure) { .failure(latest.id, latest.project + " · " + latest.job) }
+        }
+        Button(fixes[group.id] == nil ? "Record fix…" : "Edit fix…") {
+          draft = fixes[group.id] ?? ""
+          editingFix = group
         }
         Button("Latest log") { selected = latest }
         if let run = desk.snapshot.runs.first(where: { $0.id == latest.id }), run.diagnosable {

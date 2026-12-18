@@ -119,7 +119,7 @@ class ChatTests(unittest.TestCase):
         fixture.chmod(0o700)
         # Test a private copy with a fixed executable path, independent of host Homebrew.
         root = Path(__file__).resolve().parent
-        for name in ("chat.py", "workspace.py", "discovery.py", "kiln_ci.py", "pipelines.py", "services.py", "packages.py", "security.py", "verify.py", "studio.py", "network.py", "lab.py", "hub.py", "mcp_remote.py", "shared.py"):
+        for name in ("chat.py", "workspace.py", "discovery.py", "kiln_ci.py", "insights.py", "pipelines.py", "services.py", "packages.py", "security.py", "verify.py", "studio.py", "network.py", "lab.py", "hub.py", "mcp_remote.py", "shared.py"):
             source = (root / name).read_text()
             if name == "workspace.py":
                 source = source.replace('path = shutil.which(client, path=client_env()["PATH"])', 'path = ' + repr(str(fixture)))

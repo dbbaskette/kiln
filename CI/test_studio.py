@@ -99,6 +99,25 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(runner.call_count, 2)
             self.assertTrue(r["cleaned"])
 
+    def test_branch_lifetime_and_gateway_isolation(self):
+        ci.git(self.repo, "branch", "-M", "main")
+        ci.git(self.repo, "checkout", "-qb", "feature/One")
+        (self.repo / "file").write_text("next")
+        self.assertFalse(studio.branch_identity(self.repo)["mergeTarget"])
+        ci.git(self.repo, "-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qam", "next")
+        identity = studio.branch_identity(self.repo)
+        self.assertEqual(identity["mergeTarget"], "main")
+        self.assertFalse(studio.merged(self.repo, identity))
+        a = studio.branch_gateway(self.repo, "feature/One", dict(port=8010))
+        b = studio.branch_gateway(self.repo, "feature-one", dict(port=8010))
+        self.assertNotEqual(a["alias"], b["alias"])
+        self.assertEqual(a["port"], 0)
+        ci.git(self.repo, "checkout", "-q", "main")
+        ci.git(self.repo, "merge", "--ff-only", "feature/One")
+        self.assertTrue(studio.merged(self.repo, identity))
+        ci.git(self.repo, "checkout", "--detach", "-q")
+        self.assertRaises(ci.Issue, studio.branch_identity, self.repo)
+
     def test_environment_file(self):
         file = self.repo / ".kiln.yml"
         file.write_text(

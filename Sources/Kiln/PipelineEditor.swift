@@ -85,6 +85,21 @@ struct PipelineEditor: View {
         })
     }
 
+    private func affectedPaths(_ index: Int) -> Binding<String> {
+        Binding(get: {
+            guard steps.indices.contains(index) else { return "" }
+            return (steps[index]["paths"] as? [String] ?? []).joined(separator: ",")
+        }, set: { text in
+            update { settings in
+                var array = steps
+                guard array.indices.contains(index) else { return }
+                let paths = text.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                array[index]["paths"] = text.isEmpty ? nil : paths
+                settings["steps"] = array
+            }
+        })
+    }
+
     private func secrets(_ index:Int) -> Binding<[SecretBinding]> {
         Binding(get:{
             guard steps.indices.contains(index),let fields=steps[index]["secrets"] as? [String:Any] else {return []}
@@ -171,6 +186,13 @@ struct PipelineEditor: View {
                             DisclosureGroup("Secrets · "+String(secrets(i).wrappedValue.count)) {
                                 SecretBindingsEditor(bindings:secrets(i),grant:.init(scope:"ci",target:project.id,label:project.name))
                                 Text("Grant Agent CI separately in Kiln Secrets for managed tasks.").font(.caption)
+                            }
+                        }
+                        if !stack && !kubernetes && steps[i]["when"] as? String != "release" {
+                            HStack {
+                                Text("Affected paths").font(.callout)
+                                TextField("Always run · or enter api,shared", text: affectedPaths(i))
+                                    .help("Comma-separated project files or directories. Only Affected checks uses this filter. Include shared dependencies.")
                             }
                         }
                         if !stack && !kubernetes, let services = config?["services"] as? [String: Any], !services.isEmpty {

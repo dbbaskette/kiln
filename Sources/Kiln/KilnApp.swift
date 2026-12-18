@@ -448,6 +448,7 @@ struct LibraryView: View {
             case "github": return "Search runner jobs"
             case "Dashboard": return "Find project, job or branch"
             case "failures": return "Find failures and delays"
+            case "insights": return "Find projects or agents"
             case "pipelines": return "Find pipelines"
             case "skill-library": return "Search skills"
             case "live": return "Search workloads"
@@ -811,7 +812,7 @@ struct LibraryView: View {
                 Text(filter == .ci ? area.rawValue : filter == .containers ? "Containers" : filter == .images ? "Images" : "Machines").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if filter == .ci {
-                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.area != .kubernetes, ci.selection != nil, !ci.agentSelected, !["mcp","security","Dashboard","pipelines","failures"].contains(ci.selection ?? "") {
+                    if let project = ci.studioProject, ci.area != .manage, ci.area != .stacks, ci.area != .kubernetes, ci.selection != nil, !ci.agentSelected, !["mcp","security","Dashboard","pipelines","failures","insights"].contains(ci.selection ?? "") {
                         Text(project.name).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary).help(project.path)
                     }
                 } else if filter == .containers {
