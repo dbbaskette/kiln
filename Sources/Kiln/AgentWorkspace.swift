@@ -101,7 +101,7 @@ struct AgentWorkspace: View {
                 Spacer()
                 AIProviderPicker(selection: Binding(get: { provider }, set: { selection = $0 }))
                     .labelsHidden().frame(width: 220)
-                AISettingsLink().labelStyle(.iconOnly).help("AI Settings")
+                SettingsButton(page: .ai).labelStyle(.iconOnly).help("AI Settings")
             }
             AIClientStatus(provider: provider, preview: desk.preview).id(provider)
             Text("Copy a command into your chat. For a workspace, add the task you want done.")

@@ -52,6 +52,9 @@ extension CIRun {
   private var group: Int { status == "Queued" ? 1 : inProgress ? 0 : 2 }
   static func activityOrder(_ a: Self, _ b: Self) -> Bool {
     if a.group != b.group { return a.group < b.group }
+    if a.status == "Queued", a.queuePosition != b.queuePosition {
+      return (a.queuePosition ?? Int.max) < (b.queuePosition ?? Int.max)
+    }
     if a.started != b.started {
       return a.inProgress ? a.started < b.started : a.started > b.started
     }
@@ -134,6 +137,7 @@ struct CIOverview: View {
           .system(size: 26, weight: .bold, design: .rounded))
         Spacer()
         if !pipelines {
+          SettingsButton(page: .remote).labelStyle(.iconOnly).help("Remote Dashboard")
           Picker("Project", selection: $desk.overviewScope) {
             Text("All projects").tag("")
             ForEach(projects) { Text(desk.projectTitle($0)).tag($0.id) }
@@ -297,6 +301,12 @@ struct CIOverview: View {
           }.accessibilityHidden(true)
         }
         HStack {
+          if queued, let position = row.queuePosition {
+            Text("#\(position)").bold().monospacedDigit()
+            if let start = row.estimatedStart {
+              Text("Est. " + Date(timeIntervalSince1970: start).formatted(date: .omitted, time: .shortened))
+            }
+          }
           Text(queued ? (row.queueStage ?? "Waiting for admission") : row.progressLabel).lineLimit(
             1)
           Spacer()
