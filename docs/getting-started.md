@@ -12,6 +12,8 @@ Use **Help → Kiln Guide** in the app for the walkthrough that matches the scre
 
 ### Choose a first task
 
+Kiln opens **What’s Running** on first launch and resumes the last workspace afterward. Click the Kiln logo or press **⇧⌘0** to see active work, recent projects and shortcuts. Use **⌘[** to go back. The question mark opens this guide.
+
 Pick the smallest environment that can answer your question. A container runs a process, a VM boots an operating system and a stack connects several workloads.
 
 1. For a first experiment, open **Containers**, select **Web server** and keep its port on this Mac. Start it and open the displayed address.
@@ -246,7 +248,7 @@ Run Kubernetes on your Mac without changing the default kubectl context. K3s sui
 2. Select a namespace and choose **Deploy Image** to load a local build. Match the application port and wait for readiness. Kiln creates a Deployment and Service.
 3. Expand a workload and a pod to inspect one container. Use the pod menu for logs, YAML or a shell. Choose **Network** to forward a service to a temporary Mac loopback port. Keep the terminal open while testing.
 4. Open **kubectl access** to copy a read-only command for this Mac. Kiln registers interactive clusters automatically unless you turn it off in **Advanced**. Choose **Make Current** only to change the default for clients using that file. Use **Restore** to switch back.
-5. Follow the **Service map** from an Ingress through a Service to individual pods. Use the connection picker for another rule or port. A dashed line marks an excluded or missing endpoint. Select a pod to see its readiness, latest warning and logs. Click a container to inspect it. **System** opens `kube-system` and **Applications** returns to the previous app namespace. Refresh to load the latest snapshot.
+5. Check unhealthy pods first in **Workloads** and open **Logs**. Choose **Trace route** from a matching workload or Service to open **Topology**. Follow the **Service map** from an Ingress through a Service to individual pods. Use the connection picker for another rule or port. A dashed line marks an excluded or missing endpoint. Select a pod to see its readiness, latest warning and logs. Click a container to inspect it. Use the namespace shortcut to switch between `kube-system` and the previous application namespace. Refresh to load the latest snapshot.
 6. Check workload relationships in **Topology**. Inspect storage in **Volumes**, manage charts in **Helm** and look at **Events** to diagnose failures.
 
 **Check** The workload shows ready replicas. The forwarded address responds until the foreground process ends. [CLI examples, cluster lifecycle and troubleshooting](cloud-native.md#inspect-and-operate-a-cluster).
@@ -312,7 +314,7 @@ Trace a request from a Service to the pods behind it.
 
 See jobs from the app, Terminal and coding agents together. Open CI with ⌃⌘3. The badge counts in-progress jobs, including queued requests.
 
-1. Start with **All projects**. Search for a checkout, job, branch or commit. Live work appears above completed runs. Queued requests appear oldest first. Kiln checks for a free local runner after preparing the source, so another ready request can start first.
+1. Choose a repository or **All projects**. Your selection follows you into Runs, Verify, Develop and Agents. If there is no selected repository, choose one before taking a project action. Search for a checkout, job, branch or commit. Live work appears above completed runs. Queued requests appear oldest first. Kiln checks for a free local runner after preparing the source, so another ready request can start first.
 2. Select a job to see its checkout, ordered steps, guest details and console. A one-off check uses the name its caller supplied. New local clones can show the source repository alongside the temporary folder. This grouping does not give the clone access to the original pipeline or its grants.
 3. Check the Trivy label. **No Kiln scan** means Kiln has no managed scan scheduled for that run. A custom script can invoke additional tools. Open **Run CI** to preview a configured test for a specific repository.
 
@@ -325,12 +327,12 @@ For Kubernetes tests choose the Kubernetes step, provide a relative manifest or 
 Test your working copy before pushing. A local run uses a disposable copy of tracked and non-ignored files. Its commands can reach the network and use explicitly granted credentials. You can leave the GitHub runner off.
 
 1. Choose **CI → Add Project**. Select the root of a trusted Git repository with at least one commit. Check the detected commands, file paths and images. Review the generated proposal and choose **Create .kiln-ci.yml**. VM base choices stay on this Mac.
-2. Under **Repositories**, choose the project. **Runs** shows history across repositories. The repository row opens its own tests and **Pipeline** settings. Use **Generate Pipeline** for a fresh proposal or **Pipeline** to edit the repository file.
+2. Under **Repositories**, choose the project. Open **Runs → All projects** for history across repositories. Choose **Edit Pipeline** to keep the current checks. For a fresh proposal use **… → Regenerate from project**. Review the changes before replacing a saved pipeline.
 3. Use a Linux container for portable unit tests. Use a Linux VM for system services or a macOS VM for Xcode. For a VM step, select a clean, stopped base that passed **Check CI readiness**.
-4. Choose **Quick Test**. Check the guest, services and secret names in the preview, then select **Start run**. Select the run to follow the console and inspect each step.
+4. Choose **Quick Test**. Check the branch, path, ordered guests, scan policy, services and secret names. Select **Start Quick Test**. Select the run to follow the console and inspect each step.
 5. Use **Full CI** before a push. It adds the Full steps. **Release Test** adds configured release commands, which may have side effects. Read them before running. **Scan** runs Trivy separately.
 
-**Check** Look for the test outcome and **Cleaned**. On failure, open the first failed step and its log. If cleanup failed, check the workload owner before **Retry cleanup**. A local pass does not change GitHub checks.
+**Check** Look for the test outcome and **Cleaned**. On failure, open **Investigate failure** in the run. Compare it with the previous pass, inspect the log or choose **Retry current checkout**. Use **Replay failed snapshot** for saved source and **Bisect** for eligible revisions. **Back** returns to the filtered list. If cleanup failed, check the workload owner before **Retry cleanup**. A local pass does not change GitHub checks.
 
 ![Selected repository, test actions and console](images/local-ci.png)
 
@@ -338,11 +340,11 @@ Test your working copy before pushing. A local run uses a disposable copy of tra
 
 **CI → Overview** shows the test guest, service containers and TCP ports of a running job. When the queue clears, Kiln keeps the last run with services in view. Select a step to see its network or a service to read its log. For any recorded run, use **Runs → Service connections**. Older jobs can lack port numbers or logs.
 
-Add external dependencies through **Pipelines → Edit → Add service**. Each gets a disposable container, even if the test runs in a VM. Turn off **Connect disposable services** for steps that do not need them. Kiln starts the services at the first connected step and removes them after the run, including failures and cancellations. Check the cleanup result before retrying.
+Add external dependencies through **Pipelines → Edit Pipeline → Add service**. Each gets a disposable container, even if the test runs in a VM. Turn off **Connect disposable services** for steps that do not need them. Kiln starts the services at the first connected step and removes them after the run, including failures and cancellations. Check the cleanup result before retrying.
 
 #### Run tests with a disposable database
 
-Open **CI → Pipelines → Edit → Add service → PostgreSQL**. Choose PostgreSQL 16 or 17, with pgvector if needed. The service starts before the first step that uses it. Connect with the supplied `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Leave the server installation out of the test script. Select the run to see the service image and container ID. Kiln removes the database after the run.
+Open **CI → Pipelines → Edit Pipeline → Add service → PostgreSQL**. Choose PostgreSQL 16 or 17, with pgvector if needed. The service starts before the first step that uses it. Connect with the supplied `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Leave the server installation out of the test script. Select the run to see the service image and container ID. Kiln removes the database after the run.
 
 For a one-off check from Terminal or a coding agent, use [ci exec with a service](cli.md).
 
@@ -362,7 +364,7 @@ artifacts:
   - reports/readme-size.txt
 ```
 
-Run **Quick Test → Start run**. Choose **Browse artifacts** on the finished run, then **Reveal** beside `readme-size.txt`. The number is the size of the file in the guest. To try a failure, empty the scratch README locally without committing, rerun and inspect the failed check. Restore its contents before continuing.
+Run **Quick Test → Start Quick Test**. Choose **Browse artifacts** on the finished run, then **Reveal** beside `readme-size.txt`. The number is the size of the file in the guest. To try a failure, empty the scratch README locally without committing, rerun and inspect the failed check. Restore its contents before continuing.
 
 [Pipeline file names and upgrades](local-ci.md#pipeline-files-and-upgrades) · [Pipeline syntax and policies](local-ci.md) · [VM prerequisites](ci-images.md) · [Run from a terminal](cli.md)
 
@@ -380,7 +382,7 @@ Find recurring problems across all retained runs, including runs older than the 
 
 Review the checks and automatic scan policy saved for each repository.
 
-1. Open **CI → Pipelines** and find the checkout by name or path. Choose **Edit** to review the saved commands and guest settings.
+1. Open **CI → Pipelines** and find the checkout by name or path. Choose **Edit Pipeline** to review the saved commands and guest settings. Counts include earlier stages. The cache status shows whether Mac sharing is available for eligible steps. Configure sharing in **Manage → Package Library**.
 2. Use **Run CI** to preview a test. Quick runs quick checks. Full includes quick and full checks. Release adds release checks. A configured Trivy scan runs first for Full and Release.
 3. Open **Overview** or **Runs** to follow execution. For a failed saved pipeline, use **Resolve** to investigate or preview a retry on the current checkout. Rerun a one-off script from its original caller.
 
@@ -518,7 +520,7 @@ See request timing, errors, guest memory and the latest app output while an envi
 Investigate a failed local check by comparing it with the last passing result.
 
 1. Choose a failed pipeline. Inspect the failing step, exit status, changes and previous good revision. Open **View run** for the console.
-2. If a source snapshot is available, choose **Reproduce** to rerun that saved check in a guest.
+2. If a source snapshot is available, choose **Replay failed snapshot** to rerun that saved check in a guest.
 3. For an eligible history, review the trusted revisions and command before **Bisect**. The search runs code from earlier commits.
 
 **Check** Verify the candidate change with a fresh run. A changed lockfile or an intermittent failure is a clue, not proof of cause.

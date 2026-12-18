@@ -105,7 +105,7 @@ struct SecurityCenter: View {
         return scans.compactMap { seen.insert($0.project).inserted ? $0.project : nil }
     }
     private var target: String {
-        desk.securityProject ?? scans.first?.project ?? projects.first?.id ?? CIDesk.cacheProject
+        desk.securityProject ?? desk.studioProject?.id ?? ""
     }
     private var project: CIProject? { projects.first { $0.id == target } }
     private var history: [CIRun] {
@@ -133,15 +133,16 @@ struct SecurityCenter: View {
                 Button("Scan folder…") { desk.scanFolder() }.disabled(desk.scanning)
                 Button { desk.startScan(project?.id ?? (cache ? CIDesk.cacheProject : latestAttempt?.path ?? target)) } label: {
                     Label(cache ? "Scan Cache" : "Scan now", systemImage: "shield.lefthalf.filled")
-                }.buttonStyle(CIActionStyle()).disabled(running || saving)
+                }.buttonStyle(CIActionStyle()).disabled(target.isEmpty || running || saving)
             }
             HStack {
                 Picker("Source", selection: Binding(get: { target }, set: { desk.security(project: $0) })) {
-                    ForEach(projects) { p in Text(p.name).tag(p.id) }
+                    if target.isEmpty { Text("Choose source…").tag("") }
+                    ForEach(projects) { p in Text(desk.projectTitle(p)).tag(p.id) }
                     ForEach(sources, id: \.self) { id in
                         Text(scans.first { $0.project == id }?.path ?? id).tag(id)
                     }
-                    if !cache && project == nil && !sources.contains(target) { Text(target).tag(target) }
+                    if !target.isEmpty && !cache && project == nil && !sources.contains(target) { Text(target).tag(target) }
                     Divider()
                     Text("Package Library").tag(CIDesk.cacheProject)
                 }.frame(maxWidth: 310, alignment: .leading)

@@ -33,11 +33,10 @@ struct KubeAccessBar: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
       ViewThatFits(in: .horizontal) {
-        HStack {
+        HStack(spacing: 18) {
           status
-          Spacer()
           actions
-        }
+        }.fixedSize(horizontal: true, vertical: false)
         VStack(alignment: .leading) {
           status
           actions
@@ -114,18 +113,20 @@ struct KubeAccessBar: View {
   }
 
   private var status: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 8) {
+      Text("kubectl").foregroundStyle(.secondary)
       Button {
         expanded.toggle()
       } label: {
-        Label(access?.context ?? "kubectl access", systemImage: "terminal")
+        Label(access?.context ?? "Access", systemImage: "terminal")
+          .lineLimit(1).truncationMode(.middle)
         Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption)
       }.help("kubectl access and configuration")
       if working {
         ProgressView().controlSize(.small)
       } else if let access {
         Text(access.connected ? "Connected" : machine.ready ? "Disconnected" : "Offline")
-          .font(.callout).foregroundStyle(access.connected ? Color.green : .secondary)
+          .font(.callout).foregroundStyle(access.connected ? LibraryTheme.mint : .secondary)
       }
     }
   }
@@ -133,13 +134,13 @@ struct KubeAccessBar: View {
   @ViewBuilder private var actions: some View {
     if let access, access.context != nil {
       HStack {
-        Text("Current on Mac").foregroundStyle(.secondary)
+        Text("Current on Mac").foregroundStyle(.secondary).fixedSize()
         Text((access.current ?? "").isEmpty ? "None" : (access.current ?? "")).lineLimit(1)
           .truncationMode(.middle).help(access.current ?? "")
         if let title = access.restoreTitle {
-          Button(title) { request("restore") }.lineLimit(1)
+          Button(title) { request("restore") }.lineLimit(1).truncationMode(.middle).help(title)
         } else if !access.isCurrent && access.connected {
-          Button("Make Current") { request("switch") }
+          Button("Make Current") { request("switch") }.fixedSize()
             .help("Change the default kubectl context in \(access.path)")
         }
       }.font(.callout)

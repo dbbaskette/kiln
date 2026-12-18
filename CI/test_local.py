@@ -30,6 +30,28 @@ class LocalTests(unittest.TestCase):
     def pipeline(self):
         return ci.Pipeline(self.repo, self.config, "full", self.directory, self.id)
 
+    def test_review_regeneration_and_digest_guard(self):
+        import pipelines
+        path = self.repo / ".kiln-ci.yml"
+        path.write_text("# keep this comment\nsteps:\n  - name: Original\n    image: alpine:3.22\n    run: npm test\n")
+        ci.dispatch("add", str(self.repo), "auto")
+        draft = pipelines.draft(self.repo)
+        self.assertTrue(any(item["preset"] == "pgvector" for item in draft["servicePresets"]))
+        preview = ci.dispatch("preview", self.id, "quick")
+        self.assertEqual(preview["checks"][0]["command"], "npm test")
+        self.assertTrue(preview["branch"])
+        self.assertNotIn("private", ci.review_command("echo private"))
+        self.assertNotIn("command", ci.preview({"config": self.config}, "quick")["checks"][0])
+        diff = pipelines.changes(self.repo, draft["revision"], self.config)["diff"]
+        self.assertIn("-# keep this comment", diff)
+        self.assertIn("Original", diff)
+        self.assertTrue(path.read_text().startswith("# keep"))
+        pipelines.save(self.repo, draft["revision"], self.config)
+        with self.assertRaisesRegex(ci.Issue, "Pipeline changed"):
+            ci.dispatch("run", self.id, "quick", preview["digest"])
+        with self.assertRaisesRegex(ci.Issue, "Pipeline changed"):
+            pipelines.changes(self.repo, draft["revision"], self.config)
+
     def test_failure_types_and_waits_are_independent_of_outcome(self):
         import failures
         base = dict(project="project", name="app", mode="full", started=100, status="Passed")

@@ -1749,6 +1749,14 @@ def check_readiness(name):
     return result
 
 
+def review_command(script):
+    """Only disclose familiar, literal build commands. Never interpolate shell input."""
+    import re
+    safe = r"(?:swift (?:test|build)|npm (?:ci|test|run (?:build|test))|(?:\./mvnw|mvn) (?:test|verify)|go test \./\.\.\.|cargo test|pytest)"
+    return "\n".join(line.strip() if re.fullmatch(safe, line.strip()) else "Custom command · see pipeline"
+                     for line in script.splitlines() if line.strip())
+
+
 def preview(project, mode):
     steps = plan(project["config"], mode)
     services = project["config"].get("services", {})
@@ -1808,10 +1816,12 @@ def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_dig
 
 
 def dispatch(command, value, mode, expected=None):
-    if command in ("edit-pipeline", "generate-pipeline", "save-pipeline"):
+    if command in ("edit-pipeline", "generate-pipeline", "diff-pipeline", "save-pipeline"):
         import pipelines
-        if command == "save-pipeline":
+        if command in ("save-pipeline", "diff-pipeline"):
             request = json.load(sys.stdin)
+            if command == "diff-pipeline":
+                return pipelines.changes(value, request["revision"], request["config"])
             return pipelines.save(value, request["revision"], request["config"])
         return pipelines.draft(value, generate=command == "generate-pipeline")
     if command == "ci-ready":
@@ -2013,7 +2023,15 @@ def dispatch(command, value, mode, expected=None):
     if command in ("preview", "run"):
         digest = hashlib.sha256(json.dumps([value, mode, project["config"], BASE], sort_keys=True).encode()).hexdigest()
         if command == "preview":
-            return dict(preview(project, mode), digest=digest)
+            # Local confirmation only. Keep scripts and environment values out of
+            # the automation preview, history and agent APIs.
+            result = preview(project, mode)
+            for check_row, step in zip(result["checks"], plan(project["config"], mode)):
+                script = step.get("run", "")
+                if script and not step.get("scan"):
+                    check_row["command"] = review_command(script)
+            return dict(result, digest=digest, security=project["config"].get("security", "off"),
+                        **checkout_labels(Path(project["path"]), False))
         check(not expected or expected == digest, "Pipeline changed. Preview the run again.")
         return run_project(project, value, mode, cache_scan)
     raise Issue("Unknown action.")
@@ -2023,7 +2041,7 @@ def main():
     sys.dont_write_bytecode=True
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices="edit-pipeline generate-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
+    parser.add_argument("command", choices="edit-pipeline generate-pipeline diff-pipeline save-pipeline ci-ready status stack discover verify verify-settings verify-policy merge-check hub studio security risk scan-cache packages package-sharing clear-packages clear-cache latest inspect service-log detect add plan preview forget run logs cancel artifacts recover agent workspace patch apply discard clients connection connect".split())
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("mode", nargs="?", choices=(*SLOTS, "scan", "stdin"), default="quick")
     parser.add_argument("--expect")

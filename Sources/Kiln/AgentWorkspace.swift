@@ -211,11 +211,7 @@ struct AgentWorkspace: View {
             HStack {
                 Text("Workspace activity").font(.title3.bold())
                 Spacer()
-                if let project {
-                    Picker("Project", selection: Binding(get: { project.id }, set: { desk.studioID = $0 })) {
-                        ForEach(desk.snapshot.projects) { Text($0.name).tag($0.id) }
-                    }.labelsHidden().frame(maxWidth:220).help(project.path)
-                }
+                if !desk.snapshot.projects.isEmpty { StudioProjectPicker(desk: desk) }
                 Button("Add project…") { desk.add() }
             }
             if project == nil {

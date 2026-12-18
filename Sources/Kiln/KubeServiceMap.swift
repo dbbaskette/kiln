@@ -35,11 +35,42 @@ extension ClusterReport {
       [service.name, port?.label, route.map { $0.host + $0.path }].compactMap { $0 }.joined(
         separator: " · ")
     }
+    func endpoint(_ pod: Object) -> Bool? {
+      service.endpoints.map { $0[pod.id] ?? false }
+    }
     func state(_ pod: Object) -> String {
       if let available = service.endpoints?[pod.id] { return available ? "In service" : "Excluded" }
       return service.endpoints == nil ? "Matched" : "No endpoint"
     }
   }
+  // Resolve once per snapshot. Preserve the preferred port/ingress order of serviceLinks.
+  var traces: [String: Link] {
+    var result = [String: Link]()
+    let links = serviceLinks
+    let replicas = Dictionary(grouping: objects.filter { $0.kind == "ReplicaSet" }, by: \.id)
+    let byParent = Dictionary(grouping: objects.filter { $0.kind == "Pod" }.flatMap { pod in
+      pod.parents.map { ($0, pod) }
+    }, by: { $0.0 })
+    for link in links.reversed() {
+      result[link.service.id] = link
+      if let ingress = link.ingress { result[ingress.id] = link }
+      for (_, pod) in byParent[link.service.id] ?? [] {
+        result[pod.id] = link
+        for owner in pod.parents where owner != link.service.id {
+          if let replica = replicas[owner]?.first {
+            for parent in replica.parents { result[parent] = link }
+          }
+        }
+      }
+    }
+    for object in objects where ["Deployment", "StatefulSet", "DaemonSet", "Job"].contains(object.kind) {
+      if let link = byParent[object.id]?.compactMap({ result[$0.1.id] }).first {
+        result[object.id] = link
+      }
+    }
+    return result
+  }
+
   var serviceLinks: [Link] {
     let ingresses = objects.filter { $0.kind == "Ingress" }
     var links = [Link]()
@@ -77,6 +108,8 @@ struct KubeServiceMap: View {
   typealias Link = ClusterReport.Link
   let report: ClusterReport
   let namespace: String
+  let compact: Bool
+  var initialLink = ""
   let inspect: (Object, String?) -> Void
   let focus: (Object, String) -> Void
   @State private var selectedLink = ""
@@ -86,9 +119,11 @@ struct KubeServiceMap: View {
 
   var body: some View {
     let links = report.serviceLinks
-    if let link = links.first(where: { $0.id == selectedLink }) ?? links.first {
+    if let link = links.first(where: { $0.id == (selectedLink.isEmpty ? initialLink : selectedLink) }) ?? links.first {
       let pods = report.pods(link.service).sorted { a, b in
-        if a.podReady != b.podReady { return a.podReady == false || b.podReady == true }
+        let aIssue = a.podReady == false || link.endpoint(a) == false
+        let bIssue = b.podReady == false || link.endpoint(b) == false
+        if aIssue != bIssue { return aIssue }
         return a.name < b.name
       }
       let currentPage = min(page, max(0, (pods.count - 1) / pageSize))
@@ -96,12 +131,11 @@ struct KubeServiceMap: View {
       let options = [link.ingress, link.service].compactMap { $0 } + slice
       let selected =
         options.first(where: { $0.id == selectedObject }) ?? slice.first(where: {
-          $0.podReady == false || link.service.endpoints?[$0.id] == false
+          $0.podReady == false || link.endpoint($0) == false
         }) ?? link.service
-      VStack(alignment: .leading, spacing: 10) {
-        HStack {
-          Text("Service map").font(.title3.bold())
-          Spacer()
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 12) {
+          Text("Service map").font(.title2.bold()).fixedSize()
           if links.count > 1 {
             Picker(
               "Connection",
@@ -114,13 +148,26 @@ struct KubeServiceMap: View {
                 })
             ) {
               ForEach(links) { item in Text(item.title).tag(item.id) }
-            }.labelsHidden().frame(maxWidth: 340).accessibilityLabel("Connection")
+            }.labelsHidden().frame(maxWidth: 340, alignment: .leading).accessibilityLabel("Connection")
+              .help(link.title)
+          }
+          Spacer(minLength: 0)
+          if !pods.isEmpty {
+            readiness(pods)
           }
         }
-        map(link, pods: pods, slice: slice, selected: selected, currentPage: currentPage)
-        details(link, selected)
-        if !slice.isEmpty { members(slice) }
-      }
+        let layout = compact
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+          : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+          map(link, pods: pods, slice: slice, selected: selected, currentPage: currentPage)
+          details(link, selected)
+            .frame(width: compact ? nil : 316, alignment: .leading)
+        }
+        if slice.contains(where: { $0.members?.isEmpty == false }) {
+          members(slice)
+        }
+      }.padding(16).modifier(LibraryGlassSurface())
     } else {
       Label(
         "No Services in \(namespace). The map appears when a Service is created.",
@@ -130,165 +177,154 @@ struct KubeServiceMap: View {
     }
   }
 
+  private func readiness(_ pods: [Object]) -> some View {
+    let ready = pods.filter { $0.podReady == true }.count
+    let known = pods.allSatisfy { $0.podReady != nil }
+    let noun = pods.count == 1 ? "pod" : "pods"
+    return Text(known ? "\(ready) of \(pods.count) \(noun) ready" : "\(pods.count) matching \(noun)")
+      .foregroundStyle(known ? (ready < pods.count ? Color.orange : LibraryTheme.mint) : .secondary)
+      .font(.callout.bold()).fixedSize()
+  }
+
   private func map(
     _ link: Link, pods: [Object], slice: [Object], selected: Object, currentPage: Int
   ) -> some View {
-    let ready = pods.filter { $0.podReady == true }.count
-    let hasStatus = pods.allSatisfy { $0.podReady != nil }
-    return VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Label(
-          namespace + " / " + link.service.name,
-          systemImage: "point.3.connected.trianglepath.dotted"
-        )
-        .font(.headline).lineLimit(1).truncationMode(.middle)
-        Spacer()
-        if !pods.isEmpty {
-          Text(hasStatus ? "\(ready) of \(pods.count) pods ready" : "\(pods.count) matching pods")
-            .foregroundStyle(hasStatus && ready < pods.count ? Color.orange : LibraryTheme.mint)
-            .font(.callout.bold()).fixedSize()
-        }
-      }
+    let endpoints = slice.map(link.endpoint)
+    return VStack(spacing: 8) {
       HStack(spacing: 0) {
         if let ingress = link.ingress, let route = link.route {
-          resource(
-            ingress, icon: "ing", detail: route.host + route.path, selected: selected,
-            incoming: false, outgoing: true)
-          Rectangle().fill(Color.blue).frame(width: 44, height: 1.6)
-            .overlay(Text(route.port).font(.caption.monospaced()).lineLimit(1).offset(y: -13))
-            .offset(y: -21)
+          node(ingress, icon: "ing", detail: route.host + route.path, selected: selected)
+          MapWires(available: [nil]).frame(width: compact ? 32 : 54, height: 24)
         }
-        resource(
-          link.service, icon: "svc", detail: link.port?.label ?? link.service.detail,
-          selected: selected, incoming: link.ingress != nil, outgoing: !slice.isEmpty)
+        node(link.service, icon: "svc", detail: link.port?.label ?? link.service.detail,
+             selected: selected)
         if slice.isEmpty {
           Text("No matching pods in this namespace").font(.callout).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center).padding(.leading, 16).frame(maxWidth: 260)
         } else {
-          MapWires(
-            available: slice.map {
-              link.service.endpoints == nil ? nil : link.service.endpoints?[$0.id] ?? false
-            }
-          )
-          .frame(width: 64, height: CGFloat(slice.count) * 86)
+          // The wire canvas and pod column share a centerline and identical row heights.
+          MapWires(available: endpoints)
+            .frame(width: compact && link.ingress != nil ? 36 : 76,
+                   height: CGFloat(slice.count) * 84)
           VStack(spacing: 0) {
             ForEach(slice) { pod in
-              let available = link.service.endpoints?[pod.id]
-              let color =
-                (link.service.endpoints != nil && available != true) || pod.podReady == false
-                ? Color.orange : Color.blue
-              Button {
-                selectedObject = pod.id
-              } label: {
-                HStack(spacing: 7) {
-                  MapSymbol(asset: "pod", size: 30).foregroundStyle(.blue)
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(pod.name).font(.callout.bold()).lineLimit(1).truncationMode(.middle)
-                    Text(
-                      pod.podReady == true
-                        ? "Ready" : pod.podReady == false ? "Not ready" : pod.state
-                    )
-                    .foregroundStyle(pod.podReady == true ? LibraryTheme.mint : .secondary)
-                    Text(link.state(pod)).foregroundStyle(color)
-                  }.font(.caption)
-                }.padding(8).frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
-                  .background(
-                    color.opacity(selected.id == pod.id ? 0.09 : 0),
-                    in: RoundedRectangle(cornerRadius: 11)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 11).stroke(
-                      color.opacity(selected.id == pod.id ? 1 : 0))
-                  )
-                  .contentShape(Rectangle())
-              }.buttonStyle(.plain).help(pod.name + " · " + pod.detail).frame(height: 86)
+              node(pod, icon: "pod", detail: link.state(pod), selected: selected,
+                   excluded: link.endpoint(pod) == false)
+                .frame(height: 84)
             }
-          }.frame(minWidth: 154, maxWidth: .infinity)
-        }
-      }.frame(minHeight: 130)
-      HStack {
-        Label("Configured route", systemImage: "arrow.right").foregroundStyle(.blue)
-        if slice.contains(where: {
-          link.service.endpoints != nil && link.service.endpoints?[$0.id] != true
-        }) {
-          Label("Excluded or missing endpoint", systemImage: "minus").foregroundStyle(.orange)
-        }
-        Spacer()
-        if pods.count > pageSize {
-          Button {
-            page = currentPage - 1
-            selectedObject = ""
-          } label: {
-            Image(systemName: "chevron.left")
           }
-          .disabled(currentPage == 0).accessibilityLabel("Previous pods")
-          Text("\(currentPage+1) / \((pods.count + pageSize-1)/pageSize)")
-          Button {
-            page = currentPage + 1
-            selectedObject = ""
-          } label: {
-            Image(systemName: "chevron.right")
-          }
-          .disabled((currentPage + 1) * pageSize >= pods.count).accessibilityLabel("Next pods")
         }
-      }.font(.caption)
-    }.padding(15).background(MapBackdrop())
+      }.frame(maxWidth: .infinity)
+      if endpoints.contains(false) || pods.count > pageSize {
+        HStack {
+          if endpoints.contains(false) {
+            Label("Excluded or missing endpoint", systemImage: "minus").foregroundStyle(.orange)
+          }
+          Spacer()
+          if pods.count > pageSize {
+            Button {
+              page = currentPage - 1
+              selectedObject = ""
+            } label: {
+              Image(systemName: "chevron.left")
+            }
+            .disabled(currentPage == 0).accessibilityLabel("Previous pods")
+            Text("\(currentPage + 1) / \((pods.count + pageSize - 1) / pageSize)")
+            Button {
+              page = currentPage + 1
+              selectedObject = ""
+            } label: {
+              Image(systemName: "chevron.right")
+            }
+            .disabled((currentPage + 1) * pageSize >= pods.count).accessibilityLabel("Next pods")
+          }
+        }.font(.callout)
+      }
+    }.padding(14).background(MapBackdrop())
   }
 
-  private func resource(
-    _ item: Object, icon: String, detail: String, selected: Object, incoming: Bool, outgoing: Bool
+  private func node(
+    _ item: Object, icon: String, detail: String, selected: Object, excluded: Bool = false
   ) -> some View {
-    Button {
+    let isPod = item.kind == "Pod"
+    let warning = item.podReady == false || excluded
+    let color = warning ? Color.orange : .blue
+    let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+    return Button {
       selectedObject = item.id
     } label: {
-      VStack(spacing: 4) {
-        HStack(spacing: 0) {
-          Rectangle().fill(incoming ? Color.blue : .clear).frame(height: 1.6)
-            .overlay(alignment: .trailing) {
-              if incoming {
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.blue)
-              }
-            }
-          MapSymbol(
-            asset: icon, fallback: icon == "ing" ? "arrow.turn.down.right" : "network", size: 42
-          )
-          .foregroundStyle(.blue).padding(4)
-          .overlay(Circle().stroke(Color.blue.opacity(selected.id == item.id ? 1 : 0)))
-          Rectangle().fill(outgoing ? Color.blue : .clear).frame(height: 1.6)
+      let fallback = isPod ? "cube" : icon == "ing" ? "arrow.turn.down.right" : "network"
+      let kind = Text(item.kind).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+      let name = Text(item.name).font(.headline)
+      let description = nodeDetail(item, detail, warning: warning)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 9) {
+          MapSymbol(asset: icon, fallback: fallback, size: compact ? 28 : 34)
+            .foregroundStyle(.blue)
+          VStack(alignment: .leading, spacing: 2) {
+            kind
+            name
+            description
+          }
         }
-        Text(item.kind).font(.headline)
-        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-          .help(detail)
-      }.frame(maxWidth: .infinity).contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 5) {
+            MapSymbol(asset: icon, fallback: fallback, size: 18).foregroundStyle(.blue)
+            kind
+          }
+          name
+          description.minimumScaleFactor(0.88)
+        }
+      }
+      .font(.callout).lineLimit(1).truncationMode(.middle)
+      .padding(.horizontal, 10)
+      .frame(maxWidth: 260, minHeight: 72, alignment: .leading)
+      .background(Color(nsColor: .controlBackgroundColor), in: shape)
+      .overlay(shape.strokeBorder(selected.id == item.id ? color : Color.primary.opacity(0.15),
+                                  lineWidth: selected.id == item.id ? 2 : 1))
+      .contentShape(shape)
     }.buttonStyle(.plain).help(item.name + " · " + detail)
+      .accessibilityAddTraits(selected.id == item.id ? .isSelected : [])
+  }
+
+  @ViewBuilder private func nodeDetail(_ item: Object, _ detail: String, warning: Bool) -> some View {
+    if item.kind == "Pod" {
+      let status = item.podReady.map { $0 ? "Ready" : "Not ready" } ?? item.state
+      Text(status + " · " + detail)
+        .foregroundStyle(warning ? Color.orange : item.podReady == true ? LibraryTheme.mint : .secondary)
+    } else {
+      Text(detail).foregroundStyle(.secondary)
+    }
   }
 
   private func details(_ link: Link, _ item: Object) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack {
+    let layout = compact
+      ? AnyLayout(HStackLayout(spacing: 12))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+    return layout {
+      VStack(alignment: .leading, spacing: 4) {
         Text(item.kind + " · " + item.name).font(.headline).lineLimit(1).truncationMode(.middle)
           .help(item.name)
-        Spacer()
+        Text(
+          [item.state, item.clusterIP, item.podIP, item.detail].compactMap { $0 }.filter {
+            !$0.isEmpty
+          }.joined(separator: " · ")
+        )
+        .foregroundStyle(.secondary).textSelection(.enabled)
+        if let warning = item.warning, !warning.isEmpty {
+          Text("Last warning · " + warning).font(.callout).lineLimit(3).help(warning)
+        }
+        if item.kind == "Service" {
+          Text(link.route.map { "Ingress · " + $0.host + $0.path } ?? "No matching ingress")
+            .font(.callout).foregroundStyle(.secondary)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      HStack {
+        Button("View YAML") { inspect(item, nil) }
         if item.kind == "Pod", let first = item.members?.first {
           Button("View logs") { inspect(item, first.name) }
         }
-        Button("View YAML") { inspect(item, nil) }
-      }
-      Text(
-        [item.state, item.detail, item.podIP, item.clusterIP].compactMap { $0 }.filter {
-          !$0.isEmpty
-        }.joined(separator: " · ")
-      )
-      .foregroundStyle(.secondary).textSelection(.enabled)
-      if let warning = item.warning, !warning.isEmpty {
-        Text("Last warning · " + warning).font(.callout).lineLimit(3).help(warning)
-      }
-      if item.kind == "Service", let port = link.port {
-        Text(
-          "Service port \(String(port.port)) maps to \(port.target) · \(link.route?.host ?? "No matching ingress")"
-        )
-        .font(.callout).foregroundStyle(.secondary)
-      }
+      }.fixedSize()
     }
   }
 
@@ -303,7 +339,7 @@ struct KubeServiceMap: View {
               focus(pod, member.name)
             } label: {
               VStack(alignment: .leading) {
-                Label(member.name, systemImage: "cube").fontWeight(.medium)
+                Label(member.name, systemImage: "cube").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(pod.name).foregroundStyle(.secondary).font(.caption).lineLimit(1)
                   .truncationMode(.middle)
               }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -311,7 +347,7 @@ struct KubeServiceMap: View {
             Text(member.image).lineLimit(1).truncationMode(.middle).help(member.image)
               .frame(maxWidth: .infinity, alignment: .leading)
             Text(member.status).foregroundStyle(member.ready ? LibraryTheme.mint : .secondary)
-            Text("\(member.restarts) restarts").foregroundStyle(.secondary)
+            Text(member.restarts == 1 ? "1 restart" : "\(member.restarts) restarts").foregroundStyle(.secondary)
             Button("Logs") { inspect(pod, member.name) }
           }.font(.callout)
         }

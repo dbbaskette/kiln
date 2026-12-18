@@ -2,7 +2,7 @@
 
 New to Kiln? [Run a first check and find its output](getting-started.md#runs). Use **CI → Overview** to see all jobs. Select a repository to edit its pipeline and start checks.
 
-Choose **CI → Add Project** to review a trusted Git checkout. An existing project also offers **Generate Pipeline** in CI. Kiln reads manifests and proposes checks without running them. Saving writes `.kiln-ci.yml` in the working tree. You decide when to commit. A first [agent task](agent-workspaces.md) can still register a checkout without writing a file.
+Choose **CI → Add Project** to review a trusted Git checkout. For an existing project use **Edit Pipeline** or **… → Regenerate from project**. Review the diff before replacing checks. Kiln reads manifests and proposes checks without running them. Saving writes `.kiln-ci.yml` in the working tree. You decide when to commit. A first [agent task](agent-workspaces.md) can still register a checkout without writing a file.
 
 ![Pipeline editor with Trivy policy, a cache switch and platform pickers](images/pipeline.png)
 
@@ -38,7 +38,7 @@ Use `.kiln-ci.yml` at the Git root for checks. The separate `.kiln.yml` describe
 
 - CI, Verify and agent workspaces read the current `.kiln-ci.yml` before each new run. Review changes on a new branch before granting access to secrets. History, Keychain grants and the selected Mac and Linux VM bases stay local.
 - Kiln reads `.tart-ci.yml` when the current file is absent. Saving an older pipeline creates `.kiln-ci.yml` and leaves the original untouched. Remove the legacy file from Git when all clients support the new name.
-- A project without either file can use an existing local plan or basic automatic detection. Use **Pipeline** to keep those checks and save them to the repository. **Generate Pipeline** proposes replacements from scratch.
+- A project without either file can use an existing local plan or basic automatic detection. Use **Edit Pipeline** to keep those checks and save them to the repository. **Regenerate from project** proposes replacements from scratch.
 - A broken file, symlink or missing file after registration with a repository pipeline stops execution. Repair or restore the file. If the editor reports a concurrent change, reopen it before saving. Changed settings can reformat YAML and remove comments.
 
 ### Generate and review

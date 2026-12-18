@@ -7,13 +7,24 @@ struct RunPreview: Decodable, Identifiable {
         var serviceImages: [String: String]?
         var servicePorts: [String: Int]?
         var trivy: Bool?
+        var command: String?
     }
     let digest: String
     let memory: Int
     let checks: [Check]
     var args = [String]()
+    var mode = ""
+    var branch, security: String?
+    var modeName: String {
+        ["quick": "Quick Test", "full": "Full CI", "release": "Release Test"][mode] ?? "CI"
+    }
+    var scanSummary: String {
+        guard checks.contains(where: { $0.trivy == true }) else { return "No Kiln scan in this run" }
+        return ["block": "Trivy · block all findings", "block-new": "Trivy · block new findings",
+                "report": "Trivy · report only"][security ?? ""] ?? "Trivy scan included"
+    }
     var id: String { args.joined(separator: "/") }
-    enum CodingKeys: CodingKey { case memory, checks, digest }
+    enum CodingKeys: CodingKey { case memory, checks, digest, branch, security }
 }
 
 struct RunPreviewSheet: View {
@@ -22,21 +33,26 @@ struct RunPreviewSheet: View {
     @Environment(\.dismiss) var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Review \(plan.args.last?.capitalized ?? "") run", systemImage: "play.circle.fill")
+            Label("Review " + plan.modeName, systemImage: "play.circle.fill")
                 .font(.system(.title, design: .rounded).bold())
             if let project = desk.snapshot.projects.first(where: { $0.id == plan.args.dropFirst().first }) {
-                Label(project.name, systemImage: "folder").font(.headline)
+                Label([project.name, plan.branch].compactMap { $0 }.joined(separator: " · "), systemImage: "folder").font(.headline)
                 Text(project.path).lineLimit(1).truncationMode(.middle).help(project.path).font(.caption)
             }
-            Label(plan.checks.contains { $0.trivy == true } ? "Trivy scan included" : "No Kiln scan in this run",
+            Label(plan.scanSummary,
                   systemImage:"shield.lefthalf.filled").font(.headline)
-            Text("\(plan.memory) MiB guest budget including stacks · Separate Mac steps use their base settings.")
+            Text("\(plan.memory) MiB guest budget · Mac steps use their base settings.").foregroundStyle(.secondary)
             ScrollView {
                 ForEach(plan.checks.indices, id: \.self) { i in
                     let check = plan.checks[i]
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(i + 1). \(check.name)").font(.headline)
-                        Text(check.platform + " · " + check.image).foregroundStyle(.secondary)
+                        Text(CIStep(name: check.name, platform: check.platform, status: "Waiting").destination + " · " + check.image).foregroundStyle(.secondary)
+                        if let command = check.command {
+                            DisclosureGroup("Command") {
+                                Text(command).font(.callout.monospaced()).textSelection(.enabled)
+                            }
+                        }
                         if !check.services.isEmpty {
                             Label("Disposable service containers", systemImage: "shippingbox").fontWeight(.medium)
                             ForEach(check.services, id: \.self) { name in
@@ -52,9 +68,9 @@ struct RunPreviewSheet: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Start run") { dismiss(); desk.command(plan.args, confirmed: true) }.buttonStyle(CIActionStyle())
+                Button("Start " + plan.modeName) { dismiss(); desk.command(plan.args, confirmed: true) }.buttonStyle(CIActionStyle())
             }
-        }.padding(24).frame(width: 520, height: 468)
+        }.padding(22).frame(width: 590, height: 580).background(LibraryBackdrop())
     }
 }
 
@@ -87,7 +103,7 @@ struct LiveWorkloads: View {
                         Text("\(count) active infrastructure \(count == 1 ? "machine" : "machines")").font(.callout)
                     }
                     let footprint = StudioMemory.footprintMiB.map { "\($0) MiB" } ?? "usage unavailable"
-                    Text("Kiln app \(footprint)  ·  GitHub runner \(desk.snapshot.agent.status)")
+                    Text("Kiln app \(footprint)")
                     HStack {
                         Button("Infrastructure") { open("infrastructure") }
                         Button("Resource limits") { open("Resources") }
@@ -96,6 +112,15 @@ struct LiveWorkloads: View {
                 }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                     .environment(\.colorScheme, .dark).foregroundStyle(.white)
                     .background(LinearGradient(colors: [.indigo, LibraryTheme.berry], startPoint: .leading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
+                if query.isEmpty {
+                    HStack {
+                        Button("Add project…") { open("Dashboard"); desk.add() }
+                        Button("Run a container") { open("containers") }
+                        Button("Start a stack") { open("stacks") }
+                        Button("Create VM…") { open("new-vm") }
+                        Button("Create cluster…") { open("new-cluster") }
+                    }.controlSize(.small)
+                }
                 if let error = desk.error { Text(error).foregroundStyle(.orange) }
                 if !inventoryError.isEmpty {
                     Label(inventoryError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
@@ -112,6 +137,23 @@ struct LiveWorkloads: View {
                 }
                 ForEach(entries) { entry in
                     row(entry.name, entry.subtitle, entry.memory, entry.symbol, entry.destination)
+                }
+                if query.isEmpty && !desk.snapshot.projects.isEmpty {
+                    Divider()
+                    Text("Recent projects").font(.title3.bold())
+                    ForEach(desk.recentProjects.prefix(5)) { project in
+                        let latest = desk.snapshot.runs.filter { $0.scopeID == project.id }.max { $0.started < $1.started }
+                        HStack {
+                            Button(project.name) { open(project.id) }.buttonStyle(.link)
+                            Text(project.path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                            Spacer()
+                            if let latest {
+                                Button { open("job:" + latest.id) } label: {
+                                    Label(latest.status, systemImage: latest.hasIssue ? "exclamationmark.circle" : "clock")
+                                }.help("Open latest run")
+                            }
+                        }
+                    }
                 }
                 Text("Open a workload to manage it. Jobs may also appear as guests. Memory shows configured limits or reservations.")
                     .font(.caption).foregroundStyle(.secondary)

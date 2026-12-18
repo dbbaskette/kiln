@@ -420,7 +420,7 @@ For an unsaved test, try `printf '%s\n' 'swift test' | kiln ci exec --base "Gold
 
 ## Local CI
 
-**CI → Overview** maps the test guest to its disposable service containers. Select a connection to inspect its image, TCP port, startup state and logs. **Kubernetes → Workloads** shows how Ingress rules and Service ports connect to pods, with readiness, EndpointSlice membership and per-container logs.
+**CI → Overview** maps the test guest to its disposable service containers. Select a connection to inspect its image, TCP port, startup state and logs. Use **Trace route** in **Kubernetes → Workloads** to open **Topology**, which shows how Ingress rules and Service ports connect to pods, with readiness, EndpointSlice membership and per-container logs.
 
 For integration tests, use **Add service** in the pipeline editor or [attach a disposable database to a one-off check](docs/cli.md) with `kiln ci exec --service pgvector:16 --image IMAGE`. Kiln starts a separate database container and removes it after the run.
 
@@ -455,7 +455,7 @@ Choose a Linux container for fast checks, a Linux VM for system services, or a m
 <details>
 <summary><strong>Try a two-step pipeline for a Node project</strong></summary>
 
-Save this as <code>.kiln-ci.yml</code> in a project with a lockfile, a test script and a build script. Or choose **CI → Generate Pipeline** to review a suggested file and save it visually. Kiln reads the current file for each new run.
+Save this as <code>.kiln-ci.yml</code> in a project with a lockfile, a test script and a build script. Or choose **CI → Add Project** to review a suggested file and save it visually. Kiln reads the current file for each new run.
 
 ```yaml
 steps:
@@ -550,7 +550,7 @@ In Codex, start with `$kiln-isolated`. The worker edits a disposable copy. Ask t
 
 ## More tools
 
-Press **⌘K** to jump to a VM, container, VM image, project, recent run or tool. Try “running linux”, a forwarded port, or part of a run ID. Click the Kiln logo in the sidebar to open the guide.
+Press **⌘K** to jump to a VM, container, VM image, project, recent run or tool. Try “running linux”, a forwarded port, or part of a run ID. Click the Kiln logo for **What’s Running**. Open **Help → Kiln Guide** for contextual help.
 
 | I want to… | Open |
 | --- | --- |

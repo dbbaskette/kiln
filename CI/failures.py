@@ -80,7 +80,7 @@ def report(runs=None, now=None):
             key = hashlib.sha256(json.dumps(group).encode()).hexdigest()
             bucket = buckets.setdefault(key, dict(id=key, category=category, title=title, items=[]))
             bucket["items"].append(dict(
-                id=run["id"], project=run.get("sourceName") or checkout, checkout=checkout,
+                id=run["id"], project=run.get("sourceName") or checkout, checkout=checkout, scopeID=group[0],
                 job=job, status=status, started=run["started"], wait=wait,
                 revision=(run.get("commit") or "")[:10], platform=step.get("platform") or "",
                 guest=step.get("base") or step.get("image") or "",
