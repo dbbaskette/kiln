@@ -380,6 +380,11 @@ struct KubeContainers: View {
       ) {
         ForEach(["Details", "Logs", "Events", "Terminal"], id: \.self) { Text($0).tag($0) }
       }.labelsHidden().pickerStyle(.segmented)
+      AskKilnButton(kind: .pod) {
+        let usePrevious = tab == "Logs" ? previous : row.issue
+        let args = row.args("logs", machine: machine) + (usePrevious && row.restarts > 0 ? ["--previous"] : [])
+        return .pod(row, events: data?.events[row.uid] ?? [], logArgs: preview ? nil : args)
+      }.disabled(!error.isEmpty)
       if tab == "Details" {
         details(row)
       } else if tab == "Logs" {

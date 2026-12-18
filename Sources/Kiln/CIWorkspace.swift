@@ -372,6 +372,9 @@ struct CIWorkspace: View {
             if run.mode == "verify" || run.verifyID != nil {
                 Button("Verification report") { desk.visit("verify",project:run.project,run:run.verifyID ?? run.id) }
             }
+            if run.status == "Failed" && run.local {
+                AskKilnButton(kind: .failure) { .failure(run.id, run.displayName + " · " + run.title) }
+            }
             if run.diagnosable, desk.snapshot.projects.contains(where: { $0.id == run.project }) {
                 HStack {
                     Button { desk.investigate(run) } label: {

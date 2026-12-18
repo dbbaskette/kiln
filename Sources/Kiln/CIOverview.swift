@@ -411,6 +411,9 @@ struct CIOverview: View {
           Spacer()
           if project.pipelineError == nil {
             Text(project.source).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            if project.configured {
+              AskKilnButton(kind: .pipeline) { .pipeline(project) }
+            }
             Button(project.pipelineAction) { desk.editPipeline(project.path, generate: !project.configured) }
             if project.configured {
               Menu {

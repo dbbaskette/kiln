@@ -323,6 +323,7 @@ struct SecurityCenter: View {
                 Text(row.rule).font(.body.monospaced().weight(.semibold)).textSelection(.enabled)
                 Label(status.capitalized, systemImage: icon(status)).font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                AskKilnButton(kind: .finding) { .finding(row) }.controlSize(.small)
                 if report.latest && status != "resolved" {
                     Button(accepted ? "Revoke…" : "Accept risk…") {
                         if accepted { revoking = row } else { accepting = row }

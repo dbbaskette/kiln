@@ -105,6 +105,19 @@ struct LiveWorkloads: View {
                     let footprint = StudioMemory.footprintMiB.map { "\($0) MiB" } ?? "usage unavailable"
                     Text("Kiln app \(footprint)")
                     HStack {
+                        AskKilnButton(kind: .live) {
+                            let scope = query.isEmpty ? "All workloads" : "Filtered workloads"
+                            var facts = [scope, "Kiln app footprint: " + footprint]
+                            if !loaded || !inventoryError.isEmpty { facts.append("Infrastructure inventory incomplete") }
+                            facts += workloads.prefix(60).map { entry in
+                                let type = entry.id.prefix(while: { $0 != ":" })
+                                let budget = entry.memory.map { " · budget \($0) MiB" } ?? ""
+                                return "\(type) · \(entry.name) · \(entry.subtitle)\(budget)"
+                            }
+                            if workloads.count > 60 { facts.append("Additional entries omitted") }
+                            return KilnQuestion(kind: .live, subject: "What’s Running · " + scope,
+                                                facts: facts.joined(separator: "\n"))
+                        }
                         Button("Infrastructure") { open("infrastructure") }
                         Button("Resource limits") { open("Resources") }
                         Button("Network & Ports") { open("network") }
