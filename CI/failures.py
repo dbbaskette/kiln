@@ -69,11 +69,13 @@ def report(runs=None, now=None):
     runs = list(ci.history()) if runs is None else list(runs)
     passes = {}
     for run in runs:
-        if run.get("status") != "Passed" or not run.get("cleaned") or not run.get("fingerprint"):
+        if (run.get("status") != "Passed" or not run.get("cleaned") or not run.get("fingerprint")
+                or run.get("oneOff") or run.get("mode") not in (*ci.SLOTS, "affected")):
             continue
         for step in run.get("steps", []):
             if step.get("status") == "Passed":
-                passes.setdefault(comparison_key(run, step), []).append(run["id"])
+                key = comparison_key(run, step)
+                passes[key] = max(passes.get(key, (0, "")), (run["started"], run["id"]))
     for run in runs:
         if not all(run.get(k) for k in ("id", "mode", "status")) or not isinstance(run.get("started"), (float, int)):
             continue
@@ -105,12 +107,13 @@ def report(runs=None, now=None):
             bucket = buckets.setdefault(key, dict(id=key, category=category, title=title, items=[]))
             if category in ADVICE:
                 bucket["advice"] = ADVICE[category]
+            match = None
             if category == "Check" and failed and run.get("fingerprint") and not run.get("oneOff"):
-                ids = passes.get(comparison_key(run, failed), [])
-                if ids:
+                match = passes.get(comparison_key(run, failed))
+                if match:
                     bucket["mixedResults"] = bucket.get("mixedResults", 0) + 1
-                    bucket["passingRun"] = ids[0]
             bucket["items"].append(dict(
+                passingRun=match[1] if match else None,
                 id=run["id"], project=run.get("sourceName") or checkout, checkout=checkout, scopeID=group[0],
                 job=job, status=status, started=run["started"], wait=wait,
                 revision=(run.get("commit") or "")[:10], platform=step.get("platform") or "",

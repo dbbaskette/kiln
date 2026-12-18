@@ -66,7 +66,8 @@ class CommandTests(unittest.TestCase):
         with patch.object(ci.Pipeline, "linux") as launch, patch.dict(os.environ, {
                 "KILN_INITIATOR":"codex", "CODEX_THREAD_ID":"private-session"}):
             result = self.invoke("ci", "run", "--path", str(self.repo), "--mode", "affected",
-                                 "--expect", plan["digest"])
+                                 "--expect", plan["digest"], "--reason", "edit")
+        self.assertEqual(result["trigger"], "edit")
         self.assertEqual(launch.call_count, 2)
         self.assertEqual(result["initiator"], "Codex")
         self.assertEqual(len(result["sessionTag"]), 10)
@@ -93,7 +94,7 @@ class CommandTests(unittest.TestCase):
         passed = dict(failed, id="y", status="Passed", steps=[dict(step, status="Passed")])
         group = failures.report([failed, passed])[0]
         self.assertEqual(group["mixedResults"], 1)
-        self.assertEqual(group["passingRun"], "y")
+        self.assertEqual(group["items"][0]["passingRun"], "y")
         self.assertNotIn("mixedResults", failures.report([failed, dict(passed, fingerprint="other")])[0])
         report = insights.summary([failed, passed, dict(passed, status="Cancelled"),
                                    dict(passed, mode="environment")], 7, now=200)

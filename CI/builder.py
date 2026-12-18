@@ -394,6 +394,7 @@ def build(args, recipe):
         job.args, job.recipe = args, recipe
         job.record.update(
             mode="build",
+            trigger="Image build · " + getattr(args, "method", "bash"),
             tag=args.tag,
             architecture=args.arch,
             base=args.base,

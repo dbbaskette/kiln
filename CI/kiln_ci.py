@@ -1895,7 +1895,7 @@ def preview(project, mode):
         for s in steps])
 
 
-def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False, build_gate=False):
+def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_digest=None, one_off=False, build_gate=False, reason=None):
     """Run the validated plan in memory. Exclusive creation owns the run ID."""
     check(mode in (*SLOTS, "scan", "affected"), "Choose quick, affected, full, release or scan.")
     config = project["config"]
@@ -1918,7 +1918,7 @@ def run_project(project, value, mode, cache_scan=False, *, run_id=None, plan_dig
             if mode == "affected":
                 pipeline.original_project = project
                 pipeline.record.update(impact=project["impact"])
-            pipeline.record.update(trigger="One-off check" if one_off else "Pipeline · " + mode)
+            pipeline.record.update(trigger=reason or ("One-off check" if one_off else "Pipeline · " + mode))
             pipeline.save()
         pipeline.build_gate = build_gate
         if one_off:

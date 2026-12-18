@@ -84,6 +84,8 @@ def commands():
         path(p)
         p.add_argument("--mode", choices=(*MODES, "affected"), default="full", help="Default full")
         if action == "run":
+            p.add_argument("--reason", choices=("edit", "retry", "pre-push", "pre-merge", "manual"),
+                           help="Optional reason shown in run details")
             p.add_argument("--detach", action="store_true", help="Return an ID after startup")
             p.add_argument("--request-id", help="32 lowercase hex digits for safe retries")
             p.add_argument("--expect", help="Require this plan digest")
@@ -672,6 +674,8 @@ def start(p, args, digest):
                 "--expect",
                 digest,
             ]
+            if args.reason:
+                command.extend(["--reason", args.reason])
             child = sp.Popen(
                 command, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, start_new_session=True
             )
@@ -685,7 +689,7 @@ def start(p, args, digest):
             result = existing(uid, digest)
         else:
             try:
-                result = ci.run_project(p, p["id"], mode, run_id=uid, plan_digest=digest)
+                result = ci.run_project(p, p["id"], mode, run_id=uid, plan_digest=digest, reason=args.reason)
             except FileExistsError:
                 if not folder.exists():
                     raise
