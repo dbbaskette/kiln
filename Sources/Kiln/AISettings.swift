@@ -44,18 +44,6 @@ struct AIRequestOptions {
     }
 }
 
-struct AISettingsLink: View {
-    var body: some View {
-        if #available(macOS 14, *) {
-            SettingsLink { Label("AI Settings", systemImage: "gearshape") }
-        } else {
-            Button {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-            } label: { Label("AI Settings", systemImage: "gearshape") }
-        }
-    }
-}
-
 struct AIProviderPicker: View {
     @Binding var selection: AIProvider
 

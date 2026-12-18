@@ -33,6 +33,7 @@ struct KilnApp: App {
     @NSApplicationDelegateAdaptor(RegistryAppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore()
     @StateObject private var monitor = ActivityMonitor()
+    @StateObject private var dashboard = RemoteDashboard()
     @FocusedValue(\.libraryActions) private var libraryActions
 
     init() {
@@ -92,7 +93,7 @@ struct KilnApp: App {
             }
         }
         Settings {
-            AISettingsView().tint(LibraryTheme.berry)
+            KilnSettings(dashboard: dashboard).tint(LibraryTheme.berry)
         }
         MenuBarExtra("Kiln", systemImage: "flame.fill") {
             StudioMenu(desk:monitor.desk,store:store)
@@ -767,8 +768,8 @@ struct LibraryView: View {
                 if filter == .containers ? containers.loading : filter == .images ? store.refreshingRegistry : store.refreshing {
                     ProgressView().controlSize(.mini)
                 }
-                AISettingsLink().labelStyle(.iconOnly).buttonStyle(.plain)
-                    .foregroundStyle(.secondary).help("AI Settings (⌘,)")
+                SettingsButton().labelStyle(.iconOnly).buttonStyle(.plain)
+                    .foregroundStyle(.secondary).help("Settings (⌘,)")
             }.padding(.horizontal, 15).frame(height: 74)
             sidebarSearch.frame(height: 44, alignment: .top)
             if area == .machines {

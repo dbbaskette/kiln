@@ -806,6 +806,76 @@ class ContainerGroup:
             self.process.wait()
 
 
+@contextlib.contextmanager
+def queue_ticket():
+    """Register before capture. A live flock, never a PID or a clock timeout, owns each slot."""
+    folder = ROOT / "queue-tickets"
+    folder.mkdir(exist_ok=True)
+    with (folder / "register.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        # Hold registration through flock so nobody can mistake a new file for an orphan.
+        last = max((int(p.stem) for p in folder.glob("*.ticket") if p.stem.isdigit()), default=0)
+        number = max(last + 1, time.time_ns())
+        path = folder / f"{number}.ticket"
+        owner = path.open("x")
+        fcntl.flock(owner, fcntl.LOCK_EX)
+    try:
+        yield number
+    finally:
+        with owner:
+            path.unlink(missing_ok=True)
+
+
+def queue_head(number):
+    folder = ROOT / "queue-tickets"
+    with (folder / "register.lock").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        for path in folder.glob("*.ticket"):
+            if not path.stem.isdigit() or int(path.stem) >= number:
+                continue
+            try:
+                with path.open("rb") as earlier:
+                    fcntl.flock(earlier, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    path.unlink(missing_ok=True)  # owner exited without unwinding
+            except FileNotFoundError:
+                continue
+            except BlockingIOError:
+                return False
+    return True
+
+
+def queue_positions(runs, now=None):
+    """Annotate display copies only. Never promise an ETA for unknown or overdue work."""
+    import statistics
+    now = time.time() if now is None else now
+    waiting = sorted((r for r in runs if r.get("status") == "Queued" and r.get("queueTicket")),
+                     key=lambda r: r["queueTicket"])
+    if not waiting:
+        return
+    active = [r for r in runs if r.get("queueTicket") and r.get("status") in ("Running", "Cleaning")]
+    def duration(job):
+        if job.get("oneOff"):
+            return None
+        history = sorted((r["finished"], r["finished"] - r["admitted"]) for r in runs
+                         if r.get("project") == job.get("project") and r.get("mode") == job.get("mode")
+                         and r.get("status") == "Passed" and not r.get("oneOff")
+                         and r.get("finished") and r.get("admitted") and r["finished"] > r["admitted"])
+        return statistics.median(d for _, d in history[-5:]) if len(history) >= 2 else None
+
+    eta = None
+    if len(active) == 1 and active[0].get("admitted"):
+        remaining = duration(active[0])
+        if remaining and active[0]["admitted"] + remaining > now:
+            eta = active[0]["admitted"] + remaining
+    for index, run in enumerate(waiting, 1):
+        run["queuePosition"] = index
+        run.pop("estimatedStart", None)
+        if eta:
+            run["estimatedStart"] = eta
+            seconds = duration(run)
+            eta = eta + seconds if seconds else None
+
+
 class Pipeline:
     step_offset = 0
 
@@ -1391,21 +1461,26 @@ class Pipeline:
         outcome = "Failed"
         lock = (ROOT / "queue.lock").open("a")
         try:
-            self.check_storage()
-            if not self.record.get("readiness") and not self.record.get("cacheScan"):
-                self.record.update(checkout_labels(self.repo, self.record.get("oneOff")))
-            self.record["queueStage"] = "Preparing source"
-            self.save()
-            self.capture()
-            self.record["queueStage"] = "Waiting for the local runner"
-            self.save()
-            while True:
-                self.watch()
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    time.sleep(.4)
+            with queue_ticket() as ticket:
+                self.record["queueTicket"] = ticket
+                self.check_storage()
+                if not self.record.get("readiness") and not self.record.get("cacheScan"):
+                    self.record.update(checkout_labels(self.repo, self.record.get("oneOff")))
+                self.record["queueStage"] = "Preparing source"
+                self.save()
+                self.capture()
+                self.record["queueStage"] = "Waiting for the local runner"
+                self.save()
+                while True:
+                    self.watch()
+                    if not queue_head(ticket):
+                        time.sleep(.4)
+                        continue
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        time.sleep(.4)
             self.record.update(queueStage="Checking guest capacity")
             self.save()
             for previous in (ROOT / "runs").glob("*/run.json"):
@@ -1714,7 +1789,10 @@ def windowed_runs(limit, compact=False):
                     latest[pid, slot] = run
     selected = {item[3]["id"]: item[3] for item in recent}
     selected.update((item["id"], item) for item in latest.values())
-    return sorted(ongoing + list(selected.values()), key=lambda r:-r["started"]), count > len(selected)
+    rows = sorted(ongoing + list(selected.values()), key=lambda r:-r["started"])
+    if not compact:
+        queue_positions(rows)
+    return rows, count > len(selected)
 
 
 class Readiness(Pipeline):
@@ -1959,6 +2037,7 @@ def dispatch(command, value, mode, expected=None):
                     live_stack_stats(run)
         else:
             runs, more = sorted(history(), key=lambda r: r["started"], reverse=True), False
+            queue_positions(runs)
         return dict(projects=sorted(projects, key=lambda p: p["name"].lower()),
                     runs=runs, more=more, agent=agent_status())
     if command == "agent":

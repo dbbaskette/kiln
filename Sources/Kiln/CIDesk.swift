@@ -68,7 +68,8 @@ struct CIRun: Decodable, Identifiable {
     var path, branch: String?
     var oneOff, scanRequested, scanningImages, readiness: Bool?
     var sourceName, sourceID, jobName, queueStage: String?
-    var admitted: Double?
+    var admitted, estimatedStart: Double?
+    var queuePosition: Int?
     var imageFindings: Int?
     var packageCount, estimate: Int?
     var verification: Verification?

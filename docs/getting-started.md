@@ -314,11 +314,25 @@ Trace a request from a Service to the pods behind it.
 
 See jobs from the app, Terminal and coding agents together. Open CI with ⌃⌘3. The badge counts in-progress jobs, including queued requests.
 
-1. Choose a repository or **All projects**. Your selection follows you into Runs, Verify, Develop and Agents. If there is no selected repository, choose one before taking a project action. Search for a checkout, job, branch or commit. Live work appears above completed runs. Queued requests appear oldest first. Kiln checks for a free local runner after preparing the source, so another ready request can start first.
+1. Choose a repository or **All projects**. Your selection follows you into Runs, Verify, Develop and Agents. If there is no selected repository, choose one before taking a project action. Search for a checkout, job, branch or commit. Live work appears above completed runs. Kiln gives each local pipeline a queue ticket before preparing its source. The local runner takes tickets in order, even if a later snapshot finishes first. Cancelling a waiting job releases its position. Resource limits and cleanup checks still apply.
 2. Select a job to see its checkout, ordered steps, guest details and console. A one-off check uses the name its caller supplied. New local clones can show the source repository alongside the temporary folder. This grouping does not give the clone access to the original pipeline or its grants.
 3. Check the Trivy label. **No Kiln scan** means Kiln has no managed scan scheduled for that run. A custom script can invoke additional tools. Open **Run CI** to preview a configured test for a specific repository.
 
 **Check** Compare the path and commit with the work you expected. The recent trend includes up to 30 passed or failed results, with elapsed time from submission through cleanup.
+
+### Remote Dashboard
+
+Follow local CI on a phone or another computer. Sharing starts off and ends when Kiln quits. Use a trusted private Wi-Fi or Ethernet network.
+
+1. Click the Wi-Fi icon in **CI → Overview**, or open **Kiln → Settings → Remote Dashboard**. Select the Mac’s IP address on the same network as your phone and click **Start sharing**. Kiln listens on that private IPv4 address only, on TCP port 8484. Allow local network access if macOS asks.
+2. Scan the QR code or open the displayed HTTPS address. If the Mac’s `.local` name doesn’t resolve, use the numeric address. Guest Wi-Fi can block connections between devices.
+3. Kiln creates a local certificate. If your browser warns that it is self-signed, compare the SHA-256 certificate fingerprint with the one on the Mac before pairing. If you can’t verify the match, stop. Kiln doesn't install a trusted certificate authority.
+4. Enter the eight-digit code from the Mac. A code works once and expires after five minutes or six incorrect attempts. Use **New pairing code** for another device. Each browser session lasts up to 12 hours. Use **Add to Home Screen** where available. If that shortcut opens a separate browser session, pair again.
+5. Click **Stop sharing** on the Mac to revoke all sessions. Closing Settings leaves sharing active. If the selected address changes, start sharing again.
+
+The view refreshes every five seconds while visible. It shows project and step names, execution environments, service names, scan counts, queue positions, recent results and Mac health. CI guests count the owned VM and container identifiers reported by active jobs. Memory includes active, wired and compressed pages. Leave sharing off if names could reveal private information. The viewer cannot access the console or change jobs.
+
+Queue positions include other projects. Estimated starts use the median of up to five recent successful runs for the same project and mode. Kiln omits estimates when fewer than two comparable runs are available, a preceding job is unpredictable or the current run exceeds its estimate.
 
 ### Runs
 
