@@ -267,11 +267,15 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, data)
 
     def do_POST(self):
+        if self.headers.get_all("Content-Length") != ["8"] or self.headers.get("Transfer-Encoding"):
+            return self.respond(403)
+        # Consume only the fixed-size body before rejecting a foreign origin. Closing
+        # with unread TLS records can reset the connection and lose the response.
+        body = self.rfile.read(8)
         if (not self.valid() or not self.headers.get("Origin") or self.path != "/pair"
-                or self.headers.get_all("Content-Length") != ["8"] or self.headers.get("Transfer-Encoding")
                 or self.headers.get_content_type() != "text/plain"):
             return self.respond(403)
-        token = self.server.sessions.pair(self.rfile.read(8).decode("ascii", errors="replace"))
+        token = self.server.sessions.pair(body.decode("ascii", errors="replace"))
         self.respond(204 if token else 403, cookie=token)
 
 
